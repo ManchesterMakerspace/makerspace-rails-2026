@@ -15,7 +15,7 @@ module EventbriteIntegration
 
     def self.import_current(sync, data, read_started_at:)
       start, finish = %w[start end].map { |field| Time.iso8601(data.dig(field, 'utc')) if data.dig(field, 'utc').present? }
-      sync.import_event(data, read_started_at: read_started_at) if EventListCache.current?(start, finish)
+      sync.import_event(data, read_started_at) if EventListCache.current?(start, finish)
     end
 
     def refresh(event, persist_classes: false)

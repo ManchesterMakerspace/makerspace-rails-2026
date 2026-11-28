@@ -7,7 +7,7 @@ module EventbriteIntegration
 
     def hydrate(id)
       started = Time.current
-      event = @sync.import_event(@client.get("events/#{id}/", 'expand' => 'venue,logo'), read_started_at: started)
+      event = @sync.import_event(@client.get("events/#{id}/", 'expand' => 'venue,logo'), started)
       # Availability changes must reach saved messages even if inventory fails next.
       dirty_event(event)
       event
@@ -56,7 +56,7 @@ module EventbriteIntegration
       @client.each_page("series/#{event.announcement_scope}/events/", { 'order_by' => 'start_asc' }) do |body, _|
         body.fetch('events').each do |data|
           raise Client::ApiError.new(403, 'ORGANIZATION_MISMATCH') unless data['organization_id'].to_s == event.organization_id
-          item = @sync.import_event(data, read_started_at: started)
+          item = @sync.import_event(data, started)
           dirty_event(item)
           result << item
         end
@@ -74,7 +74,7 @@ module EventbriteIntegration
         unless data['status'].present? && (data.key?('start') || data['status'] == 'deleted')
           raise Client::ApiError.new(502, 'INCOMPLETE_EVENT')
         end
-        fresh = @sync.import_event(data, read_started_at: started)
+        fresh = @sync.import_event(data, started)
         dirty_event(fresh) unless reconcile
         eligible = reconcile ? EventListReconciliation.occurrence?(fresh) : fresh.announcement_public?
         unless eligible

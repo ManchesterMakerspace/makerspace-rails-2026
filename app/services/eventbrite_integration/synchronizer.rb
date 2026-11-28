@@ -19,7 +19,7 @@ module EventbriteIntegration
         raise Client::Deferred.new(30)
       end
       case resource['type']
-      when 'event' then import_event(data, read_started_at: read_started_at)
+      when 'event' then import_event(data, read_started_at)
       when 'order' then import_order(data)
       when 'attendee' then import_attendee(data)
       end
@@ -34,7 +34,7 @@ module EventbriteIntegration
       known || import_event(@client.get("events/#{id}/"))
     end
 
-    def import_event(data, read_started_at: nil)
+    def import_event(data, read_started_at = nil)
       org = data.fetch('organization_id').to_s
       authorize!(org)
       published = PUBLISHED.include?(data['status'])

@@ -72,7 +72,7 @@ module EventbriteIntegration
                 if @kind == 'attendees'
                   @sync.import_attendee(data)
                 elsif matches?(data.dig('name', 'text'))
-                  event = @sync.import_event(data, read_started_at: listing_started)
+                  event = @sync.import_event(data, listing_started)
                   if @kind == 'events'
                     @sync.tickets(event) unless reconciliation&.refresh(event, persist_classes: true)
                   else
