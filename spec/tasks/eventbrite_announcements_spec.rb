@@ -9,7 +9,7 @@ RSpec.describe 'eventbrite announcement tasks' do
   before do
     Rails.application.load_tasks unless Rake::Task.task_defined?('eventbrite:announce_upcoming')
     task.reenable
-    allow(EventbriteIntegration::Backfill::WaitingClient).to receive(:new)
+    allow(EventbriteIntegration::Backfill::WaitingClient).to receive(:new).and_return(instance_double(EventbriteIntegration::Client, request_count: 0))
     allow(EventbriteIntegration::Announcements).to receive(:new).and_return(service)
     allow(service).to receive(:upcoming).with('1').and_return([delivery])
     allow(EventbriteIntegration::Configuration).to receive(:validate!)

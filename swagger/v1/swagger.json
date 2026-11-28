@@ -11134,6 +11134,7 @@
     "/admin/eventbrite/events": {
       "get": {
         "summary": "Lists restricted Eventbrite events",
+        "description": "Date ranges starting today or later use the current event list. Dates are inclusive in America/New_York. Event details include ticket classes.",
         "tags": [
           "Eventbrite"
         ],
@@ -15688,6 +15689,20 @@
         "responses": {
           "200": {
             "description": "Matching public events in chronological order",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Public HTML is fresh for 14400 seconds. JSON and XML are fresh for 7200 seconds."
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Includes Accept for content negotiation."
+              }
+            },
             "content": {
               "text/html": {
                 "schema": {
@@ -15771,6 +15786,14 @@
           },
           "400": {
             "description": "Invalid filter",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Invalid filter responses use no-store."
+              }
+            },
             "content": {
               "text/plain": {
                 "schema": {
@@ -15794,6 +15817,17 @@
                     }
                   }
                 }
+              }
+            }
+          },
+          "406": {
+            "description": "Unsupported representation",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Unsupported representations use no-store."
               }
             }
           }

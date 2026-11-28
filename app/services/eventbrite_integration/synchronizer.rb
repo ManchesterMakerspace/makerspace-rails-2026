@@ -10,6 +10,7 @@ module EventbriteIntegration
         return tickets(event, expected_id: action != 'ticket_class.deleted' ? resource['id'] : nil, received_at: received_at)
       end
       options = resource['type'] == 'order' ? { 'expand' => 'attendees,refund_requests' } : {}
+      read_started_at = Time.current
       data = @client.get(Resource.path(resource), options)
       if received_at && Time.current < received_at + 300 &&
           ((action == 'event.unpublished' && PUBLISHED.include?(data['status'])) ||
@@ -18,7 +19,7 @@ module EventbriteIntegration
         raise Client::Deferred.new(30)
       end
       case resource['type']
-      when 'event' then import_event(data)
+      when 'event' then import_event(data, read_started_at: read_started_at)
       when 'order' then import_order(data)
       when 'attendee' then import_attendee(data)
       end
@@ -33,7 +34,7 @@ module EventbriteIntegration
       known || import_event(@client.get("events/#{id}/"))
     end
 
-    def import_event(data)
+    def import_event(data, read_started_at: nil)
       org = data.fetch('organization_id').to_s
       authorize!(org)
       published = PUBLISHED.include?(data['status'])
@@ -54,7 +55,7 @@ module EventbriteIntegration
       if data['online_event'] || data.key?('venue')
         attributes[:venue_label] = data['online_event'] ? 'Online' : [data.dig('venue', 'name'), data.dig('venue', 'address', 'localized_address_display')].compact.join(' — ')
       end
-      upsert(EventbriteEvent, org, data, attributes)
+      upsert(EventbriteEvent, org, data, attributes, read_started_at: read_started_at)
     end
 
     def import_order(data, action: nil, parent: nil)
@@ -110,9 +111,9 @@ module EventbriteIntegration
       record.reload
     end
 
-    def tickets(parent, expected_id: nil, received_at: nil)
+    def tickets(parent, expected_id: nil, received_at: nil, &on_class)
       Lease.with("tickets:#{parent.organization_id}:#{parent.eventbrite_id}") do |check|
-        reconcile_tickets(parent, check, expected_id, received_at)
+        reconcile_tickets(parent, check, expected_id, received_at, &on_class)
       end
     end
 
@@ -122,6 +123,7 @@ module EventbriteIntegration
       seen = []
       @client.each_page("events/#{parent.eventbrite_id}/ticket_classes/") do |body, _|
         body.fetch('ticket_classes').each do |data|
+          yield data if block_given?
           seen << data.fetch('id').to_s
           upsert(EventbriteTicketClass, parent.organization_id, data, {
             event_id: parent.eventbrite_id, name: data['name'], cost: currency(data['cost']),
@@ -140,14 +142,21 @@ module EventbriteIntegration
     def authorize!(org)
       raise Client::ApiError.new(403, 'ORGANIZATION_NOT_ALLOWED') unless Configuration.organization_allowed?(org)
     end
-    def upsert(model, org, data, attributes, refund: false, refund_evidence: [])
+    def upsert(model, org, data, attributes, refund: false, refund_evidence: [], read_started_at: nil)
       authorize!(org)
       id = data.fetch('id').to_s
       raise ArgumentError, 'Missing provider ID' if id.empty?
       Lease.with("#{model.name}:#{org}:#{id}") do |check|
         record = model.where(organization_id: org, eventbrite_id: id).first || model.new(organization_id: org, eventbrite_id: id)
         changed = time(data['changed'])
-        unless changed && record.provider_changed_at && changed < record.provider_changed_at
+        # Some list responses omit the provider version. An in-flight read must
+        # not undo an event webhook that committed while the request was running.
+        obsolete = if changed && record.provider_changed_at && changed != record.provider_changed_at
+          changed < record.provider_changed_at
+        else
+          read_started_at && record.synced_at && record.synced_at > read_started_at
+        end
+        unless obsolete
           record.assign_attributes(attributes.merge(provider_changed_at: changed || record.provider_changed_at, synced_at: Time.current))
         end
         mark_refunded(record, at: time(data['refunded_at']) || changed) if refund

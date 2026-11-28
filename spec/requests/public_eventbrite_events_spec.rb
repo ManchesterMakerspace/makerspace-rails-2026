@@ -115,7 +115,19 @@ RSpec.describe 'Public Eventbrite event feed', type: :request do
       [{ max_days: 0 }, { max_days: 'abc' }, { min_tickets_remaining: '-1' }, { min_tickets_remaining: '1.5' }].each do |filters|
         get "/eventbrite/events.#{format}", params: filters
         expect(response).to have_http_status(:bad_request)
+        expect(response.headers['Cache-Control']).to include('no-store')
         expect(response.body).to include(filters.keys.first.to_s)
+      end
+    end
+  end
+
+  it 'sets public freshness by negotiated representation and explicit suffix, including empty feeds' do
+    { html: ['text/html', 14400], json: ['application/json', 7200], xml: ['application/xml', 7200] }.each do |format, (mime, ttl)|
+      ["/eventbrite/events.#{format}", '/eventbrite/events'].each do |path|
+        get path, headers: { 'Accept' => mime }
+        expect(response).to have_http_status(:ok)
+        expect(response.headers['Cache-Control'].split(/,\s*/)).to match_array(['public', "max-age=#{ttl}"])
+        expect(response.headers['Vary'].split(/,\s*/)).to include('Accept')
       end
     end
   end

@@ -42,6 +42,7 @@ module EventbriteIntegration
         text.length > DESCRIPTION_LIMIT ? "#{text[0, DESCRIPTION_LIMIT - 3]}..." : text
       end
     end
+    attr_reader :request_count
     class Deferred < StandardError
       attr_reader :delay
       def initialize(delay) = (@delay = [delay.to_f, 0.5].max; super('Eventbrite API work deferred'))
@@ -148,6 +149,7 @@ module EventbriteIntegration
         REDIS.zadd(@key, now, SecureRandom.uuid)
         REDIS.expire(@key, 86_401)
         begin
+          @request_count = @request_count.to_i + 1
           response = @http.get(path, params) { |r| r.headers['Authorization'] = "Bearer #{Configuration.token}" }
           check.call
           body = JSON.parse(response.body) rescue {}
@@ -179,11 +181,15 @@ module EventbriteIntegration
       end
     end
 
-    def each_page(path, params = {}, continuation: nil)
+    def each_page(path, params = {}, continuation: nil, first_page: nil)
       seen = []
       loop do
-        body = get(path, continuation ? params.merge('continuation' => continuation) : params)
+        body = first_page || get(path, continuation ? params.merge('continuation' => continuation) : params)
+        first_page = nil
         pagination = body.fetch('pagination')
+        unless [true, false].include?(pagination['has_more_items'])
+          raise ApiError.new(502, 'INVALID_PAGINATION')
+        end
         next_token = pagination['has_more_items'] ? pagination['continuation'].presence : nil
         if pagination['has_more_items'] && (!next_token || seen.include?(next_token) || next_token == continuation)
           raise ApiError.new(502, 'INVALID_PAGINATION')

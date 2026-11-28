@@ -11,6 +11,12 @@ read regardless of the volunteer token settings.
 or a matching `Accept` header. The JSON array and XML `<events>` collection
 contain one entry per occurrence, earliest start first. An empty list returns 200.
 
+Successful HTML responses are publicly cacheable for four hours. JSON and XML
+responses are publicly cacheable for two hours. The route varies on `Accept`
+and returns `no-store` for invalid filters (400) and unsupported formats (406).
+A browser or display can therefore
+show an earlier schedule or ticket count until its cached response expires.
+
 The feed includes ongoing events with a known end after the request time and
 events starting before the cutoff. It includes Open House. Events must be listed,
 valid (no invalidation timestamp), unrestricted, and within the configured
@@ -39,7 +45,9 @@ A known count of zero displays **SOLD OUT** in red. Missing inventory displays â
 Each JSON and XML event exposes `eventbrite_id`, `name`, `starts_at`, `ends_at`, `timezone`,
 `summary`, `venue_label`, `status`, `public_url`, `image_url`, and
 `tickets_remaining`. Times are ISO 8601. Missing inventory is null. Availability
-reflects the last local Eventbrite inventory update.
+reflects the last local Eventbrite inventory update. At the origin, Redis serves
+ongoing and future occurrences. An event drops off at its end even though its
+Redis key expires 24 hours later. See [Eventbrite list caching](eventbrite.md#event-list-caching).
 
 ## Shared token protection
 

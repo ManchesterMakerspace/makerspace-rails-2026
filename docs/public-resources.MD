@@ -242,6 +242,7 @@ The pending-credit count remains global. Omitting `year` returns all-time activi
 The public `GET /eventbrite/events` feed includes ongoing and future occurrences from imported records.
 The HTML header pairs the makerspace logo with **Upcoming events**. Each listing shows a thumbnail beside the event title and local start time (for example, `Thursday Dec 3rd, 6PM`). A linked title opens the Eventbrite page in a new tab.
 Events with zero tickets remaining show **SOLD OUT** in red.
+Successful HTML responses have a four-hour public cache lifetime. JSON and XML have a two-hour lifetime. The feed varies on `Accept`.
 See the [public feed catalog](volunteer-public-resources.MD#eventbrite-events) for eligibility, fields and examples.
 
 `POST <EVENTBRITE_WEBHOOK_PATH>` receives private-URL Eventbrite JSON pointers,

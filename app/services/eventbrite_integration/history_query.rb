@@ -6,7 +6,10 @@ module EventbriteIntegration
       @model = scope.klass
       @scope = scope
       @event_filter = event_filter
-      @scope = scope.where(event_filter) if @model == EventbriteEvent
+      if @model == EventbriteEvent
+        @scope = scope.where(event_filter)
+        @cached_events = current_events
+      end
     end
 
     def self.event_filter(params)
@@ -34,11 +37,13 @@ module EventbriteIntegration
     end
 
     def count
+      return @cached_events.size if @cached_events
       return @scope.count if joins.empty?
       @model.collection.aggregate(filter_pipeline + [{ '$count' => 'count' }]).first&.fetch('count') || 0
     end
 
     def page(offset:, limit:, staff_list: false)
+      return @cached_events.slice(offset, limit) || [] if @cached_events
       sort_by_email = staff_list && [EventbriteOrder, EventbriteAttendee].include?(@model)
       if joins.empty? && !sort_by_email
         return @scope.order_by(created_at: :desc, id: :desc).skip(offset).limit(limit).only(*Presenter::FIELDS)
@@ -63,6 +68,18 @@ module EventbriteIntegration
     end
 
     private
+
+    def current_events
+      from = @event_filter.dig('starts_at', '$gte')
+      now = Time.current
+      return EventListCache.fallback(:staff, reason: 'history') unless from && from >= now.in_time_zone('America/New_York').beginning_of_day
+      return EventListCache.fallback(:staff, reason: 'retention') if from <= now - 86_400
+      org = @scope.selector['organization_id']
+      organizations = org.is_a?(String) ? [org] : Configuration.organization_ids
+      events = EventListCache.fetch(@scope, from: from, to: @event_filter.dig('starts_at', '$lt'),
+        organizations: organizations, audience: :staff, now: now)
+      events&.sort_by { |event| [event.created_at ? 1 : 0, event.created_at.to_f, event.id.to_s] }&.reverse
+    end
 
     def filter_pipeline = [{ '$match' => @scope.selector }] + joins
 

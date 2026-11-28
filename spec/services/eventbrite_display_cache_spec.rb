@@ -15,6 +15,13 @@ RSpec.describe EventbriteIntegration::DisplayCache do
     described_class.send(:data_key, kind, identity)
   end
 
+  def fail_display_invalidation
+    allow(REDIS).to receive(:set).and_call_original
+    %i[events signup].each do |kind|
+      allow(REDIS).to receive(:set).with(described_class.generation_key(kind), anything).and_raise(Redis::CannotConnectError)
+    end
+  end
+
   before { allow(EventbriteIntegration::Configuration).to receive(:organization_ids).and_return([]) }
 
   it 'batches projected metadata, distinguishes organizations and caches missing records' do
@@ -85,10 +92,12 @@ RSpec.describe EventbriteIntegration::DisplayCache do
     expect(described_class.send(:publish, :events, token, { key => old }, Time.current.to_f - 1)).to be(false)
   end
 
-  it 'falls back on Redis read/write failures without failing persisted changes' do
+  it 'falls back on display-cache read/write failures without failing persisted changes' do
     record = event
-    allow(REDIS).to receive(:eval).and_raise(Redis::CannotConnectError)
-    allow(REDIS).to receive(:set).and_raise(Redis::CannotConnectError)
+    allow(REDIS).to receive(:eval).and_call_original
+    allow(REDIS).to receive(:eval).with(described_class::READ, any_args).and_raise(Redis::CannotConnectError)
+    allow(REDIS).to receive(:eval).with(described_class::PUBLISH, any_args).and_raise(Redis::CannotConnectError)
+    fail_display_invalidation
     expect { record.update!(name: 'Still saved') }.not_to raise_error
     expect(described_class.fetch_events([['org', 'event']]).values.first['name']).to eq('Still saved')
     expect(described_class.signup_choices.first['name']).to eq('Still saved')
@@ -142,7 +151,7 @@ RSpec.describe EventbriteIntegration::DisplayCache do
     day = Time.current.in_time_zone('America/New_York').to_date.iso8601
     choices_key = data_key(:signup, day)
     deadlines = [metadata_key, choices_key].map { |key| JSON.parse(REDIS.get(key))['expires_at'] }
-    allow(REDIS).to receive(:set).and_raise(Redis::CannotConnectError)
+    fail_display_invalidation
     expect { record.update!(name: 'Persisted change') }.not_to raise_error
     expect(described_class.fetch_events([['org', 'event']]).values.first['name']).to eq('Workshop')
     expect(described_class.signup_choices.first['name']).to eq('Workshop')
