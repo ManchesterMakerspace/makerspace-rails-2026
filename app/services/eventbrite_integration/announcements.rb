@@ -6,7 +6,8 @@ module EventbriteIntegration
     end
 
     def hydrate(id)
-      event = @sync.import_event(@client.get("events/#{id}/", 'expand' => 'venue,logo'))
+      started = Time.current
+      event = @sync.import_event(@client.get("events/#{id}/", 'expand' => 'venue,logo'), started)
       # Availability changes must reach saved messages even if inventory fails next.
       dirty_event(event)
       event
@@ -51,10 +52,11 @@ module EventbriteIntegration
     def series(event)
       hydrate(event.announcement_scope) unless event.series_parent
       result = []
+      started = Time.current
       @client.each_page("series/#{event.announcement_scope}/events/", { 'order_by' => 'start_asc' }) do |body, _|
         body.fetch('events').each do |data|
           raise Client::ApiError.new(403, 'ORGANIZATION_MISMATCH') unless data['organization_id'].to_s == event.organization_id
-          item = @sync.import_event(data)
+          item = @sync.import_event(data, started)
           dirty_event(item)
           result << item
         end
@@ -62,26 +64,51 @@ module EventbriteIntegration
       result
     end
 
-    def refresh(event)
+    def refresh(event, reconcile: false, persist_classes: false)
       Lease.with("inventory:#{event.organization_id}:#{event.eventbrite_id}") do |check|
-        fresh = hydrate(event.eventbrite_id)
-        return fresh unless fresh.announcement_public?
+        started = Time.current
+        data = @client.get("events/#{event.eventbrite_id}/", 'expand' => 'venue,logo')
+        unless data.fetch('organization_id').to_s == event.organization_id && data.fetch('id').to_s == event.eventbrite_id
+          raise Client::ApiError.new(403, 'EVENT_IDENTITY_MISMATCH')
+        end
+        unless data['status'].present? && (data.key?('start') || data['status'] == 'deleted')
+          raise Client::ApiError.new(502, 'INCOMPLETE_EVENT')
+        end
+        fresh = @sync.import_event(data, started)
+        dirty_event(fresh) unless reconcile
+        eligible = reconcile ? EventListReconciliation.occurrence?(fresh) : fresh.announcement_public?
+        unless eligible
+          @sync.tickets(fresh) if persist_classes
+          return fresh
+        end
         classes = []
-        @client.each_page("events/#{event.eventbrite_id}/ticket_classes/") { |body, _| classes.concat(body.fetch('ticket_classes')) }
+        if persist_classes
+          @sync.tickets(fresh) { |ticket| classes << ticket }
+        else
+          @client.each_page("events/#{event.eventbrite_id}/ticket_classes/") { |body, _| classes.concat(body.fetch('ticket_classes')) }
+        end
         tiers = []
         if classes.any? { |ticket| ticket['inventory_tier_id'].present? }
           body = @client.get("events/#{event.eventbrite_id}/inventory_tiers/")
           if body.key?('pagination')
-            @client.each_page("events/#{event.eventbrite_id}/inventory_tiers/") { |page, _| tiers.concat(page.fetch('inventory_tiers')) }
+            @client.each_page("events/#{event.eventbrite_id}/inventory_tiers/", first_page: body) { |page, _| tiers.concat(page.fetch('inventory_tiers')) }
           else
             tiers = body.fetch('inventory_tiers')
           end
+          tier_ids = tiers.map { |tier| tier.fetch('id').to_s }
+          required = classes.filter_map { |ticket| ticket['inventory_tier_id'].presence&.to_s }
+          raise Client::ApiError.new(502, 'INCOMPLETE_INVENTORY') if (required - tier_ids).any?
         end
         sold, remaining = self.class.totals(classes, tiers, fresh.capacity)
+        if classes.any? && ((sold.nil? && !fresh.tickets_sold.nil?) || (remaining.nil? && !fresh.tickets_remaining.nil?))
+          raise Client::ApiError.new(502, 'INCOMPLETE_INVENTORY')
+        end
         sales = TicketSales.snapshot(classes, tiers, remaining: remaining)
         check.call
-        fresh.set(sales.merge(tickets_sold: sold, tickets_remaining: remaining, inventory_updated_at: Time.current))
-        dirty_event(fresh)
+        EventListCache.with_change(fresh.id) do
+          fresh.set(sales.merge(tickets_sold: sold, tickets_remaining: remaining, inventory_updated_at: Time.current))
+        end
+        dirty_event(fresh) unless reconcile
         fresh
       end
     end
@@ -150,15 +177,20 @@ module EventbriteIntegration
       end
       events = []
       orgs.uniq.each do |org|
-        @client.each_page("organizations/#{org}/events/", { 'time_filter' => 'current_future', 'show_series_parent' => 'false' }) do |body, _|
+        # Already-finished events that started today still belong to the staff list.
+        listing_started = Time.current
+        @client.each_page("organizations/#{org}/events/", { 'time_filter' => 'all', 'show_series_parent' => 'false' }) do |body, _|
           body.fetch('events').each do |data|
-            event = @sync.import_event(data)
+            event = EventListReconciliation.import_current(@sync, data, read_started_at: listing_started)
+            next unless event
             events.concat(event.series_parent ? series(event) : [event])
           end
         end
       end
       candidates = events.uniq(&:id).select { |event| event.announcement_upcoming? && event.starts_at >= start && event.starts_at < finish }
-      candidates = candidates.map { |event| refresh(event) }.select { |event| event.announcement_upcoming? && event.starts_at >= start && event.starts_at < finish }
+      refreshed = candidates.map { |event| refresh(event) }
+      yield refreshed.select(&:announcement_public?).map(&:id) if block_given?
+      candidates = refreshed.select { |event| event.announcement_upcoming? && event.starts_at >= start && event.starts_at < finish }
       candidates.select { |event| event.series_id.present? }.uniq { |event| [event.organization_id, event.series_id] }.each { |event| hydrate(event.series_id) }
       candidates.group_by { |event| [event.organization_id, event.announcement_scope] }.map do |_, group|
         request(group.first, 'reminder', group.map(&:eventbrite_id), day: start.in_time_zone('America/New_York').to_date.iso8601)

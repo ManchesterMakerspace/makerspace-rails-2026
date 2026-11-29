@@ -27,6 +27,8 @@ class EventbriteEvent
 
   after_save :invalidate_changed_display_cache
   after_destroy :invalidate_display_cache
+  around_save :publish_event_list_change, if: -> { new_record? || (changed & EventbriteIntegration::EventListIndex::FIELDS).any? }
+  around_destroy :publish_event_list_change
 
   def announcement_public? = listed && !restricted && invalidated_at.nil? && %w[live started ended completed].include?(status)
   def announcement_upcoming? = announcement_public? && !series_parent && starts_at && starts_at > Time.current
@@ -46,6 +48,10 @@ class EventbriteEvent
   end
 
   private
+
+  def publish_event_list_change(&write)
+    EventbriteIntegration::EventListCache.with_change(id, &write)
+  end
 
   def invalidate_changed_display_cache
     fields = previous_changes.keys

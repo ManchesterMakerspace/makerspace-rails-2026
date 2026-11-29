@@ -9,7 +9,10 @@ namespace :eventbrite do
       configured_channel: configured_channel,
       effective_channel: Service::SlackConnector.safe_channel(configured_channel)
     )} (new posts; existing messages retain their saved channel)"
-    deliveries = EventbriteIntegration::Announcements.new(EventbriteIntegration::Backfill::WaitingClient.new).upcoming(days)
+    client = EventbriteIntegration::Backfill::WaitingClient.new
+    reconciliation = EventbriteIntegration::EventListReconciliation.new(client)
+    refreshed_ids = []
+    deliveries = EventbriteIntegration::Announcements.new(client).upcoming(days) { |ids| refreshed_ids = ids }
     counts = Hash.new(0)
     deliveries.each do |delivery|
       previously_posted = delivery.ts.present?
@@ -37,14 +40,18 @@ namespace :eventbrite do
       warn 'Failed records are not retried by announce_upcoming. Correct the reported cause, then run bundle exec rake eventbrite:retry_failed for known failures.'
       warn 'AMBIGUOUS_SEND or sending_at without ts requires checking Slack and reconciling the receipt before retrying; see docs/eventbrite.md.'
     end
+    reconciliation.finish!(refreshed_ids)
     raise 'Eventbrite announcements incomplete; see delivery details above and docs/eventbrite.md' if counts[:failed] + counts[:deferred] > 0
+  rescue StandardError
+    reconciliation&.report('incomplete')
+    raise
   end
 
   %w[events orders attendees].each do |kind|
     desc "Backfill Eventbrite #{kind}; NAME_INCLUDE/NAME_EXCLUDE, CHANGED_SINCE and RESUME_RUN_ID documented in docs/eventbrite.md"
     task "backfill_#{kind}" => :environment do
       backfill = EventbriteIntegration::Backfill.new(kind)
-      run = backfill.call
+      run = backfill.call(reconcile_lists: kind == 'events')
       puts "Eventbrite run #{run.id}: processed=#{run.processed} skipped=#{run.skipped} failed=0"
     rescue StandardError => error
       run = backfill&.run

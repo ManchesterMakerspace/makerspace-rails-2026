@@ -11134,6 +11134,7 @@
     "/admin/eventbrite/events": {
       "get": {
         "summary": "Lists restricted Eventbrite events",
+        "description": "Date ranges starting today or later use the current event list. Dates are inclusive in America/New_York. Event details include ticket classes.",
         "tags": [
           "Eventbrite"
         ],
@@ -15643,7 +15644,7 @@
         ],
         "operationId": "listPublicEventbriteEvents",
         "security": [],
-        "description": "Defaults to compact HTML rows with the event title, start time, summary and ticket availability. HTML shows SOLD OUT for zero remaining tickets. Titles with a public URL open Eventbrite in a new tab. Use .html, .json, .xml or Accept. Returns listed, valid, unrestricted occurrences in allowed organizations, excluding draft and deleted events. Includes Open House. Results are ordered by start time.",
+        "description": "Defaults to HTML with the heading \"Upcoming events\". Each row shows the event title, local start time (e.g. Thursday Dec 3rd, 6PM), summary and ticket availability. HTML shows SOLD OUT for zero remaining tickets. Titles with a public URL open Eventbrite in a new tab. Use .html, .json, .xml or Accept. Returns listed, valid, unrestricted occurrences in allowed organizations, excluding draft and deleted events. Includes Open House. Results are ordered by start time.",
         "parameters": [
           {
             "name": "max_days",
@@ -15688,6 +15689,20 @@
         "responses": {
           "200": {
             "description": "Matching public events in chronological order",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Public HTML is fresh for 14400 seconds. JSON and XML are fresh for 7200 seconds."
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Includes Accept for content negotiation."
+              }
+            },
             "content": {
               "text/html": {
                 "schema": {
@@ -15771,6 +15786,14 @@
           },
           "400": {
             "description": "Invalid filter",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Invalid filter responses use no-store."
+              }
+            },
             "content": {
               "text/plain": {
                 "schema": {
@@ -15794,6 +15817,17 @@
                     }
                   }
                 }
+              }
+            }
+          },
+          "406": {
+            "description": "Unsupported representation",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Unsupported representations use no-store."
               }
             }
           }

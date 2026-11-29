@@ -78,7 +78,7 @@ module EventbriteIntegration
 
       # Invoke outside an outer transaction. Partial imports must invalidate too.
       def with_event_changes(pairs = nil)
-        yield
+        EventListCache.with_change { yield }
       ensure
         invalidate_events(pairs)
         invalidate_signup_choices

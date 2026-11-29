@@ -230,6 +230,53 @@ and React deploy.
 
 ### Read performance and display caching
 
+#### Event list caching
+
+Redis serves all three public feed formats and the staff Events list when
+`from_date` falls on or after today in America/New_York. The staff list includes
+permitted private records and earlier starts on the selected day. The public
+index includes only publicly visible occurrences, including events that started
+on an earlier day and are still running. Each request applies its filters, sort
+and pagination. Staff details and history ranges that extend before today use MongoDB.
+
+Each occurrence expires 24 hours after its end, or 24 hours after its start
+when it has no end. Rescheduling updates the deadline. The staff list uses
+MongoDB when the last hour of a 25-hour Eastern day could include expired entries.
+Empty lists are cache hits. An absent index, missing row or interrupted writer
+triggers a coordinated refill from MongoDB. Concurrent readers can fall back
+to MongoDB. Requests never contact Eventbrite. The public HTML response can
+be reused for four hours, and the JSON and XML responses for two hours.
+
+Event metadata saves, deletes and inventory updates mark the list pending
+before writing to MongoDB. If Redis cannot record that marker, the write
+fails for retry. If publication fails after persistence, reads use MongoDB
+until repair. A staged refill checks the write revision before publication.
+Use `DisplayCache.with_event_changes` around callback-bypassing bulk updates,
+outside any surrounding transaction.
+
+Both `eventbrite:backfill_events` and `eventbrite:announce_upcoming[days]`
+refresh expanded event details, ticket classes and applicable inventory tiers
+for current and future occurrences across the allowed organizations. Name
+filters govern which events the original backfill counts and whose ticket-class
+records it imports. The days argument controls which Slack reminders are sent.
+Organization listings include earlier-today starts. Only eligible occurrences
+need detailed calls for reconciliation. A resumed backfill also reads the
+pages preceding its checkpoint. Each run reuses inventory already fetched.
+Provider errors or interrupted pagination retain the previous inventory for
+the affected event and fail the run before promotion. Resume an incomplete
+backfill with its run ID or rerun the announcement command. Reconciliation
+alone does not post or queue Slack messages.
+
+After deploying all Rails readers and writers, run `bundle exec rake eventbrite:backfill_events`
+once to verify upstream inventory and warm Redis. The existing commands use the
+shared provider rate limiter. No new environment variables or scheduler entries
+are required. Count `[EventbriteEventLists]` log entries by audience and outcome
+(`hit`, `refill`, `mongo_fallback`). Reconciliation logs include the outcome,
+occurrence count, actual provider request count and elapsed seconds, including
+partial progress when a run fails.
+
+#### Staff metadata and signup choices
+
 Staff history presentation batches parent events/ticket names and aggregates
 distinct order member IDs once for the selected page. Member/link order filters
 use an indexed organization-and-order existence join before counting/pagination,

@@ -2,7 +2,8 @@ module SpecRedisCleanup
   LIMIT_PATTERNS = %w[pay_now_cooldown/* pay_now_day/* pay_now_handled/* household_invite_*].freeze
 
   def self.reset!
-    cursors = LIMIT_PATTERNS.to_h { |pattern| [pattern, '0'] }
+    patterns = [*LIMIT_PATTERNS, "#{EventbriteIntegration::EventListCache.control}:*"]
+    cursors = patterns.to_h { |pattern| [pattern, '0'] }
     reset_caches = true
 
     until cursors.empty?
@@ -24,6 +25,7 @@ module SpecRedisCleanup
   end
 
   def self.enqueue_cache_reset(pipeline)
+    pipeline.del(EventbriteIntegration::EventListCache.control)
     # DatabaseCleaner bypasses model callbacks. Rotate the same generation keys
     # as the app, so a fill started before cleanup cannot publish stale data.
     pipeline.eval(AvailableShopCache::INVALIDATE,

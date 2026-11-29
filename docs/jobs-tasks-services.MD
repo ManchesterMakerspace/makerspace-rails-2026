@@ -1573,7 +1573,12 @@ Both sorts apply before paging. Cached staff event summaries include the start
 and end times for rendering date ranges. Invalid date filters return 400.
 `EventbriteIntegration::PublicEvents` reads allowed organizations' public
 occurrences and stored inventory for the [HTML/JSON/XML feed](volunteer-public-resources.MD#eventbrite-events).
-It validates query parameters, projects public fields, and makes no provider calls or writes.
+It validates query parameters and returns the public field projection. `EventListCache`
+and `EventListIndex` serve the public feed and date-bounded staff Events lists
+from Redis, rebuilding incomplete indexes from MongoDB. Event saves and deletes,
+inventory updates and bulk changes fence concurrent reads until publication or repair.
+Public HTTP freshness is four hours for HTML and two hours for JSON/XML.
+`PublicEventbriteEventsHelper` formats the weekday, date and time in the event's timezone for HTML, using Eastern time when the timezone is missing or unrecognized.
 
 `EventbriteDeliveryJob` hydrates persisted receiver pointers through the API token,
 enforces the optional organization allowlist when nonempty, and idempotently
@@ -1633,7 +1638,7 @@ or exposes raw IDs, authorities, query values, credentials, or private receiver 
 
 Manual operator Rake tasks: `eventbrite:backfill_events`, `eventbrite:backfill_orders`,
 `eventbrite:backfill_attendees`, `eventbrite:retry_failed`. They modify local MongoDB
-data only and share Redis throttles with live ingestion. None is exposed through
+data and maintain Redis list entries for event changes. They share Redis throttles with live ingestion. None is exposed through
 the admin run-job API. Invocation, filters, resume, errors, credentials and
 deployment requirements: [Eventbrite operator guide](eventbrite.md).
 
@@ -1656,7 +1661,13 @@ and filters. See the operator guide for live historical-completeness checks.
 EventbriteDeliveryJob invokes EventbriteIntegration::Announcements after resource
 synchronization and before completing its durable inbox entry. The service hydrates
 public event details, resolves series, refreshes admission inventory, and records
-publication/update intent. Backfills do not invoke it. AnnouncementMessage produces
+publication/update intent. `EventListReconciliation` reuses the inventory reader
+in both the events backfill and upcoming announcer to verify every current and
+future occurrence, including those outside the task's name filters or Slack window.
+It stages the complete local index after provider pagination succeeds, retries
+local publication if a writer wins the race, and logs the outcome, provider
+request count and duration. Readers log cache hits, refills and MongoDB fallbacks.
+The events backfill uses the silent refresh path. AnnouncementMessage produces
 escaped accessible Block Kit and fallback text without attendee or buyer data.
 `TicketSales` derives the earliest future admission opening when none is on sale
 and the case-insensitive `member` ticket-name/description flag from the complete
