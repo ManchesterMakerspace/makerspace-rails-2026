@@ -1,4 +1,4 @@
-"""Input adapters. Project check-in and identity messages before queuing them."""
+"""Input adapters for door arrivals, identity changes and information-screen refreshes."""
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,7 +21,26 @@ LOG = logging.getLogger(__name__)
 CHECKIN_LOG = LOG.getChild("checkin")
 MUTATIONS = ("insert", "update", "replace", "delete")
 ACTIVITY = "activity/checkins/#"
-TOPICS = [("checkins/insert", 2), (ACTIVITY, 2)] + [(f"{c}/{op}", 2) for c in ("members", "cards") for op in MUTATIONS]
+DIRECTORY_COLLECTIONS = ("members", "cards")
+INFORMATION_SCREENS_BY_COLLECTION = {
+    "eventbrite_events": ("eventbrite",),
+    "invoice_options": ("rates",),
+    "reservations": ("reservations",),
+    "volunteer_tasks": ("tasks",),
+    "fix_tickets": ("tasks",),
+    "shops": ("tasks", "reservations"),
+    "tools": ("tasks", "reservations"),
+    "members": ("checkins", "reservations"),
+    "cards": ("checkins",),
+    "checkins": ("checkins",),
+}
+CORE_TOPICS = [("checkins/insert", 2), (ACTIVITY, 2)] + [
+    (f"{collection}/{op}", 2) for collection in DIRECTORY_COLLECTIONS for op in MUTATIONS
+]
+TOPICS = CORE_TOPICS + [
+    (f"{collection}/{op}", 2) for collection in INFORMATION_SCREENS_BY_COLLECTION
+    for op in MUTATIONS if (f"{collection}/{op}", 2) not in CORE_TOPICS
+]
 
 
 @dataclass
@@ -32,75 +51,103 @@ class Arrival:
     ids: set
     sources: set
 
+    def matches(self, record, identifier):
+        previous = self.record
+        if record.location.casefold() != previous.location.casefold():
+            return False
+        if record.uid and previous.uid:
+            return uid_key(record.uid) == uid_key(previous.uid)
+        if record.member_id is not None and previous.member_id is not None:
+            return str(record.member_id) == str(previous.member_id)
+        if record.name and previous.name:
+            return compatible_names(record.name, previous.name)
+        return identifier in self.ids
+
 
 class DoorFeed:
-    def __init__(self):
+    def __init__(self, on_persisted_checkin=None):
         self.seen = deque()
         self.last_public = None
+        self.on_persisted_checkin = on_persisted_checkin
 
-    def first_delivery(self, record, source, identifier, door_time, monotonic):
+    def arrival_time(self, record, source, identifier, door_time, monotonic):
+        """Return the first receipt time for a new arrival or useful enrichment."""
         while self.seen and self.seen[0].received <= monotonic - PERSONAL_SECONDS - 10:
             self.seen.popleft()
         for arrival in reversed(self.seen):
             previous = arrival.record
-            if record.location.casefold() != previous.location.casefold():
-                continue
-            if record.uid:
-                # A name-only greeting may precede the first verifiable UID.
-                if uid_key(record.uid) != uid_key(previous.uid):
-                    continue
-            elif not previous.name or not compatible_names(record.name, previous.name):
+            if not arrival.matches(record, identifier):
                 continue
             # Copies from the activity and change-stream feeds may have unrelated
             # IDs and timestamps a few seconds apart. Pair each format once so
             # another genuine, rapid tap on the same reader can still wake it.
             other_format = source not in arrival.sources and abs(door_time - arrival.door_time) <= COPY_INTERVAL
             if identifier in arrival.ids or other_format:
+                seen = source in arrival.sources and identifier in arrival.ids
                 arrival.sources.add(source)
                 arrival.ids.add(identifier)
+                if record.uid and not previous.uid:
+                    arrival.record = record
+                    return arrival.received
+                if record.name and not previous.name and not record.uid:
+                    if not previous.uid:
+                        arrival.record = record
+                    return None if seen else arrival.received
                 if record.uid and record.name and not previous.name:
                     # A name-only welcome may have displaced the first UID-only
                     # lookup. Give this fuller, independently credentialed copy
                     # one chance to complete the public greeting.
                     arrival.record = record
                     public = self.last_public
-                    return (public is not None and public.location.casefold() == record.location.casefold()
+                    if (public is not None and public.location.casefold() == record.location.casefold()
                             and abs(door_time - public.at) <= COPY_INTERVAL
-                            and compatible_names(record.name, public.name))
-                return False
+                            and compatible_names(record.name, public.name)):
+                        return arrival.received
+                return None
         self.seen.append(Arrival(monotonic, record, door_time, {identifier}, {source}))
-        return True
+        return monotonic
 
     def message(self, topic, payload, retained, now, monotonic):
         if topic == "checkins/insert" or mqtt.topic_matches_sub(ACTIVITY, topic):
             CHECKIN_LOG.debug("Received MQTT check-in on %s (%d bytes, retained=%s)", topic, len(payload), retained)
             record, operation, published, identifier, door_time = parse_checkin(payload)
             ages = [(now - stamp).total_seconds() for stamp in (published, record.at)]
+            if (topic == "checkins/insert" and operation == "insert" and not retained
+                    and -10 <= ages[0] < PERSONAL_SECONDS and self.on_persisted_checkin):
+                # A newly persisted backfill or copy of an earlier door tap can change the history list.
+                self.on_persisted_checkin(monotonic)
             if retained:
                 reason = "retained delivery"
             elif max(ages) >= PERSONAL_SECONDS:
                 reason = "stale publication or check-in time"
             elif min(ages) < -10:
                 reason = "publication or check-in time is in the future"
-            elif not (record.uid or record.name):
-                reason = "no card UID or display name for a greeting"
-            elif not self.first_delivery(record, (topic, operation), identifier, door_time, monotonic):
-                reason = "duplicate delivery"
             else:
-                self.last_public = None if record.uid else record
-                return ("checkin", record, monotonic, topic, True)
+                first = self.arrival_time(record, (topic, operation), identifier, door_time, monotonic)
+                if first is not None:
+                    self.last_public = record if record.name and not record.uid else None
+                    return ("checkin", record, first, topic, True)
+                reason = "duplicate delivery"
             CHECKIN_LOG.warning("MQTT check-in on %s ignored for welcome: %s", topic, reason)
             return ("checkin", record, monotonic, topic, False)
         if (topic, 2) not in TOPICS:
             return None
         collection, operation = topic.split("/")
+        directory = collection in DIRECTORY_COLLECTIONS
         if retained:
-            return ("resync",)
+            return ("resync",) if directory else None
         prefix, published, body = payload.decode("utf-8").split(None, 2)
         if prefix != operation:
             raise ValueError("Operation differs from topic")
-        int(published)
+        published_at = int(published)
+        if not directory and not -10 <= now.timestamp() - published_at < PERSONAL_SECONDS:
+            return None
         document = json_util.loads(body)["document"]
+        if not directory:
+            # The display worker re-reads its authoritative feed. Keep record fields off the queue.
+            if isinstance(document, dict) and document.get("_id") is not None:
+                return ("information_change", collection, monotonic)
+            return None
         if not isinstance(document, dict) or not isinstance(document.get("_id"), (ObjectId, str, int)):
             return ("resync",)
         # updateLookup can yield only documentKey when a full document
@@ -120,7 +167,7 @@ def reason_text(reason, legacy, properties=None):
 
 
 def start_mqtt(settings, emit):
-    feed = DoorFeed()
+    feed = DoorFeed(on_persisted_checkin=lambda at: emit("information_change", "checkins", at))
     pending = None
     timer = None
     subscription_lock = RLock()
@@ -172,13 +219,19 @@ def start_mqtt(settings, emit):
             if mid != pending:
                 return
             clear_subscription()
-        refused = [f"{topic}: {reason_text(qos, lambda _: 'subscription refused', properties)}"
-                   for (topic, _), qos in zip(TOPICS, grants) if getattr(qos, "value", qos) not in (0, 1, 2)]
         if len(grants) != len(TOPICS):
-            refused.append(f"received {len(grants)} of {len(TOPICS)} grants")
-        if refused:
-            LOG.error("MQTT subscription failed: %s", ", ".join(refused))
+            LOG.error("MQTT subscription failed: received %d of %d grants", len(grants), len(TOPICS))
             emit("disconnected")
+            return
+        refused = {topic: reason_text(qos, lambda _: "subscription refused", properties)
+                   for (topic, _), qos in zip(TOPICS, grants) if getattr(qos, "value", qos) not in (0, 1, 2)}
+        if refused:
+            LOG.error("MQTT subscription failed: %s", ", ".join(f"{topic}: {why}" for topic, why in refused.items()))
+            if any(topic in refused for topic, _ in CORE_TOPICS):
+                emit("disconnected")
+            else:
+                # A Pi with the original ACL can still trust its identity subscriptions.
+                emit("subscribed", tuple(refused))
         else:
             emit("subscribed")
 
@@ -196,7 +249,7 @@ def start_mqtt(settings, emit):
             # BSON decode errors can quote field values. These are payload errors, not driver errors.
             reason = str(error) if isinstance(error, CheckinFormatError) else type(error).__name__
             LOG.warning("Ignored malformed MQTT message on %s (%s)", msg.topic, reason)
-            event = ("resync",) if msg.topic.split("/")[0] in ("members", "cards") else None
+            event = ("resync",) if msg.topic.split("/")[0] in DIRECTORY_COLLECTIONS else None
         if event:
             emit(*event)
 

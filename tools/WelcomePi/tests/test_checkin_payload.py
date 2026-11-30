@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import unittest
 
-from welcomepi.inputs import ACTIVITY, DoorFeed, TOPICS
+from welcomepi.inputs import ACTIVITY, DoorFeed, MUTATIONS, TOPICS
 
 
 UTC = timezone.utc
@@ -16,6 +16,42 @@ class DoorRecords(unittest.TestCase):
 
     def receive(self, topic, text, at=0, retained=False):
         return self.feed.message(topic, text.encode(), retained, NOW, at)
+
+    def test_information_topics_only_forward_collection_and_receipt_time(self):
+        for collection in ("eventbrite_events", "invoice_options", "volunteer_tasks", "fix_tickets",
+                           "shops", "tools", "reservations", "checkins"):
+            for operation in MUTATIONS:
+                topic = f"{collection}/{operation}"
+                with self.subTest(topic=topic):
+                    self.assertIn((topic, 2), TOPICS)
+                    if topic == "checkins/insert":
+                        continue  # A fresh arrival follows the door handler and dismisses the screen.
+                    packet = f'{operation} {EPOCH} {{"document": {{"_id": "1", "private": "discard"}}}}'
+                    self.assertEqual(self.receive(topic, packet, at=3), ("information_change", collection, 3))
+                    self.assertIsNone(self.receive(topic, packet, retained=True))
+        self.assertEqual(len(TOPICS), len(set(TOPICS)))
+        self.assertIsNone(self.receive("invoices/insert", "unused"))
+        self.assertIsNone(self.receive("reservations/drop", "unused"))
+        self.assertIsNone(self.receive("tools/delete", f'delete {EPOCH} {{"document": null}}'))
+        for publication in (EPOCH - 120, EPOCH + 11):
+            self.assertIsNone(self.receive("tools/delete", f'delete {publication} {{"document": {{"_id": "1"}}}}'))
+        with self.assertRaises(ValueError):
+            self.receive("shops/insert", f'update {EPOCH} {{"document": {{"_id": "1"}}}}')
+
+    def test_newly_published_checkin_refreshes_history_even_when_earlier_door_tap_cannot_greet(self):
+        hints = []
+        self.feed = DoorFeed(on_persisted_checkin=hints.append)
+        doc = {"_id": "stored", "name": "River", "timeOf": EPOCH - 3600}
+        message = f'insert {EPOCH} ' + json.dumps({"document": doc})
+        self.assertFalse(self.receive("checkins/insert", message, at=5)[-1])
+        self.assertFalse(self.receive("checkins/insert", message, at=6, retained=True)[-1])
+        self.assertFalse(self.receive("checkins/insert", message.replace(str(EPOCH), str(EPOCH - 120)), at=7)[-1])
+        self.assertEqual(hints, [5])
+
+        message = message.replace(str(EPOCH - 3600), str(EPOCH))
+        self.assertTrue(self.receive("activity/checkins/reader", message, at=8)[-1])
+        self.assertFalse(self.receive("checkins/insert", message, at=9)[-1])
+        self.assertEqual(hints, [5, 9])
 
     def test_activity_welcome_uses_numeric_id_time_and_leaves_uid_empty(self):
         self.assertIn((ACTIVITY, 2), TOPICS)
@@ -50,6 +86,15 @@ class DoorRecords(unittest.TestCase):
                 doc = {"_id": EPOCH, "name": "River", **identifiers}
                 event = self.receive("activity/checkins/reader-1", f"welcome {EPOCH} " + json.dumps(doc))
                 self.assertEqual((event[1].name, event[1].uid), ("River", expected))
+
+    def test_member_id_only_checkin_is_new_once_even_without_a_welcome(self):
+        doc = {"_id": "first", "member_id": "m1", "timeOf": EPOCH}
+        first = f"insert {EPOCH} " + json.dumps(doc)
+        self.assertFalse(self.receive("checkins/insert", first, retained=True)[-1])
+        self.assertTrue(self.receive("checkins/insert", first)[-1])
+        self.assertFalse(self.receive("checkins/insert", first, at=1)[-1])
+        second = f"insert {EPOCH} " + json.dumps({**doc, "_id": "second"})
+        self.assertTrue(self.receive("checkins/insert", second, at=2)[-1])
 
     def test_reader_topic_and_numeric_publication_time_are_independent_of_location_and_identity(self):
         source = "activity/checkins/A0B1C2"
@@ -109,7 +154,7 @@ class DoorRecords(unittest.TestCase):
         self.assertEqual((name_only[1].uid, name_only[-1]), ("", True))
         self.assertFalse(self.receive(topic, short, at=1)[-1])
         verified = self.receive("activity/checkins/99FF", full, at=2)
-        self.assertEqual((verified[1].uid, verified[-1]), ("0011", True))
+        self.assertEqual((verified[1].uid, verified[2], verified[-1]), ("0011", name_only[2], True))
         self.assertFalse(self.receive("activity/checkins/99FF", full, at=3)[-1])
 
         # A later name-only copy must not interrupt the verified greeting.
@@ -129,7 +174,7 @@ class DoorRecords(unittest.TestCase):
         self.assertFalse(self.receive("checkins/insert", full, at=2, retained=True)[-1])
         self.assertFalse(self.receive("checkins/insert", full.replace(f"insert {EPOCH} ", "insert 1000000000 "), at=3)[-1])
         enriched = self.receive("checkins/insert", full, at=4)
-        self.assertEqual((enriched[-1], enriched[1].uid), (True, "00AF"))
+        self.assertEqual((enriched[-1], enriched[1].uid, enriched[2]), (True, "00AF", 0))
         self.assertFalse(self.receive("checkins/insert", full, at=5)[-1])
 
         for intervening in (None, welcome.replace("River", "Rowan")):

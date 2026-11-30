@@ -1,4 +1,5 @@
 """Projected, read-only queries against the makerspace Rails collections."""
+from dataclasses import replace
 from datetime import datetime, time, timedelta
 import re
 from threading import Lock
@@ -6,10 +7,11 @@ from threading import Lock
 from bson import ObjectId
 from pymongo import MongoClient
 
+from . import portal
 from .logs import MongoFailures
 from .recent import Checkin, RECENT_WINDOW, RecentCheckins
-from .state import (CARD_FIELDS, EASTERN, MEMBER_FIELDS, UTC, Directory, checkin_time, clock_label,
-                    day_bounds, identify, uid_key)
+from .state import (CARD_FIELDS, EASTERN, MEMBER_FIELDS, UTC, CardMatch, Directory, checkin_time, clock_label,
+                    day_bounds, identify, local_datetime, uid_key)
 
 
 def database_provider(uri, listener=None):
@@ -35,12 +37,14 @@ def object_id(value):
     return ObjectId(value) if isinstance(value, str) and ObjectId.is_valid(value) else value
 
 
-def names(collection, ids):
+def names(collection, ids, *, enabled_only=False):
     ids = {object_id(value) for value in ids if value is not None}
     if not ids:
         return {}
-    return {str(row["_id"]): row["name"] for row in collection.find(
-        {"_id": {"$in": list(ids)}}, ["name"]) if row.get("name")}
+    query = {"_id": {"$in": list(ids)}}
+    if enabled_only:
+        query["disabled"] = {"$ne": True}
+    return {str(row["_id"]): row["name"] for row in collection.find(query, ["name"]) if row.get("name")}
 
 
 def uid_filter(uid):
@@ -52,6 +56,29 @@ def uid_filter(uid):
 
 def points(value):
     return f"{value:g} pt" if value == 1 else f"{value:g} pts"
+
+
+def short_name(first, last):
+    first, last = (first or "").strip(), (last or "").strip()
+    return (first or "Member") + (" " + last[0] + "." if last else "")
+
+
+def checkin_name(record, directory):
+    # Some older holder fields contain contact details or the UID. An independently
+    # resolved member can still supply a name when the recorded label is unusable.
+    raw = record.name
+    identifier = r"(?:0[xX])?(?:[a-fA-F0-9]{2}[-: ]?){4,}|[A-F0-9]{4,}|[0-9]+"
+    if raw and ("@" in raw or uid_key(raw) == uid_key(record.uid) or re.fullmatch(identifier, raw)
+                or any(re.fullmatch(identifier, word) for word in raw.split())):
+        record = replace(record, name="")
+    entry = record.with_directory(directory)
+    member = directory.members.get(entry.member_id, {})
+    first, last = member.get("firstname"), member.get("lastname")
+    if entry.name.casefold() == " ".join(filter(None, (first, last))).strip().casefold():
+        return short_name(first, last)
+    # A historical label can belong to a past owner of this card.
+    parts = entry.name.split()
+    return short_name(parts[0] if parts else None, parts[-1] if len(parts) > 1 else None)
 
 
 class RailsData:
@@ -76,15 +103,17 @@ class RailsData:
         return member
 
     def scan_identity(self, uid, now):
-        """Return the eligible identity and whether the card resolved to a member record."""
+        """Only an exact, confirmed miss may enable reading a local card's NDEF."""
         if not isinstance(uid, str) or not uid.strip():
-            return None, False
+            return None, CardMatch.UNLINKED
         cards = list(self.db.cards.find({"uid": uid_filter(uid)}, list(CARD_FIELDS)).limit(2))
+        if not cards:
+            return None, CardMatch.ABSENT
         if len(cards) != 1 or uid_key(cards[0]["uid"]) != uid_key(uid):
-            return None, False
+            return None, CardMatch.UNLINKED
         member = self.db.members.find_one({"_id": cards[0].get("member_id"), "merged_at": None},
                                           list(MEMBER_FIELDS))
-        return identify(cards[0], member, now), member is not None
+        return identify(cards[0], member, now), CardMatch.LINKED if member else CardMatch.UNLINKED
 
     def valid_tools(self, member_id, now):
         # Mongoid Date is stored as midnight UTC for the calendar label.
@@ -98,14 +127,51 @@ class RailsData:
         tools = names(self.db.tools, self.valid_tools(member.member_id, now))
         return [(name, "") for name in sorted(tools.values(), key=str.casefold)]
 
+    def information(self, command, now):
+        if command == "eventbrite":
+            return portal.eventbrite()
+        if command == "rates":
+            return portal.rates()
+        if command == "reservations":
+            return self.reservation_details(now)
+        if command == "tasks":
+            return self.task_details(now)
+        if command == "checkins":
+            return self.checkin_details(now)
+        raise ValueError("Unknown information card")
+
+    def _public_resources(self, shop_ids, tool_ids):
+        # Public catalog visibility requires both the tool and its shop to be enabled.
+        tool_ids = {object_id(key) for key in tool_ids}
+        tools = list(self.db.tools.find({"_id": {"$in": list(tool_ids)}, "disabled": {"$ne": True}},
+                                        ["name", "shop_id"])) if tool_ids else []
+        shops = names(self.db.shops, set(shop_ids) | {tool.get("shop_id") for tool in tools}, enabled_only=True)
+        tool_names = {str(tool["_id"]): tool["name"] for tool in tools
+                      if tool.get("name") and str(tool.get("shop_id")) in shops}
+        return shops, tool_names
+
+    def _reservation_resources(self, now, hours, member=None):
+        query = {"status": {"$in": ["approved", "pending", "unpaid"]},
+                 "start_at": {"$lt": now + timedelta(hours=hours)}, "end_at": {"$gt": now}}
+        fields = ["start_at", "end_at", "shop_id", "tool_ids", "reservation_scope", "title", "status"]
+        if member:
+            query["member_id"] = member.member_id
+        else:
+            fields.append("member_id")
+        rows = list(self.db.reservations.find(query, fields).sort([("start_at", 1), ("_id", 1)]))
+        shop_ids = {r.get("shop_id") for r in rows}
+        tool_ids = {tool for r in rows for tool in r.get("tool_ids") or []}
+        if member:
+            shops, tools = names(self.db.shops, shop_ids), names(self.db.tools, tool_ids)
+        else:
+            shops, tools = self._public_resources(shop_ids, tool_ids)
+        for row in rows:
+            resources = [shops.get(str(row.get("shop_id")))]
+            resources.extend(tools.get(str(tool)) for tool in row.get("tool_ids") or [])
+            yield row, list(filter(None, resources))
+
     def reservations(self, member, now):
         now = now.astimezone(UTC)
-        query = {"member_id": member.member_id, "status": {"$in": ["approved", "pending", "unpaid"]},
-                 "start_at": {"$lt": now + timedelta(hours=12)}, "end_at": {"$gt": now}}
-        fields = ["start_at", "end_at", "shop_id", "tool_ids", "reservation_scope", "title", "status"]
-        rows = list(self.db.reservations.find(query, fields).sort([("start_at", 1), ("_id", 1)]))
-        shops = names(self.db.shops, (r.get("shop_id") for r in rows))
-        tools = names(self.db.tools, (tool for r in rows for tool in r.get("tool_ids", [])))
         today = now.astimezone(EASTERN).date()
 
         def when(dt):
@@ -114,15 +180,29 @@ class RailsData:
             return prefix + clock_label(dt)
 
         result = []
-        for row in rows:
-            resources = [shops.get(str(row.get("shop_id")))]
-            resources.extend(tools.get(str(tool)) for tool in row.get("tool_ids", []))
-            label = " · ".join(filter(None, resources)) or row.get("title") or "Reservation"
+        for row, resources in self._reservation_resources(now, 12, member):
+            label = " · ".join(resources) or row.get("title") or "Reservation"
             period = f"{when(row['start_at'])} – {when(row['end_at'])}"
             if row["status"] != "approved":
                 period += " · " + row["status"].title()
             result.append((label, period))
         return result
+
+    def reservation_details(self, now):
+        now = now.astimezone(UTC)
+        schedule = list(self._reservation_resources(now, 8))
+        ids = {object_id(row["member_id"]) for row, _ in schedule if row.get("member_id") is not None}
+        owners = {str(m["_id"]): short_name(m.get("firstname"), m.get("lastname"))
+                  for m in self.db.members.find({"_id": {"$in": list(ids)}, "merged_at": None},
+                                                ["firstname", "lastname"])} if ids else {}
+        rows = []
+        for row, resources in schedule:
+            period = f"{local_datetime(row['start_at'])} – {local_datetime(row['end_at'])}"
+            details = [*resources, owners.get(str(row.get("member_id")), "Member"), period, row["status"].title()]
+            if row["start_at"] <= now:
+                details.append("In progress")
+            rows.append((row.get("title") or "Reservation", " · ".join(details)))
+        return rows
 
     def eventbrite(self, now):
         start, end = day_bounds(now)
@@ -135,21 +215,51 @@ class RailsData:
                 self.db.eventbrite_events.find(query, ["name", "starts_at"]).sort([("starts_at", 1), ("_id", 1)])
                 if row.get("name")]
 
-    def opportunities(self, member, now, limit, min_points=1.0):
-        today = now.astimezone(EASTERN).date()
-        date_key = datetime.combine(today, time.min, UTC)
-        weekday = (today.weekday() + 1) % 7
+    def _claimable_tasks(self, date_key, weekday, fields, member=None):
         tasks_query = {"parent_task_id": None, "$or": [
             {"status": "available"},
             {"status": {"$in": ["reusable", "repeatable"]}, "day_of_week": {"$in": [None, weekday]}},
             {"status": "recurring", "day_of_week": {"$in": [None, weekday]},
              "$or": [{"next_available": None}, {"next_available": {"$lte": date_key}}]}]}
-        fields = ["title", "credit_value", "prerequisite_tool_ids"]
         tasks = list(self.db.volunteer_tasks.find(tasks_query, fields + ["status", "day_of_week", "ticket_id"]))
         ticket_ids = [t["ticket_id"] for t in tasks if t.get("ticket_id") is not None]
         tickets = {t["_id"]: t for t in self.db.fix_tickets.find(
             {"_id": {"$in": ticket_ids}, "status": {"$in": ["open", "in_progress", "waiting_for_parts"]}},
             ["reporter_id"])} if ticket_ids else {}
+        available = []
+        for task in tasks:
+            if task.get("ticket_id") is not None:
+                ticket = tickets.get(task["ticket_id"])
+                if not ticket or (member and ticket.get("reporter_id") == member.member_id):
+                    continue
+            available.append(task)
+        return available
+
+    def task_details(self, now):
+        today = now.astimezone(EASTERN).date()
+        tasks = self._claimable_tasks(datetime.combine(today, time.min, UTC), (today.weekday() + 1) % 7,
+                                      ["task_number", "title", "description", "credit_value", "shop_id",
+                                       "prerequisite_tool_ids"])
+        shops, tools = self._public_resources((t.get("shop_id") for t in tasks),
+            (tool for task in tasks for tool in task.get("prerequisite_tool_ids") or []))
+        rows = []
+        for task in sorted(tasks, key=lambda t: (t.get("task_number") is None, t.get("task_number"), str(t["_id"]))):
+            title = task["title"]
+            if task.get("task_number") is not None:
+                title = f"#{task['task_number']} {title}"
+            details = [points(task.get("credit_value", 1)), task.get("description"), shops.get(str(task.get("shop_id")))]
+            required = [tools[str(t)] for t in task.get("prerequisite_tool_ids") or [] if str(t) in tools]
+            if required:
+                details.append("Requires " + ", ".join(required))
+            rows.append((title, " · ".join(filter(None, details))))
+        return rows
+
+    def opportunities(self, member, now, limit, min_points=1.0):
+        today = now.astimezone(EASTERN).date()
+        date_key = datetime.combine(today, time.min, UTC)
+        weekday = (today.weekday() + 1) % 7
+        fields = ["title", "credit_value", "prerequisite_tool_ids"]
+        tasks = self._claimable_tasks(date_key, weekday, fields, member)
         events_query = {"status": "open", "$or": [{"event_date": None}, {"event_date": {"$gte": date_key}}]}
         cleared, claimed_once, in_progress = set(), set(), set()
         if member:
@@ -173,10 +283,6 @@ class RailsData:
         candidates = []
         for task in tasks:
             linked = task.get("ticket_id") is not None
-            if linked:
-                ticket = tickets.get(task["ticket_id"])
-                if not ticket or (member and ticket.get("reporter_id") == member.member_id):
-                    continue
             blocked = claimed_once if task["status"] == "reusable" else in_progress
             if task["_id"] in blocked or not qualified(task, bounty=linked):
                 continue
@@ -204,16 +310,10 @@ class RailsData:
             {"$unwind": "$member"}, {"$match": {"member.merged_at": None}}, {"$limit": 10},
             {"$project": {"first": "$member.firstname", "last": "$member.lastname", "total": 1}},
         ]
-        rows = []
-        for row in self.db.volunteer_credits.aggregate(pipeline):
-            last = (row.get("last") or "").strip()
-            short = (row.get("first") or "Member") + (" " + last[0] + "." if last else "")
-            rows.append((short, points(row["total"])))
-        return rows
+        return [(short_name(row.get("first"), row.get("last")), points(row["total"]))
+                for row in self.db.volunteer_credits.aggregate(pipeline)]
 
-    def recent(self, now):
-        end = now.astimezone(UTC)
-        start = end - RECENT_WINDOW
+    def _checkin_records(self, start, end):
         seconds, finish = start.timestamp(), end.timestamp()
         # Both legacy fields contain seconds, milliseconds and BSON dates.
         # ISO strings may carry a different zone; normalize before the final cut.
@@ -223,31 +323,49 @@ class RailsData:
         query = {"$or": [{field: {"$gte": low, "$lte": high}}
                          for field in ("timeOf", "time", "_id") for low, high in ranges]}
         fields = ["timeOf", "time", "holder", "name", "uid", "cardUID", "member_id", "where", "reader"]
-        candidates = {}
         for doc in self.db.checkins.find(query, fields):
             stamp = checkin_time(doc) or checkin_time({"time": doc["_id"]})
-            if stamp is None or not start <= stamp <= end:
-                continue
-            event = Checkin.from_document(doc, stamp)
-            key = event.member_id, uid_key(event.uid), event.name.casefold()
-            if key not in candidates or event.order() > candidates[key].order():
-                candidates[key] = event
+            if stamp is not None and start <= stamp <= end:
+                yield Checkin.from_document(doc, stamp)
 
+    def _checkin_directory(self, events):
         # Resolve cards in bulk once, including multiple cards assigned to the
         # same member. Name-only history remains usable without a current card.
         directory = Directory()
-        uids = {uid_key(event.uid) for event in candidates.values() if event.uid}
-        member_ids = {event.member_id for event in candidates.values() if event.member_id}
+        uids = {uid_key(event.uid) for event in events if event.uid}
+        member_ids = {event.member_id for event in events if event.member_id is not None}
         if uids:
             for card in self.db.cards.find({"uid": {"$in": [uid_filter(uid) for uid in uids]}}, ["uid", "member_id"]):
                 directory.update("cards", "insert", card)
                 if card.get("member_id"):
                     member_ids.add(card["member_id"])
         if member_ids:
-            for member in self.db.members.find({"_id": {"$in": list(member_ids)}, "merged_at": None},
+            ids = member_ids | {object_id(key) for key in member_ids}
+            for member in self.db.members.find({"_id": {"$in": list(ids)}, "merged_at": None},
                                                ["firstname", "lastname"]):
                 directory.update("members", "insert", member)
+            for key in member_ids - directory.members.keys():
+                if object_id(key) in directory.members:
+                    directory.members[key] = directory.members[object_id(key)]
+        return directory
+
+    def recent(self, now):
+        end = now.astimezone(UTC)
+        candidates = {}
+        for event in self._checkin_records(end - RECENT_WINDOW, end):
+            key = event.member_id, uid_key(event.uid), event.name.casefold()
+            if key not in candidates or event.order() > candidates[key].order():
+                candidates[key] = event
+
+        directory = self._checkin_directory(candidates.values())
         history = RecentCheckins()
         for event in sorted(candidates.values(), key=Checkin.order, reverse=True):
             history.add(event.with_directory(directory), end)
         return history.entries
+
+    def checkin_details(self, now):
+        end = now.astimezone(UTC)
+        records = sorted(self._checkin_records(end - timedelta(hours=24), end),
+                         key=Checkin.order, reverse=True)
+        directory = self._checkin_directory(records)
+        return [(checkin_name(record, directory), local_datetime(record.at)) for record in records]

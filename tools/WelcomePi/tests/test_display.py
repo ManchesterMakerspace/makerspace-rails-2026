@@ -15,8 +15,8 @@ from PIL import Image, ImageColor, ImageDraw
 from welcomepi.config import Settings
 from welcomepi.display import Display, Output, orientation, scanout
 from welcomepi.ledger import Avatar, Details, PrivateFileRedirect, fetch_avatar
-from welcomepi.render import BoardQR, Canvas, font, qr_image, qr_modules, render, section_pages, wrap
-from welcomepi.state import HOME, Identity, Screen, UTC
+from welcomepi.render import BoardQR, Canvas, font, information_pages, qr_image, qr_modules, render, section_pages, wrap
+from welcomepi.state import HOME, INFORMATION_TITLES, Identity, Screen, UTC
 
 
 class Layout(unittest.TestCase):
@@ -346,6 +346,52 @@ class Layout(unittest.TestCase):
                 corners.add((x + right < image.width, y + bottom < image.height))
         self.assertEqual(len(corners), 4)
 
+    def test_information_cards_have_public_headings_and_distinct_statuses(self):
+        for command, title in INFORMATION_TITLES.items():
+            screen = Screen(0)
+            screen.show_information(command, "AABB", 5)
+            for data, status in (({}, "Loading…"), ({"information": []}, "No entries to display."),
+                                 ({"information": [("Temporarily unavailable", "")]}, "Temporarily unavailable")):
+                with self.subTest(command=command, status=status), \
+                        patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as labels:
+                    image, count = render((320, 240), screen, self.now, data)
+                    visible = [c.args[3] for c in labels.call_args_list]
+                    self.assertEqual(visible, ["Sunday, November 22", title, status])
+                    self.assertEqual((image.size, count), ((320, 240), 1))
+
+    def test_all_information_pages_fit_and_reuse_text_measurements(self):
+        screen = Screen(0)
+        screen.show_information("tasks", "AABB", 5)
+        rows = [("Sort donated lumber", "Sort the donated lumber by length and wood type. " * 9),
+                ("Clean the laser bed", "Gather tools marked " + "W" * 80),
+                ("Refill the first aid kit", "A one-line description.")]
+        for size, variant in (((320, 240), 0), ((320, 480), 1)):
+            information_pages.cache_clear()
+            args = (size, screen, self.now, {"information": rows})
+            with self.subTest(size=size), patch("welcomepi.render.wrap", wraps=wrap) as measure:
+                _, count = render(*args, variant=variant, stroke=1)
+                self.assertGreater(count, 1)
+                self.assertGreater(measure.call_count, 0)
+                measure.reset_mock()
+                details, titles = [], []
+                for page in range(count):
+                    with patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as drawn:
+                        image, pages = render(*args, page, variant=variant, stroke=1)
+                    self.assertEqual((image.size, pages), (size, count))
+                    self.assertEqual(drawn.call_args_list[-1].args[3], f"{page + 1}/{count}")
+                    for c in drawn.call_args_list[2:-1]:  # list text between header and page counter
+                        canvas, x, y, line, face, *_ = c.args
+                        left, top, right, bottom = face.getbbox(line, anchor="lt", stroke_width=1)
+                        self.assertGreaterEqual(min(x + left, y + top), 0)
+                        self.assertLessEqual(x + right, size[0])
+                        self.assertLessEqual(y + bottom, size[1])
+                        (titles if face is canvas.bold else details).append(line)
+                measure.assert_not_called()
+                self.assertTrue(all(title in titles for title, _ in rows))
+                # Joining wrapped fragments also restores the long unbroken word.
+                self.assertEqual("".join("".join(details).split()),
+                                 "".join("".join(detail for _, detail in rows).split()))
+
 
 class Hardware(unittest.TestCase):
     def test_personal_volunteer_point_minimum(self):
@@ -370,12 +416,14 @@ class Hardware(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, key):
                 Settings.load({**env, key: value})
 
-    def test_board_appearance_intervals(self):
+    def test_display_intervals(self):
         env = {"MLAB_URI": "test", "LEDGER_URI": "test", "MQTT_HOST": "broker"}
         settings = Settings.load(env)
         self.assertEqual((settings.layout_interval_minutes, settings.dim_after_minutes), (7, 15))
+        self.assertEqual(settings.information_refresh_seconds, 300)
         for key, field in (("WELCOMEPI_LAYOUT_INTERVAL_MINUTES", "layout_interval_minutes"),
-                           ("WELCOMEPI_DIM_AFTER_MINUTES", "dim_after_minutes")):
+                           ("WELCOMEPI_DIM_AFTER_MINUTES", "dim_after_minutes"),
+                           ("WELCOMEPI_INFORMATION_REFRESH_SECONDS", "information_refresh_seconds")):
             self.assertEqual(getattr(Settings.load({**env, key: "3"}), field), 3)
             for invalid in ("0", "-1", "1.5", "", "never"):
                 with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(ValueError, key):

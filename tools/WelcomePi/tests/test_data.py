@@ -10,7 +10,7 @@ from pymongo import MongoClient
 
 from welcomepi.data import RailsData
 from welcomepi.ledger import LedgerData
-from welcomepi.state import EASTERN, UTC, day_bounds
+from welcomepi.state import CardMatch, EASTERN, UTC, day_bounds
 
 
 class Reads(TestCase):
@@ -42,14 +42,14 @@ class Reads(TestCase):
         self.assertEqual(self.member, self.source.directory().lookup(self.uid.lower(), self.now))
         self.assertEqual(self.member, self.source.identity(self.uid.lower(), self.now))
         self.assertIsNone(self.source.identity("04B0", self.now))
-        self.assertEqual(self.source.scan_identity("04B0", self.now), (None, False))
-        self.assertEqual(self.source.scan_identity(self.uid, self.now + timedelta(days=1)), (None, True))
+        self.assertEqual(self.source.scan_identity("04B0", self.now), (None, CardMatch.ABSENT))
+        self.assertEqual(self.source.scan_identity(self.uid, self.now + timedelta(days=1)), (None, CardMatch.LINKED))
         self.assertIsNone(self.source.identity(self.uid, self.now + timedelta(days=1)))
         self.db.members.update_one({"_id": self.id}, {"$set": {"merged_at": self.now}})
-        self.assertIsNone(self.source.identity(self.uid, self.now))
+        self.assertEqual(self.source.scan_identity(self.uid, self.now), (None, CardMatch.UNLINKED))
         self.db.members.update_one({"_id": self.id}, {"$unset": {"merged_at": ""}})
         self.db.cards.insert_one({"uid": self.uid.lower(), "validity": "lost"})
-        self.assertIsNone(self.source.identity(self.uid, self.now))
+        self.assertEqual(self.source.scan_identity(self.uid, self.now), (None, CardMatch.UNLINKED))
         self.assertIsNone(self.source.directory().lookup(self.uid, self.now))
 
     def test_card_uid_selects_the_assigned_member_even_with_identical_names(self):
@@ -171,6 +171,81 @@ class Reads(TestCase):
             if i % 2:
                 self.db.members.insert_one({"_id": missing, "merged_at": self.now})
         self.assertEqual(self.source.leaderboard(), [("Robin D.", "4.5 pts")])
+
+    def test_task_card_lists_all_claimable_parents_with_public_details(self):
+        shop = self.db.shops.insert_one({"name": "Metal"}).inserted_id
+        hidden_shop = self.db.shops.insert_one({"name": "Staff", "disabled": True}).inserted_id
+        tools = [self.db.tools.insert_one(row).inserted_id for row in [
+            {"name": "Lathe", "shop_id": shop}, {"name": "Hidden saw", "shop_id": shop, "disabled": True},
+            {"name": "Staff drill", "shop_id": hidden_shop}]]
+        self.task("Polish", .5, "repeatable", task_number=5, day_of_week=0, shop_id=shop,
+                  description="Polish the bench.", prerequisite_tool_ids=[str(t) for t in tools])
+        self.task("Restock", 2, "available", task_number=1, description="Refill the bins.", shop_id=hidden_shop)
+        self.task("Next week", 2, "repeatable", day_of_week=1)
+        self.task("Cooling", 2, "recurring", next_available=self.today + timedelta(days=1))
+        self.task("Child", 1, "available", parent_task_id=ObjectId())
+        self.task("Mine", 1, "claimed")
+        self.task("Closed bounty", 3, "available", ticket_id=42)
+        self.db.fix_tickets.insert_one({"_id": 42, "status": "resolved"})
+        self.event("Volunteer event", 1)
+        rows = self.source.information("tasks", self.now)
+        self.assertEqual(rows, [("#1 Restock", "2 pts · Refill the bins."),
+                                ("#5 Polish", "0.5 pts · Polish the bench. · Metal · Requires Lathe")])
+
+    def test_reservation_card_across_members_and_midnight_with_exclusive_boundaries(self):
+        shop = self.db.shops.insert_one({"name": "Wood"}).inserted_id
+        tool = self.db.tools.insert_one({"name": "Router", "shop_id": shop}).inserted_id
+        second = self.db.members.insert_one({"firstname": "Avery", "lastname": "Example"}).inserted_id
+        for title, owner, status, begin, end in [
+            ("Assembly", self.id, "pending", -1, 2), ("Cutting", second, "unpaid", 2, 3),
+            ("Bench", self.id, "approved", 7.99, 10), ("Ended", self.id, "approved", -1, 0),
+            ("Tomorrow", self.id, "approved", 8, 10), ("Cancelled", self.id, "cancelled", 0, 1),
+            ("Denied", self.id, "denied", 0, 1)]:
+            self.db.reservations.insert_one({"title": title, "member_id": owner, "status": status,
+                "shop_id": shop, "tool_ids": [str(tool)], "start_at": self.now + timedelta(hours=begin),
+                "end_at": self.now + timedelta(hours=end)})
+        rows = self.source.information("reservations", self.now)
+        self.assertEqual([label for label, _ in rows], ["Assembly", "Cutting", "Bench"])
+        self.assertEqual(rows[0][1], "Wood · Router · Robin D. · Sun Nov 22, 2026 · 9:00 PM EST – "
+                         "Mon Nov 23, 2026 · 12:00 AM EST · Pending · In progress")
+        self.assertIn("Avery E.", rows[1][1])
+        self.assertIn("Unpaid", rows[1][1])
+        self.assertNotIn("In progress", rows[1][1])
+        self.assertIn("Approved", rows[2][1])
+
+    def test_checkin_card_keeps_each_visit_in_last_24_elapsed_hours_across_dst(self):
+        end = datetime(2026, 11, 1, 7, 5, tzinfo=UTC)
+        start = end - timedelta(hours=24)
+        fall_back = end.replace(hour=6, minute=30)
+        self.db.members.update_one({"_id": self.id}, {"$set": {"firstname": "Robin Ann", "lastname": "Van Dyke"}})
+        docs = [
+            {"member_id": str(self.id), "timeOf": fall_back},
+            {"cardUID": self.uid.lower(), "time": str(int((fall_back.timestamp() - 3600) * 1000))},
+            {"holder": "Previous Owner", "uid": self.uid, "timeOf": end.isoformat()},
+            {"name": "Quinn James", "_id": int(start.timestamp())},  # oldest inclusive edge
+            {"holder": "Older", "time": start - timedelta(milliseconds=1)},
+            {"holder": "Later", "time": end + timedelta(milliseconds=1)},
+            {"name": "Ash", "time": int(end.timestamp()) - 5},
+            {"time": int(end.timestamp()) - 6},
+        ]
+        self.db.checkins.insert_many(docs)
+        rows = self.source.information("checkins", end)
+        self.assertEqual([name for name, _ in rows], ["Previous O.", "Ash", "Member", "Robin Ann V.",
+                                                      "Robin Ann V.", "Quinn J."])
+        self.assertEqual([detail for _, detail in rows[3:]],
+                         ["Sun Nov 1, 2026 · 1:30 AM EST", "Sun Nov 1, 2026 · 1:30 AM EDT",
+                          "Sat Oct 31, 2026 · 3:05 AM EDT"])
+
+    def test_checkin_card_omits_email_and_card_identifiers_from_legacy_holder_labels(self):
+        for idx, fields in enumerate([{"name": "guest@example.test"},
+                                      {"holder": "DEADBEEF"},
+                                      {"holder": "AA:BB:CC:DD"},
+                                      {"holder": "1234567"},
+                                      {"holder": "04A2B38F visitor"},
+                                      {"holder": self.uid.lower(), "cardUID": self.uid}]):
+            self.db.checkins.insert_one({"timeOf": self.now - timedelta(seconds=idx), **fields})
+        self.assertEqual([name for name, _ in self.source.information("checkins", self.now)],
+                         ["Member"] * 5 + ["Robin D."])
 
     def test_recent_seed_normalizes_legacy_times_and_includes_exact_window_edges(self):
         end = self.now.replace(hour=13)  # The 16-hour window crosses local midnight.

@@ -2,6 +2,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
+from enum import Enum, auto
 from zoneinfo import ZoneInfo
 
 
@@ -9,6 +10,14 @@ EASTERN = ZoneInfo("America/New_York")
 UTC = timezone.utc
 HOME = "HTTPS://MEMBERS.MANCHESTERMAKERSPACE.ORG/HOME"
 PERSONAL_SECONDS = 120
+INFORMATION_SECONDS = 15 * 60
+INFORMATION_TITLES = {
+    "eventbrite": "Upcoming Eventbrite events",
+    "tasks": "Available volunteer tasks",
+    "checkins": "Check-ins in the past 24 hours",
+    "rates": "Membership Options",
+    "reservations": "Reservations in the next 8 hours",
+}
 HANDOFF_SECONDS = 30
 SLEEP_SECONDS = 4 * 3600
 MEMBER_FIELDS = ("_id", "firstname", "lastname", "status", "role", "expirationTime", "merged_at")
@@ -21,6 +30,12 @@ def uid_key(uid):
     return uid
 
 
+class CardMatch(Enum):
+    ABSENT = auto()
+    UNLINKED = auto()  # A registered UID without a unique, identifiable owner.
+    LINKED = auto()
+
+
 def day_bounds(now):
     today = now.astimezone(EASTERN).date()
     start = datetime.combine(today, time.min, EASTERN)
@@ -29,6 +44,11 @@ def day_bounds(now):
 
 def clock_label(value):
     return value.astimezone(EASTERN).strftime("%I:%M %p").lstrip("0")
+
+
+def local_datetime(value):
+    local = value.astimezone(EASTERN)
+    return f"{local:%a %b} {local.day}, {local:%Y} · {clock_label(local)} {local:%Z}"
 
 
 def checkin_time(doc):
@@ -123,6 +143,7 @@ class Screen:
         self.page = "board"
         self.greeting = False
         self.record_first = ""
+        self.info_uid = None
         self.member = None
         self.pending = None
         self.generation = 0
@@ -134,12 +155,18 @@ class Screen:
     def show(self, page, at, member=None, *, record_first=""):
         self.page, self.member, self.entered = page, member, at
         self.record_first = record_first
+        self.info_uid = None
         self.greeting = page == "agenda"
         self.pending = None
         self.generation += 1
         self.visit += 1
         self.welcome_presented_at = None
         self.dated_welcome_presented = False
+
+    def show_information(self, command, uid, at):
+        self.show(command, at)
+        self.info_uid = uid
+        self.last_activity = max(self.last_activity, at)
 
     def greet_record(self, name, at):
         first = name.split()[0]
@@ -174,6 +201,7 @@ class Screen:
             if self.page != "sleep":
                 self.show("sleep", at)
         elif ((self.page in ("welcome", "agenda", "details") and idle >= PERSONAL_SECONDS)
+              or (self.info_uid is not None and at - self.entered >= INFORMATION_SECONDS)
               or (self.member and not self.member.valid(now))):
             self.show("board", at)
         elif self.pending and at >= self.entered + HANDOFF_SECONDS:

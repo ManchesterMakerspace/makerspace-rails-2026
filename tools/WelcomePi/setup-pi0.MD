@@ -91,14 +91,15 @@ Replace the sample hostnames and every `REPLACE` value with site-provisioned set
 | `LEDGER_URI` | Read-only MongoDB URI with the actual Ledger database in its path. Include the correct `authSource` and TLS options where required in each URI. Percent-encode reserved characters in URI usernames and passwords. |
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS`, `MQTT_USERNAME`, `MQTT_PASSWORD` | Broker and subscribe-only credentials for this Pi. The example uses TLS on port 8883 with the OS trust store. |
 | `MQTT_CAFILE` | For a private CA, set the path to its public PEM certificate or CA bundle on the Pi, readable by `welcomepi`. [MQTT configuration](MQTT.MD#configure-the-pi) |
-| `WELCOMEPI_LOCATION_PATTERNS` | To welcome only selected doors, set a JSON list of case-insensitive regexes, e.g. `WELCOMEPI_LOCATION_PATTERNS='["^Main Entrance$"]'`. Matching uses `where`, then `reader`, then `blank:`. Leave unset to welcome all locations. An empty list keeps MQTT arrivals history-only. |
+| `WELCOMEPI_LOCATION_PATTERNS` | To welcome only selected doors, set a JSON list of case-insensitive regexes, e.g. `WELCOMEPI_LOCATION_PATTERNS='["^Main Entrance$"]'`. Matching uses `where`, then `reader`, then `blank:`. Leave unset to welcome all locations. An empty list disables door welcomes. A fresh check-in from any location dismisses an information card. |
 | `WELCOMEPI_NFC_PORT`, `WELCOMEPI_ROTATION` | Use `/dev/serial0` and `auto` for the initial setup. If the pixels need rotating for the physical mount, choose `left` or `right`. |
 | `WELCOMEPI_IDLE_DISPLAY` | Defaults to `black`, which displays solid black and keeps HDMI active after four idle hours. Set `standby` for HDMI standby. The installer disables console blanking on Lite. A Pi with a desktop also has a [desktop screen blanking setting](README.md#raspberry-pi-os-screen-blanking). |
+| `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between reads of an open information-card list. Defaults to 300 (five minutes). A relevant MQTT change starts an earlier refresh within 30 seconds. |
 | `WELCOMEPI_I2C_BUS`, `WELCOMEPI_I2C_ADDRESSES` | Defaults to `/dev/i2c-1` and `0x24`. For an address translator, enter its documented 7-bit addresses in probe order, separated by commas. |
 | `WELCOMEPI_SYSLOG_HOST`, `WELCOMEPI_SYSLOG_PORT` | Leave both unset for local syslog. For direct UDP delivery set both, for example `WELCOMEPI_SYSLOG_HOST=192.0.2.10` and `WELCOMEPI_SYSLOG_PORT=514`. Substitute your collector's IPv4 or IPv6 address and listening UDP port. |
 | `EVENTBRITE_ORGANIZATION_IDS`, `SLACKIDS_INELIGIBLE`, `WELCOMEPI_SLACK_TOKEN` | Match the site's Eventbrite organizations and Ledger exclusions. The optional Slack token enables private avatar images when it has access to the Ledger DM file. |
 
-Give the kiosk MongoDB **find** access on the collections in the [access table](README.md#configuration-and-access). Allow MQTT subscriptions to `activity/checkins/#`, `checkins/insert`, and to **insert**, **update**, **replace** and **delete** under both **members/** and **cards/**. The kiosk and the diagnostic use subscribe-only credentials. The diagnostic uses a separate client ID beginning with `wpi-check-` so it can run alongside the display. If broker policy binds credentials to one client ID, verify the live kiosk with the actual door scan and its journal.
+Give the kiosk MongoDB **find** access on the collections in the [access table](README.md#configuration-and-access). Apply the broker ACLs for door activity, directory updates and information-card changes. The kiosk and the diagnostic use subscribe-only credentials. The diagnostic uses a separate client ID beginning with `wpi-check-` so it can run alongside the display. If broker policy binds credentials to one client ID, verify the live kiosk with the actual door scan and its journal. [MQTT topics and ACLs](MQTT.MD#what-crosses-the-broker)
 
 ```sh
 sudo reboot
@@ -118,7 +119,7 @@ kmsprint
 sudo bash setup.sh check
 ```
 
-Look for a synchronized clock, **connected**, and an active **1280×720** mode. If `kmsprint` reports permission denied, run `sudo kmsprint`. The check prints the provisioned reader, for example `local PN532 I2C /dev/i2c-1@0x24` or `local PN532 UART /dev/serial0`. If both probes fail it reports **No PN532 found. Running MQTT-only** and continues checking the Rails and Ledger reads and all ten MQTT subscriptions. While the kiosk is running it owns the reader. Verify it with the local tap in step 7.
+Look for a synchronized clock, **connected**, and an active **1280×720** mode. If `kmsprint` reports permission denied, run `sudo kmsprint`. The check prints the provisioned reader, for example `local PN532 I2C /dev/i2c-1@0x24` or `local PN532 UART /dev/serial0`. If both probes fail it reports **No PN532 found. Running MQTT-only** and continues checking the Rails and Ledger reads and MQTT subscriptions. While the kiosk is running it owns the reader. Verify it with the local tap in step 7.
 
 ```sh
 sudo systemctl enable --now welcomepi.service
@@ -142,6 +143,8 @@ sudo bash setup.sh watch-door
 ```
 
 At a door included by the kiosk's location settings, the observer should report **Received a fresh door check-in from a matching location**. From the generic board, confirm the large first-name greeting on HDMI. The observer prints the received MQTT topic and reports whether the document included a card UID. On an activity topic, the final segment identifies the sending reader. A name-only arrival shows the large first name immediately. When the check-in includes the card UID, or a fuller record of the same tap supplies it, confirm that the agenda opens for the member assigned to that card. A member can also open their agenda by tapping their active fob on the kiosk reader. A name-only arrival leaves an open private details page in place. In the selected log, look for the member's name and the local I²C/UART interface for the first tap, then the MQTT source and resolved location for the door scan. If you configured a location filter, a scan at an excluded door should be logged and update **Recent check-ins** without opening a welcome. Broker and database failures appear at **ERROR** with the driver reason. The observer omits member names and card IDs.
+
+For information cards, allow outbound HTTPS to `members.manchestermakerspace.org`. Tap an unassigned NDEF tag containing the Text record `rates` and compare the list with **Membership Options** on the portal signup page. Tap a different blank tag to return to the board. Test the five lists, both reader transports in use, and the 15-minute timeout during commissioning. [Information-card commands](README.md#information-cards) · [Hardware checks](README.md#verification)
 
 ## 8. Enable automatic updates from master
 
