@@ -7,8 +7,9 @@ ruby '~> 3.4.0'
 gem 'base64'
 gem 'csv'
 
-gem "rails", "~> 8.0.5.1"
+gem "rails", "~> 8.0.5.2"
 
+gem 'rack', '>= 3.2.9'
 gem 'rack-cors', '~> 3.0'
 gem 'puma', '~> 8.1', '>= 8.1.3'
 gem 'active_model_serializers', '~> 0.10.15'
