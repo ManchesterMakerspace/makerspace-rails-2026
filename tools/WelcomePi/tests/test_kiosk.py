@@ -1,6 +1,7 @@
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -14,7 +15,7 @@ from welcomepi.inputs import DoorFeed, TOPICS, start_mqtt
 from welcomepi.ledger import Avatar, Details
 from welcomepi.reader import CardPresence
 from welcomepi.recent import Checkin
-from welcomepi.state import Directory, Screen, UTC
+from welcomepi.state import CardMatch, Directory, INFORMATION_SECONDS, Screen, UTC
 
 
 NOW = datetime(2026, 11, 22, 15, tzinfo=UTC)
@@ -203,7 +204,7 @@ class Controller(unittest.TestCase):
         self.k.work = self.k.identity_work = ManualExecutor()
         self.k.tick()
 
-    def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke):
+    def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout):
         self.frames.append(SimpleNamespace(page=screen.page, member=screen.member, greeting=screen.greeting,
                                            record_first=screen.record_first, data=dict(data), jobs=list(self.k.jobs),
                                            number=page, variant=variant, dimmed=dimmed))
@@ -215,7 +216,10 @@ class Controller(unittest.TestCase):
         if error:
             future.set_exception(error)
         else:
-            future.set_result((value, known or value is not None) if name == "lookup" else value)
+            if name == "lookup":
+                match = CardMatch.LINKED if known or value is not None else CardMatch.ABSENT
+                value = value, match
+            future.set_result(value)
         while not self.k.events.empty():
             self.k.handle(self.k.events.get_nowait())
         self.k.tick()
@@ -271,6 +275,124 @@ class Controller(unittest.TestCase):
         self.k.handle(("subscribed",))
         self.k.tick()
         self.finish("snapshot", self.cache)
+
+    def local_card(self, uid):
+        permission = Event()
+        self.k.handle(("local_card", uid, self.at, "local PN532", permission))
+        return permission
+
+    def information_card(self, uid, command):
+        permission = self.local_card(uid)
+        self.assertTrue(permission.is_set())
+        self.k.handle(("card_command", uid, permission, command))
+        self.k.tick()
+        self.assertEqual((self.k.screen.page, self.k.screen.info_uid), (command, uid))
+        return permission
+
+    def test_information_card_wakes_and_pages_until_absolute_deadline(self):
+        self.preload()
+        self.at = 4 * 3600
+        self.k.tick()
+        self.assertEqual(self.k.screen.page, "sleep")
+        self.page_count = 3
+        self.information_card("CC", "tasks")
+        self.assertFalse(self.k.dimmed)
+        self.finish("information", [("Task", "Description")])
+        self.at += 8
+        self.k.tick()
+        self.assertEqual(self.frames[-1].number, 1)
+        entered = self.k.screen.entered
+        self.at = entered + 60
+        self.k.tick()
+        self.assertIn(("information", self.k.screen_tag()), self.k.jobs)
+        self.finish("information", [])
+        self.at = entered + INFORMATION_SECONDS - 0.01
+        self.assertFalse(self.local_card("CC").is_set())
+        self.k.tick()
+        self.assertEqual((self.k.screen.page, self.k.screen.entered), ("tasks", entered))
+        self.at = entered + INFORMATION_SECONDS
+        self.k.tick()
+        self.assertEqual((self.k.screen.page, self.k.screen.info_uid), ("board", None))
+
+    def test_same_card_can_start_a_new_visit_when_tap_reaches_the_deadline_before_tick(self):
+        self.preload()
+        self.information_card("CC", "rates")
+        self.at += INFORMATION_SECONDS
+        self.information_card("CC", "rates")
+        self.assertEqual(self.k.screen.entered, self.at)
+
+    def test_long_information_layout_runs_off_thread_and_cannot_repaint_after_a_handoff(self):
+        self.renderer.stop()  # Exercise the real renderer and its worker handoff.
+        self.preload()
+        self.information_card("CC", "tasks")
+        self.finish("information", [("A task", "Instructions")])
+        original = self.k.data["layout_tag"]
+        self.at = 14
+        pages = [[("title", "Page one")], [("title", "Page two")]]
+        self.finish("information_layout", pages, tag=original)
+        self.assertEqual((self.k.page_count, self.k.next_page), (2, 22))
+        self.at = 60
+        self.k.tick()
+        self.finish("information", [("Another task", "More instructions")])
+        pending = self.k.data["layout_tag"]
+        self.assertNotEqual(pending, original)
+        self.assertEqual(self.k.page_count, 2)  # The old pages stay readable during refresh.
+        self.k.jobs["information_layout", pending].set_running_or_notify_cancel()
+        self.local_card("AA")
+        self.finish("information_layout", pages, tag=pending)
+        self.assertEqual(self.k.screen.page, "agenda")
+        self.assertNotIn("layout_pages", self.k.data)
+
+    def test_different_local_cards_dismiss_before_lookup_and_late_results_are_ignored(self):
+        self.preload()
+        old = self.information_card("CC", "rates")
+        old_tag = self.k.screen_tag()
+        self.k.jobs["information", old_tag].set_running_or_notify_cancel()
+        self.at += 1
+        blank = self.local_card("DD")
+        self.assertTrue(blank.is_set())
+        self.assertEqual(self.k.screen.page, "board")  # Blank tag never emits a command.
+        self.information_card("EE", "eventbrite")
+        self.k.handle(("card_command", "CC", old, "rates"))
+        self.k.handle(("card_command", "DD", blank, "checkins"))
+        self.finish("information", [("Old rate", "")], tag=old_tag)
+        self.assertEqual(self.k.screen.page, "eventbrite")
+        self.assertNotIn("information", self.k.data)
+        self.assertFalse(self.local_card("AA").is_set())
+        self.assertEqual(self.k.screen.page, "agenda")
+
+    def test_only_a_confirmed_missing_uid_can_read_ndef(self):
+        request = self.local_card("DD")
+        self.assertFalse(request.is_set())
+        self.k.handle(("card_command", "DD", request, "tasks"))
+        self.assertEqual(self.k.screen.page, "board")
+        self.finish("lookup", error=OSError("offline"))
+        self.assertFalse(request.is_set())
+        request = self.local_card("AA")
+        self.finish("lookup", known=True)  # Registered, ineligible membership.
+        self.assertFalse(request.is_set())
+        request = self.local_card("DD")
+        self.finish("lookup")
+        self.assertTrue(request.is_set())
+        self.k.handle(("change", "cards", "insert", {**self.pairs[0][1], "uid": "DD"}))
+        self.k.handle(("card_command", "DD", request, "rates"))
+        self.assertEqual(self.k.screen.page, "board")
+
+    def test_new_mqtt_checkin_interrupts_information_before_welcome_eligibility(self):
+        self.preload()
+        record = Checkin(NOW, name="Sample", location="Side door")
+        self.information_card("CC", "checkins")
+        self.k.handle(("checkin", record, self.at, "checkins/insert", False))
+        self.assertEqual(self.k.screen.page, "checkins")
+        self.k.handle(("checkin", record, self.at, "checkins/insert", True))
+        self.assertEqual(self.k.screen.page, "board")
+        pending = self.local_card("DD")
+        self.k.handle(("checkin", replace(record, name="", member_id="123"), self.at, "checkins/insert", True))
+        self.k.handle(("card_command", "DD", pending, "tasks"))
+        self.assertEqual(self.k.screen.page, "board")
+        self.information_card("EE", "reservations")
+        self.named_checkin("Mara", "AA")
+        self.assertEqual((self.k.screen.page, self.k.screen.member.first), ("agenda", "Mara"))
 
     def test_single_page_board_rotates_and_dims_without_refreshing_or_extending_activity(self):
         self.k.settings = replace(self.k.settings, idle_display="standby")
@@ -811,3 +933,34 @@ class Controller(unittest.TestCase):
         self.assertIn("temporarily unavailable", self.k.data["details"].sections[0][1][0][0])
         self.scan("AA")
         self.assertEqual((self.k.screen.page, self.k.data), ("board", {"recent": []}))
+
+    def test_a_fuller_copy_of_an_earlier_door_tap_respects_the_intervening_local_card(self):
+        self.preload()
+        for pending in (True, False):
+            with self.subTest(pending=pending):
+                feed = DoorFeed()
+                self.at += 1
+                stamp = int(self.k.wall().timestamp())
+
+                def deliver(topic, operation, doc):
+                    body = {"time": stamp, "where": "Door A", **doc}
+                    payload = f"{operation} {stamp} {json_util.dumps(body)}".encode()
+                    self.k.handle(feed.message(topic, payload, False, self.k.wall(), self.at))
+                    self.k.tick()
+
+                deliver("activity/checkins/activeMember/reader", "welcome", {"_id": stamp, "name": "Lee"})
+                self.at += 1
+                grant = self.local_card("CC")
+                self.assertTrue(grant.is_set())
+                if not pending:
+                    self.k.handle(("card_command", "CC", grant, "rates"))
+                self.at += 1
+                full = {"_id": "stored", "uid": "BB", "holder": "Lee Example"}
+                deliver("checkins/insert", "insert", full)
+                deliver("checkins/insert", "insert", full)
+                if pending:
+                    self.k.handle(("card_command", "CC", grant, "rates"))
+                self.assertEqual(self.k.screen.page, "rates")
+                self.at += 1
+                deliver("checkins/insert", "insert", {**full, "_id": "next"})
+                self.assertEqual((self.k.screen.page, self.k.screen.member.uid), ("agenda", "BB"))

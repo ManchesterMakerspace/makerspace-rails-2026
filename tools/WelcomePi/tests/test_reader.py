@@ -5,6 +5,10 @@ import sys
 import unittest
 from unittest.mock import Mock, call, patch
 
+import ndef
+import nfc
+from nfc.clf.device import Device
+
 from welcomepi.config import Settings
 from welcomepi import reader
 
@@ -15,6 +19,9 @@ class ChipOnBus:
         self.chip_id = chip_id
         self.replies = deque()
         self.targets = deque()
+        self.commands = []
+        self.tag_memory = b""
+        self.type1_rid = b""
         self.closed = False
 
     def fileno(self):
@@ -26,20 +33,49 @@ class ChipOnBus:
         return self.replies.popleft().ljust(count, b"\xff")
 
     def write(self, frame):
-        assert frame[:3] == b"\x00\x00\xff" and sum(frame[3:5]) % 256 == 0
-        assert len(frame) == frame[3] + 7 and sum(frame[5:-1]) % 256 == 0
-        command = frame[6]
-        if command == 0x02:
+        if frame == b"\x00\x00\xff\x00\xff\x00":
+            return len(frame)  # cancel, including during frontend close
+        assert frame[:3] == b"\x00\x00\xff"
+        if frame[3:5] == b"\xff\xff":
+            assert sum(frame[5:8]) % 256 == 0
+            assert int.from_bytes(frame[5:7], "big") == len(frame) - 10
+            start = 8
+        else:
+            assert sum(frame[3:5]) % 256 == 0 and frame[3] == len(frame) - 7
+            start = 5
+        assert frame[start] == 0xd4 and sum(frame[start:-1]) % 256 == 0
+        command, args = frame[start + 1], bytes(frame[start + 2:-2])
+        self.commands.append((command, args))
+        if command == 0x00:  # nfcpy's extended frame line test
+            data = args
+        elif command == 0x02:
             data = bytes((self.chip_id, 1, 6, 7))
         elif command == 0x4a:
             data = self.targets.popleft()
+        elif command == 0x06:  # CIU registers
+            data = b"\x26" if args == b"\x63\x39" and not self.type1_rid else bytes(len(args) // 2)
+        elif command == 0x40:  # Type 1 RID or UID-addressed read of all static memory
+            assert self.type1_rid and args[0] == 1
+            if args[1:] == bytes.fromhex("78 0000 00000000"):
+                data = b"\x00" + self.type1_rid
+            else:
+                assert args[1:] == bytes(3) + self.type1_rid[2:]
+                data = b"\x00" + self.type1_rid[:2] + self.tag_memory
+        elif command == 0x42:  # ISO 14443-A exchange with CRC on responses
+            assert len(args) == 2 and args[0] == 0x30  # Type 2 READ
+            offset = args[1] * 4
+            data = b"\x00" + Device.add_crc_a(bytearray(self.tag_memory[offset:offset + 16]))
+        elif command == 0x16:  # power down
+            data = b"\x00"
         else:
-            assert (command, bytes(frame[7:-2])) in (
-                (0x14, b"\x01\x00\x00"), (0x12, b"\x00"),
-                (0x32, b"\x05\x01\x00\x01"), (0x32, b"\x01\x02"))
+            assert command in (0x08, 0x12, 0x14, 0x32)  # register, parameter, SAM and RF settings
             data = b""
         body = bytes((0xd5, command + 1)) + data
-        head = bytes((0, 0, 255, len(body), -len(body) % 256))
+        if len(body) > 255:
+            size = len(body).to_bytes(2, "big")
+            head = b"\x00\x00\xff\xff\xff" + size + bytes([-sum(size) % 256])
+        else:
+            head = bytes((0, 0, 255, len(body), -len(body) % 256))
         self.replies.extend((b"\x00", b"\x01\x00\x00\xff\x00\xff\x00", b"\x00",
                              b"\x01" + head + body + bytes((-sum(body) % 256, 0))))
         return len(frame)
@@ -104,6 +140,104 @@ class ReaderTests(unittest.TestCase):
             device.close()
             frontend.return_value.close.assert_called_once()
 
+    def test_uri_record_priority_and_first_literal_suffix_in_record_order(self):
+        text, uri = ndef.TextRecord, ndef.UriRecord
+        cases = [
+            ([text("checkins"), uri("https://example.org/home"), uri("https://example.org/TaSks"),
+              uri("urn:rates")], "tasks"),
+            ([text("checkins"), uri("https://example.org/tasks/")], None),
+            ([uri("https://example.org/home"), text("rates")], None),
+            ([text("prefix-rAtEs", encoding="UTF-16"), text("checkins")], "rates"),
+            ([ndef.Record("https://example.org/eVeNtBrItE"), text("rates")], "eventbrite"),
+            ([ndef.Record("text/plain", data=b"tasks"), ndef.Record("urn:nfc:ext:example.org:rates")], None),
+            ([text("tasks ")], None),
+            ([text("reservations")], "reservations"),
+            ([uri("https://example.org/checkins")], "checkins"),
+        ]
+        for records, expected in cases:
+            with self.subTest(records=records):
+                self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), expected)
+
+    def test_i2c_reads_real_type_2_ndef_memory_for_selected_uid(self):
+        chip = ChipOnBus()
+        self.bus(chip)
+        uid = bytes.fromhex("00ab00de")
+        # UID, static lock bytes, capability container, then the NDEF TLV.
+        message = b"".join(ndef.message_encoder([
+            ndef.TextRecord("checkins"), ndef.UriRecord("https://example.org/kiosk/rAtEs")]))
+        chip.tag_memory = (bytes(12) + b"\xe1\x10\x12\x00" + bytes([3, len(message)])
+                           + message + b"\xfe").ljust(160, b"\x00")
+        target = b"\x01\x01\x00\x04\x00\x04" + uid
+        chip.targets.extend((target, target))
+        device = reader.I2cReader("/dev/i2c-1", 0x24)
+        self.addCleanup(device.close)
+        self.assertEqual(device.read_uid(), uid)
+        self.assertFalse(any(command == 0x42 for command, _ in chip.commands))
+        self.assertEqual(device.read_command(uid), "rates")
+        self.assertIn((0x4a, b"\x01\x00" + uid), chip.commands)
+        self.assertIn((0x42, b"\x30\x04"), chip.commands)
+
+    def test_topaz_on_i2c_reads_ndef_only_after_rid_uid_matches(self):
+        chip = ChipOnBus()
+        self.bus(chip)
+        uid = bytes.fromhex("0010ab00")
+        chip.type1_rid = b"\x11\x48" + uid
+        message = b"".join(ndef.message_encoder([ndef.TextRecord("kiosk/TASKS")]))
+        chip.tag_memory = (uid.ljust(8, b"\x00") + b"\xe1\x10\x0e\x00" + bytes([3, len(message)])
+                           + message + b"\xfe").ljust(120, b"\x00")
+        # A Topaz answers the Jewel poll (ATQA 0x0c00), not the anticollision poll.
+        jewel = b"\x01\x01\x0c\x00"
+        chip.targets.extend([b"\0", b"\0", jewel])
+        device = reader.I2cReader("/dev/i2c-1", 0x24)
+        self.addCleanup(device.close)
+        self.assertEqual(device.read_uid(), uid)
+        chip.targets.extend([b"\0", jewel])
+        self.assertEqual(device.read_command(uid), "tasks")
+        read_all = (0x40, b"\x01\x00\x00\x00" + uid)
+        self.assertEqual(chip.commands.count(read_all), 1)
+        chip.type1_rid = b"\x11\x48\x09\x08\x07\x06"
+        chip.targets.extend([b"\0", jewel])
+        self.assertIsNone(device.read_command(uid))
+        self.assertEqual(chip.commands.count(read_all), 1)
+
+    def test_uart_uses_type_1_rid_and_rejects_incomplete_targets(self):
+        uid = b"\x00\x10\xab\x00"
+
+        def jewel(rid):
+            return nfc.clf.RemoteTarget("106A", sens_res=b"\x00\x0c", rid_res=rid)
+
+        original = jewel(b"\x11\x48" + uid)
+        with patch("welcomepi.reader.Path.resolve", return_value=reader.Path("/dev/ttyAMA0")), \
+                patch("nfc.ContactlessFrontend") as frontend, patch("nfc.tag.activate") as activate:
+            device = reader.SerialReader("/dev/serial0")
+            frontend.return_value.sense.side_effect = [jewel(b"\x11\x48\x00"), IndexError(), original,
+                                                       jewel(b"\x11\x48\x09\x08\x07\x06"), original]
+            self.assertIsNone(device.read_uid())
+            self.assertIsNone(device.read_uid())
+            self.assertEqual(device.read_uid(), uid)
+            self.assertIsNone(device.read_command(uid))
+            activate.assert_not_called()
+            activate.return_value.ndef.octets = b"".join(ndef.message_encoder([ndef.TextRecord("rates")]))
+            self.assertEqual(device.read_command(uid), "rates")
+            activate.assert_called_once_with(frontend.return_value, original)
+
+    def test_uart_reselects_original_uid_and_survives_invalid_ndef(self):
+        uid = bytearray.fromhex("00ab00de")
+        card = nfc.clf.RemoteTarget("106A", sdd_res=uid)
+        other = nfc.clf.RemoteTarget("106A", sdd_res=b"\x09\x01\x02\x03")
+        with patch("welcomepi.reader.Path.resolve", return_value=reader.Path("/dev/ttyAMA0")), \
+                patch("nfc.ContactlessFrontend") as frontend, patch("nfc.tag.activate") as activate:
+            device = reader.SerialReader("/dev/serial0")
+            frontend.return_value.sense.side_effect = [other, None, card, card]
+            self.assertIsNone(device.read_command(uid))
+            self.assertIsNone(device.read_command(uid))
+            activate.assert_not_called()
+            activate.return_value.ndef.octets = b"\xd1\x01\x40U"  # declared payload is missing
+            self.assertIsNone(device.read_command(uid))
+            activate.return_value.ndef.octets = b"".join(ndef.message_encoder([ndef.TextRecord("CHECKINS")]))
+            self.assertEqual(device.read_command(uid), "checkins")
+            self.assertTrue(all(args[0].sel_req == uid for args, _ in frontend.return_value.sense.call_args_list))
+
     def test_mqtt_only_warning_once_and_hotplug_recovers_with_one_event_for_held_card(self):
         stop, emit = Mock(), Mock()
         found = Mock(source="local PN532 UART /dev/serial0")
@@ -117,9 +251,34 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("No PN532 found. Running MQTT-only", log.records[0].getMessage())
         self.assertIn("UART /dev/serial0", log.records[1].getMessage())
         emit.assert_called_once()
-        kind, uid, local, _, source = emit.call_args.args
-        self.assertEqual((kind, uid, local, source), ("scan", "00AB00DE", True, found.source))
+        kind, uid, _, source, request = emit.call_args.args
+        self.assertEqual((kind, uid, source), ("local_card", "00AB00DE", found.source))
+        self.assertFalse(request.is_set())
+        found.read_command.assert_not_called()
         found.close.assert_called_once()
+
+    def test_late_permission_for_first_card_cannot_read_replacement(self):
+        first, second = b"\x01\x02\x03\x04", b"\x05\x06\x07\x08"
+        found, stop = Mock(), Mock()
+        found.read_uid.side_effect = [first, second, second, second]
+        found.read_command.return_value = "rates"
+        stop.is_set.side_effect = (False, False, False, False, False, True, True)
+        taps, commands = [], []
+
+        def emit(kind, *args):
+            if kind == "local_card":
+                taps.append(args)
+                if len(taps) == 2:
+                    for tap in taps:
+                        tap[-1].set()
+            elif kind == "card_command":
+                commands.append(args)
+
+        with patch("welcomepi.reader.discover_reader", return_value=(found, "ready")):
+            reader.read_nfc(self.settings, emit, stop)
+        self.assertEqual([tap[0] for tap in taps], ["01020304", "05060708"])
+        found.read_command.assert_called_once_with(second)
+        self.assertEqual(commands, [("05060708", taps[1][-1], "rates")])
 
     def test_busy_chip_times_out_and_aborted_probe_closes_adapter(self):
         chip = Mock()

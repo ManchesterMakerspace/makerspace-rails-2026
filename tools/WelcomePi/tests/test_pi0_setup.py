@@ -169,7 +169,9 @@ class Commissioning(unittest.TestCase):
         def subscribe(settings, emit):
             emit("subscribed")
             emit("checkin", SimpleNamespace(location="Test door"), 10, "checkins/insert", False)
-            emit("checkin", SimpleNamespace(location="Another door"), 11, "checkins/insert", True)
+            emit("checkin", SimpleNamespace(location="Another door", uid="00FA"), 11, "checkins/insert", True)
+            emit("checkin", SimpleNamespace(location="Test door", uid="", name="", member_id="m1"),
+                 12, "checkins/insert", True)
             emit("disconnected")
             return Mock()
         with patch.object(check, "start_mqtt", side_effect=subscribe), redirect_stdout(StringIO()), \

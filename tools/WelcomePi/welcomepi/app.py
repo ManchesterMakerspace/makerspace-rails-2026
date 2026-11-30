@@ -1,10 +1,11 @@
 """Single-owner display loop. Reader, broker, database and Slack work run off-thread."""
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime
 import logging
 from queue import Empty, Queue
-from threading import Thread
+from threading import Event, Thread
 import time
 
 from PIL import Image
@@ -16,11 +17,18 @@ from .ledger import Details, LedgerData
 from .logs import driver_detail
 from .reader import read_nfc
 from .recent import RecentCheckins
-from .render import VARIANT_COUNT, agenda_ready, render
-from .state import Directory, EASTERN, PERSONAL_SECONDS, Screen, UTC, uid_key
+from .render import VARIANT_COUNT, agenda_ready, information_pages, render
+from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
 
 
 LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class LocalTap:
+    uid: str
+    at: float
+    read_ndef: Event
 
 
 class Kiosk:
@@ -45,7 +53,9 @@ class Kiosk:
         self.waiting = defaultdict(list)
         self.sequence = self.last_accepted = 0
         self.latest_uid = self.preview_sequence = None
+        self.local_tap = None
         self.day = wall().astimezone(EASTERN).date()
+        self.last_local_scan = float("-inf")
         self.drawn_generation = -1
         self.data = {}
         self.page = 0
@@ -54,6 +64,7 @@ class Kiosk:
         self.last_display_activity = self.screen.last_activity
         self.visible_visit = None
         self.next_variant = {"board": 0, "welcome": 1, "agenda": 2, "details": 3}
+        self.next_variant.update(dict.fromkeys(INFORMATION_TITLES, 0))
         self.variant = 0
         self.layout_started = self.screen.entered
         self.dimmed = False
@@ -81,6 +92,7 @@ class Kiosk:
         self.during_load = None
         self.next_snapshot = 0
         self.directory = Directory()
+        self.local_tap = None
         self.discard_scans(list(self.waiting), "identity cache reset")
         if self.screen.member:
             self.screen.show("board", self.clock())
@@ -93,10 +105,13 @@ class Kiosk:
             # A tap observed before reassignment must never greet the new
             # owner. An unknown prior UID can affect any unresolved lookup.
             if previous is None and operation != "insert":
+                self.local_tap = None
                 self.discard_scans(list(self.waiting), "card assignment changed")
             else:
-                self.discard_scans([previous["uid"] if previous else None, doc.get("uid")],
-                                   "card assignment changed")
+                uids = [uid_key(previous["uid"]) if previous else None, uid_key(doc.get("uid"))]
+                if self.local_tap and self.local_tap.uid in uids:
+                    self.local_tap = None
+                self.discard_scans(uids, "card assignment changed")
         self.directory.update(collection, operation, doc)
         if self.during_load is not None:
             self.during_load[collection, doc["_id"]] = (collection, operation, doc)
@@ -159,15 +174,39 @@ class Kiosk:
         if member:
             del self.waiting[uid]
             self.accept(member, scans)
+        elif self.trusted and self.local_tap and self.local_tap.uid == uid and uid not in self.directory.by_uid:
+            # The synchronized snapshot contains every registered card, including ineligible ones.
+            self.allow_ndef(uid)
+            self.accept(None, self.waiting.pop(uid), "unregistered card", unidentified=True)
         else:
             self.submit("lookup", (uid, self.revision), self.rails.scan_identity, uid, self.wall(), identity=True)
+
+    def allow_ndef(self, uid):
+        tap = self.local_tap
+        if tap and tap.uid == uid and self.clock() - tap.at < PERSONAL_SECONDS:
+            tap.read_ndef.set()
+
+    def card_command(self, uid, request, command):
+        tap = self.local_tap
+        if not tap or tap.read_ndef is not request or uid != tap.uid or not request.is_set():
+            return
+        self.local_tap = None
+        if command not in INFORMATION_TITLES or (self.trusted and uid in self.directory.by_uid):
+            return
+        at = self.clock()
+        if at - tap.at >= PERSONAL_SECONDS or self.screen.info_uid == uid:
+            return
+        self.screen.show_information(command, uid, at)
+        LOG.info("Local information card opened %s", command)
 
     def result(self, name, tag, future):
         if self.jobs.pop((name, tag), None) is not future or future.cancelled():
             return
         error = future.exception()
         if error:
-            if name == "avatar" and not isinstance(error, PyMongoError):
+            if name in ("information", "information_layout") and not isinstance(error, PyMongoError):
+                LOG.warning("Information screen unavailable (%s)", type(error).__name__)
+            elif name == "avatar" and not isinstance(error, PyMongoError):
                 LOG.warning("Slack avatar unavailable (%s)", type(error).__name__)
             else:
                 LOG.error("MongoDB %s failed: %s", name, driver_detail(error))
@@ -200,11 +239,19 @@ class Kiosk:
             elif error:
                 self.accept(None, self.waiting.pop(uid), "MongoDB lookup failed", unidentified=True)
             else:
-                member, known = value
+                member, match = value
+                if match is CardMatch.ABSENT:
+                    self.allow_ndef(uid)
                 self.accept(member, self.waiting.pop(uid),
-                            "card or membership is ineligible" if known else "card could not be linked to a member",
-                            unidentified=not known)
+                            "card or membership is ineligible" if match is CardMatch.LINKED
+                            else "card could not be linked to a member",
+                            unidentified=match is not CardMatch.LINKED)
         elif tag[:2] == self.screen_tag():
+            if name == "information_layout":
+                if tag == self.data.get("layout_tag"):
+                    self.data["layout_pages"] = value or [[("title", "Temporarily unavailable")]]
+                    self.dirty = True
+                return
             if name == "verify":
                 if self.trusted:
                     return  # A completed snapshot has already revalidated this screen.
@@ -247,10 +294,20 @@ class Kiosk:
                 self.data["recent"] = rows
                 self.dirty = True
 
-    def scan(self, uid, local, at, source, record=None, *, after_paint=False):
-        if local:
-            self.last_display_activity = max(at, self.last_display_activity)
+    def scan(self, uid, local, at, source, record=None, *, after_paint=False, ndef_request=None):
         uid = uid_key(uid)
+        self.local_tap = None
+        if local:
+            self.last_local_scan = at
+            self.last_display_activity = max(at, self.last_display_activity)
+            if self.screen.info_uid is not None:
+                self.screen.tick(at, self.wall())
+                if uid == self.screen.info_uid:
+                    return  # A retap during this session keeps its original deadline.
+            if self.screen.info_uid is not None:
+                self.screen.show("board", at)
+            if ndef_request is not None:
+                self.local_tap = LocalTap(uid, at, ndef_request)
         self.sequence += 1
         # A new card supersedes older lookups, even if it supplies no display name.
         # Consecutive local taps on the same card still run in their original order.
@@ -266,13 +323,24 @@ class Kiosk:
 
     def checkin(self, record, at, topic, fresh):
         now = self.wall()
-        self.recent.add(record.with_directory(self.directory if self.trusted else None, live=fresh), now)
+        can_greet = bool(record.name or record.uid)
+        self.recent.add(record.with_directory(self.directory if self.trusted else None, live=fresh and can_greet), now)
         self.update_recent_board(now)
         source = f"MQTT {topic} ({record.location})"
         if not fresh:
             return  # The receiver logged the reason. History can still use this record.
+        if at < self.last_local_scan:
+            # Richer MQTT copies may complete a greeting until a local card supersedes it.
+            LOG.debug("Check-in at %s superseded by a local tap", source)
+            return
         if self.clock() - at >= PERSONAL_SECONDS:
             LOG.warning("Check-in at %s ignored: expired in the kiosk queue", source)
+            return
+        self.local_tap = None
+        if self.screen.info_uid is not None:
+            self.screen.show("board", at)
+        if not can_greet:
+            LOG.warning("Check-in at %s has no card UID or display name for a greeting", source)
             return
         self.last_display_activity = max(at, self.last_display_activity)
         if not self.settings.welcomes_location(record.location):
@@ -303,6 +371,11 @@ class Kiosk:
         kind, *args = event
         if kind == "scan":
             self.scan(*args)
+        elif kind == "local_card":
+            uid, at, source, request = args
+            self.scan(uid, True, at, source, ndef_request=request)
+        elif kind == "card_command":
+            self.card_command(*args)
         elif kind == "checkin":
             self.checkin(*args)
         elif kind == "change":
@@ -329,6 +402,8 @@ class Kiosk:
         elif self.screen.page == "board":
             self.submit("leaders", tag, self.rails.leaderboard)
             self.submit("opportunities", tag, self.rails.opportunities, None, now, 10)
+        elif self.screen.info_uid is not None:
+            self.submit("information", tag, self.rails.information, self.screen.page, now)
 
     def update_appearance(self, at):
         # Name-only welcomes and a verified member's loading greeting are one
@@ -346,6 +421,19 @@ class Kiosk:
         if self.dimmed != dimmed:
             self.dimmed = dimmed
             self.dirty = True
+
+    def information_layout(self, rows, size, width, capacity):
+        # A long task list can take seconds to wrap on a Pi Zero. The display loop
+        # must keep handling taps and MQTT while a worker measures the new list.
+        tag = (*self.screen_tag(), rows, size, width, capacity)
+        previous = self.data.get("layout_tag")
+        if tag != previous:
+            self.data["layout_tag"] = tag
+            # Keep the current list visible during a refresh at the same resolution.
+            if previous is None or previous[-3:] != tag[-3:]:
+                self.data.pop("layout_pages", None)
+            self.submit("information_layout", tag, information_pages, rows, size, width, capacity)
+        return self.data.get("layout_pages")
 
     def paint(self, at, now):
         if at < self.retry_paint_at:
@@ -371,10 +459,14 @@ class Kiosk:
             elif idle:
                 output.present(Image.new("RGB", output.size, "black"))
             else:
+                previous_count = self.page_count
                 image, self.page_count = render(output.size, self.screen, now, self.data, self.page,
                                                 variant=self.variant, dimmed=self.dimmed,
-                                                insets=self.settings.insets, stroke=self.settings.font_stroke)
+                                                insets=self.settings.insets, stroke=self.settings.font_stroke,
+                                                information_layout=self.information_layout)
                 output.present(image)
+                if self.screen.info_uid is not None and previous_count == 1 and self.page_count > 1:
+                    self.next_page = at + 8  # Give the first populated page its full reading time.
                 if self.screen.page == "welcome" or self.screen.greeting:
                     if self.screen.welcome_presented_at is None:
                         self.screen.welcome_presented_at = self.clock()
@@ -427,7 +519,7 @@ class Kiosk:
             self.submit("snapshot", self.epoch, self.rails.directory, identity=True)
         if at >= self.next_refresh and self.screen.page != "sleep":
             self.refresh(now)
-            self.next_refresh = at + (60 if self.screen.page == "board" else 15)
+            self.next_refresh = at + (60 if self.screen.page == "board" or self.screen.info_uid is not None else 15)
 
     def close(self):
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")

@@ -51,6 +51,15 @@ class DoorRecords(unittest.TestCase):
                 event = self.receive("activity/checkins/reader-1", f"welcome {EPOCH} " + json.dumps(doc))
                 self.assertEqual((event[1].name, event[1].uid), ("River", expected))
 
+    def test_member_id_only_checkin_is_new_once_even_without_a_welcome(self):
+        doc = {"_id": "first", "member_id": "m1", "timeOf": EPOCH}
+        first = f"insert {EPOCH} " + json.dumps(doc)
+        self.assertFalse(self.receive("checkins/insert", first, retained=True)[-1])
+        self.assertTrue(self.receive("checkins/insert", first)[-1])
+        self.assertFalse(self.receive("checkins/insert", first, at=1)[-1])
+        second = f"insert {EPOCH} " + json.dumps({**doc, "_id": "second"})
+        self.assertTrue(self.receive("checkins/insert", second, at=2)[-1])
+
     def test_reader_topic_and_numeric_publication_time_are_independent_of_location_and_identity(self):
         source = "activity/checkins/A0B1C2"
         body = '{"document": {"_id": "door-record", "name": "River", "uid": "1234"}}'
@@ -109,7 +118,7 @@ class DoorRecords(unittest.TestCase):
         self.assertEqual((name_only[1].uid, name_only[-1]), ("", True))
         self.assertFalse(self.receive(topic, short, at=1)[-1])
         verified = self.receive("activity/checkins/99FF", full, at=2)
-        self.assertEqual((verified[1].uid, verified[-1]), ("0011", True))
+        self.assertEqual((verified[1].uid, verified[2], verified[-1]), ("0011", name_only[2], True))
         self.assertFalse(self.receive("activity/checkins/99FF", full, at=3)[-1])
 
         # A later name-only copy must not interrupt the verified greeting.
@@ -129,7 +138,7 @@ class DoorRecords(unittest.TestCase):
         self.assertFalse(self.receive("checkins/insert", full, at=2, retained=True)[-1])
         self.assertFalse(self.receive("checkins/insert", full.replace(f"insert {EPOCH} ", "insert 1000000000 "), at=3)[-1])
         enriched = self.receive("checkins/insert", full, at=4)
-        self.assertEqual((enriched[-1], enriched[1].uid), (True, "00AF"))
+        self.assertEqual((enriched[-1], enriched[1].uid, enriched[2]), (True, "00AF", 0))
         self.assertFalse(self.receive("checkins/insert", full, at=5)[-1])
 
         for intervening in (None, welcome.replace("River", "Rowan")):

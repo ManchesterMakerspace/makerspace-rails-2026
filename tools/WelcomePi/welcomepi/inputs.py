@@ -32,44 +32,60 @@ class Arrival:
     ids: set
     sources: set
 
+    def matches(self, record, identifier):
+        previous = self.record
+        if record.location.casefold() != previous.location.casefold():
+            return False
+        if record.uid and previous.uid:
+            return uid_key(record.uid) == uid_key(previous.uid)
+        if record.member_id is not None and previous.member_id is not None:
+            return str(record.member_id) == str(previous.member_id)
+        if record.name and previous.name:
+            return compatible_names(record.name, previous.name)
+        return identifier in self.ids
+
 
 class DoorFeed:
     def __init__(self):
         self.seen = deque()
         self.last_public = None
 
-    def first_delivery(self, record, source, identifier, door_time, monotonic):
+    def arrival_time(self, record, source, identifier, door_time, monotonic):
+        """Return the first receipt time for a new arrival or useful enrichment."""
         while self.seen and self.seen[0].received <= monotonic - PERSONAL_SECONDS - 10:
             self.seen.popleft()
         for arrival in reversed(self.seen):
             previous = arrival.record
-            if record.location.casefold() != previous.location.casefold():
-                continue
-            if record.uid:
-                # A name-only greeting may precede the first verifiable UID.
-                if uid_key(record.uid) != uid_key(previous.uid):
-                    continue
-            elif not previous.name or not compatible_names(record.name, previous.name):
+            if not arrival.matches(record, identifier):
                 continue
             # Copies from the activity and change-stream feeds may have unrelated
             # IDs and timestamps a few seconds apart. Pair each format once so
             # another genuine, rapid tap on the same reader can still wake it.
             other_format = source not in arrival.sources and abs(door_time - arrival.door_time) <= COPY_INTERVAL
             if identifier in arrival.ids or other_format:
+                seen = source in arrival.sources and identifier in arrival.ids
                 arrival.sources.add(source)
                 arrival.ids.add(identifier)
+                if record.uid and not previous.uid:
+                    arrival.record = record
+                    return arrival.received
+                if record.name and not previous.name and not record.uid:
+                    if not previous.uid:
+                        arrival.record = record
+                    return None if seen else arrival.received
                 if record.uid and record.name and not previous.name:
                     # A name-only welcome may have displaced the first UID-only
                     # lookup. Give this fuller, independently credentialed copy
                     # one chance to complete the public greeting.
                     arrival.record = record
                     public = self.last_public
-                    return (public is not None and public.location.casefold() == record.location.casefold()
+                    if (public is not None and public.location.casefold() == record.location.casefold()
                             and abs(door_time - public.at) <= COPY_INTERVAL
-                            and compatible_names(record.name, public.name))
-                return False
+                            and compatible_names(record.name, public.name)):
+                        return arrival.received
+                return None
         self.seen.append(Arrival(monotonic, record, door_time, {identifier}, {source}))
-        return True
+        return monotonic
 
     def message(self, topic, payload, retained, now, monotonic):
         if topic == "checkins/insert" or mqtt.topic_matches_sub(ACTIVITY, topic):
@@ -82,13 +98,12 @@ class DoorFeed:
                 reason = "stale publication or check-in time"
             elif min(ages) < -10:
                 reason = "publication or check-in time is in the future"
-            elif not (record.uid or record.name):
-                reason = "no card UID or display name for a greeting"
-            elif not self.first_delivery(record, (topic, operation), identifier, door_time, monotonic):
-                reason = "duplicate delivery"
             else:
-                self.last_public = None if record.uid else record
-                return ("checkin", record, monotonic, topic, True)
+                first = self.arrival_time(record, (topic, operation), identifier, door_time, monotonic)
+                if first is not None:
+                    self.last_public = record if record.name and not record.uid else None
+                    return ("checkin", record, first, topic, True)
+                reason = "duplicate delivery"
             CHECKIN_LOG.warning("MQTT check-in on %s ignored for welcome: %s", topic, reason)
             return ("checkin", record, monotonic, topic, False)
         if (topic, 2) not in TOPICS:

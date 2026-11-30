@@ -49,7 +49,7 @@ def probe_mqtt(settings, watch):
     def receive(kind, *args):
         if kind == "checkin":
             record, _, topic, fresh = args
-            if fresh and settings.welcomes_location(record.location):
+            if fresh and (record.uid or record.name) and settings.welcomes_location(record.location):
                 events.put((kind, topic, bool(record.uid)))
         elif kind in ("subscribed", "disconnected"):
             events.put((kind,))

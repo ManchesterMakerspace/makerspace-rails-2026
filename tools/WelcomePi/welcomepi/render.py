@@ -8,7 +8,7 @@ from math import ceil
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import qrcode
 
-from .state import EASTERN, HOME
+from .state import EASTERN, HOME, INFORMATION_TITLES
 
 
 VARIANT_COUNT = 4
@@ -164,6 +164,25 @@ def section_pages(sections, face, width, capacity):
     return pages
 
 
+@lru_cache(maxsize=1)
+def information_pages(rows, size, width, capacity):
+    """Measure the list once for all its frames. Keep short entries together."""
+    bold, body = font(size, True), font(size)
+    pages = [[]]
+    for title, detail in rows:
+        entry = [("title", line) for line in wrap(title, bold, width)]
+        entry.extend(("detail", line) for line in wrap(detail, body, width))
+        if pages[-1] and len(entry) > capacity - len(pages[-1]):
+            pages.append([])
+        for kind, line in entry:
+            if len(pages[-1]) >= capacity:
+                pages.append([])
+                if kind == "detail" and capacity > 1:
+                    pages[-1].append(("title", fit(title, bold, width)))
+            pages[-1].append((kind, line))
+    return pages
+
+
 class Canvas:
     def __init__(self, size, *, variant=0, dimmed=False, stroke=0):
         self.w, self.h = size
@@ -296,6 +315,8 @@ class Canvas:
             kicker, headline = "Manchester Makerspace", date
             if self.bold.getlength(headline) > available:
                 headline = f"{today:%a, %b} {today.day}"
+        elif screen.page in INFORMATION_TITLES:
+            kicker, headline = date, INFORMATION_TITLES[screen.page]
         else:
             kicker = f"Active member  ·  {date}"
             first = display_name(screen.member.first)
@@ -444,6 +465,25 @@ class Canvas:
         qr.paint()
         return count
 
+    def information(self, rows, bounds, page, layout):
+        top, bottom, _ = self.reserve_footer(bounds, self.small.size, self.pad // 2)
+        pages = None
+        if rows:
+            capacity = max(1, (bottom - top) // self.line)
+            pages = layout(tuple(rows), self.body.size, self.width - 2 * self.stroke, capacity)
+        if pages is None:
+            status = "No entries to display." if rows == [] else "Loading…"
+            self.text(self.pad, top, status, self.body, self.palette.muted)
+            return 1
+        y = top
+        for kind, line in pages[page % len(pages)]:
+            if kind == "title":
+                self.text(self.pad, y, line, self.bold)
+            else:
+                self.text(self.pad, y, line, self.body, self.palette.muted)
+            y += self.line
+        return len(pages)
+
     def personal(self, page_name, data, bounds, page):
         cue = ("Tap again to show your character or your private kudos and checkouts here."
                if page_name == "agenda" else "Tap again to clear this screen.")
@@ -490,18 +530,19 @@ class Canvas:
         return len(pages)
 
 
-def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(0, 0, 0, 0), stroke=0):
+def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(0, 0, 0, 0), stroke=0,
+           information_layout=information_pages):
     left, top, right, bottom = insets
     viewport = (size[0] - left - right, size[1] - top - bottom)
     if min(viewport) <= 0:
         raise ValueError(f"WelcomePi insets {insets} leave no visible area on a {size[0]}x{size[1]} display")
     canvas = Canvas(viewport, variant=variant, dimmed=dimmed, stroke=stroke)
-    count = draw_page(canvas, screen, now, data, page)
+    count = draw_page(canvas, screen, now, data, page, information_layout)
     image = ImageOps.expand(canvas.image, border=insets, fill="black") if any(insets) else canvas.image
     return image, count
 
 
-def draw_page(canvas, screen, now, data, page):
+def draw_page(canvas, screen, now, data, page, information_layout=information_pages):
     today = now.astimezone(EASTERN)
     date = f"{today:%A, %B} {today.day}"
     if screen.page == "welcome":
@@ -513,6 +554,9 @@ def draw_page(canvas, screen, now, data, page):
         return 1
     if screen.page == "board":
         count = canvas.board(screen, today, date, data, page)
+    elif screen.page in INFORMATION_TITLES:
+        bounds, _ = canvas.header(screen, today, date)
+        count = canvas.information(data.get("information"), bounds, page, information_layout)
     else:
         bounds, _ = canvas.header(screen, today, date, data.get("details"), data.get("avatar"))
         count = canvas.personal(screen.page, data, bounds, page)

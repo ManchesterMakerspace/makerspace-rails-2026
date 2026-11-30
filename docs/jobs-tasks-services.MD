@@ -29,8 +29,8 @@ displays the newest five. Minute refreshes read this history from RAM.
 After startup MQTT supplies arrivals, including after broker reconnects.
 Door locations use `where`, then `reader`, then `blank:`.
 A location excluded by `WELCOMEPI_LOCATION_PATTERNS` is logged and contributes
-to history. It can brighten an awake display while leaving the current page
-and four-hour idle timer in place. A fresh, matching
+to history. A fresh check-in there brightens an awake board or dismisses
+an information card. A fresh, matching
 check-in with a name displays the first name in large type before the card lookup.
 To load the agenda, the kiosk uses the card UID from the check-in (`uid` or
 `cardUID`) or local fob tap to find the active card, then looks up the card’s
@@ -50,6 +50,20 @@ or volunteer opportunities to show, or completion of all three reads for an empt
 Personal volunteer listings apply `WELCOMEPI_OPPORTUNITY_MIN_POINTS` (default 1.0)
 before reserving weekday slots and limiting the results. Local taps advance the
 personal pages.
+
+An unassigned local NFC tag can open a public information screen. WelcomePi
+reads NDEF URI records in order, or Text records when there are no URIs, and
+selects the first case-insensitive command suffix. `eventbrite` and `rates`
+read the public portal’s HTTPS event and signup feeds. `tasks`, `checkins` and
+`reservations` read the Rails MongoDB collections with the kiosk’s existing
+read grants. The check-in screen lists individual visits from the last 24 hours
+with first name, last initial and local date/time. Reservations include
+ongoing bookings and starts in the next eight hours. The kiosk pages long lists
+every eight seconds and refreshes every minute, retrying failed reads. At 15
+minutes it returns to the board. A different local UID or a fresh MQTT check-in
+from any door ends the screen earlier. Holding or retapping the same tag
+preserves the original deadline. [Information cards and reader checks](../tools/WelcomePi/README.md#information-cards)
+
 Two idle minutes clear personal content. After four idle hours the default
 `black` mode displays solid black and keeps HDMI active. It redraws black if a
 monitor reconnects while idle. Setting `WELCOMEPI_IDLE_DISPLAY=standby` puts
@@ -68,8 +82,8 @@ stay fixed while the member reads. Only the public board dims, by default after
 15 minutes without a fresh check-in or distinct local fob tap. A fresh arrival
 at any door or a local tap, including an unrecognized fob, restores normal
 brightness on the awake board. Background refreshes and replayed arrivals
-leave the dimming timer alone. The kiosk uses its existing eligibility rules
-to open a personal page or wake HDMI from standby.
+leave the dimming timer alone. A recognized information card can also wake
+HDMI from standby and open its public list.
 While visible, the board refreshes every minute and at
 Eastern midnight. The directory rebuilds after MQTT subscription, after gaps,
 and periodically. During recovery, the kiosk looks up the member in MongoDB
