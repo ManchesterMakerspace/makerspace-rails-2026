@@ -533,9 +533,12 @@ class Canvas:
             self.text(self.pad, y, line, self.body, self.palette.muted)
             y += self.line
 
-        rows = [(metric, value) for metric, value in totals.items() if metric != featured]
+        rows = [(metric.label, f"{value:,}") for metric, value in totals.items() if metric != featured]
         footer = self.h - self.pad
         face = font(size * 3 // 2)
+        while face.size > 1 and any(face.getlength(label) + face.getlength(number) > width - self.pad
+                                    for label, number in rows):
+            face = font(face.size - 1)
         min_height = face.size + self.pad
         space = footer - self.small.size - self.pad - y
         capacity = max(1, space // min_height)
@@ -543,11 +546,9 @@ class Canvas:
         start = (page % count) * capacity
         rows_per_page = max(1, min(capacity, len(rows)))
         row_height = max(min_height, min(2 * min_height, space // rows_per_page))
-        for metric, value in rows[start:start + capacity]:
-            number = f"{value:,}"
-            room = width - self.pad - face.getlength(number)
+        for label, number in rows[start:start + capacity]:
             text_y = y + (row_height - min_height) // 2
-            self.text(self.pad, text_y, fit(metric.label, face, room), face)
+            self.text(self.pad, text_y, label, face)
             self.text(self.w - self.pad, text_y, number, face, self.palette.accent, anchor="rt")
             y += row_height
             self.draw.line((self.pad, y - self.pad // 2, self.w - self.pad, y - self.pad // 2),

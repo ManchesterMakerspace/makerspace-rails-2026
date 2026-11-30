@@ -364,7 +364,7 @@ class Layout(unittest.TestCase):
     def test_impact_keeps_spotlight_at_top_across_pages_and_fits_both_orientations(self):
         screen = Screen(0)
         screen.show_information("impact", "AABB", 5)
-        report = WeeklyImpact({metric: i for i, metric in enumerate(Metric, 1)})
+        report = WeeklyImpact({metric: i * 1111 for i, metric in enumerate(Metric, 1)})
         insets = (7, 10, 5, 9)
         for size, variant in [((320, 240), 0), ((320, 480), 1), ((1280, 720), 3), ((720, 1280), 2)]:
             for featured in (Metric.VOLUNTEER_POINTS, Metric.TOURS):
@@ -379,7 +379,7 @@ class Layout(unittest.TestCase):
                             frame, _ = render(*args, page, variant=variant, insets=insets, stroke=1)
                         calls = drawn.call_args_list
                         self.assertEqual([c.args[3] for c in calls[:3]],
-                                         [INFORMATION_TITLES["impact"], str(report.totals[featured]), featured.label])
+                                         [INFORMATION_TITLES["impact"], f"{report.totals[featured]:,}", featured.label])
                         canvas = calls[0].args[0]
                         self.assertLess(calls[2].args[2], canvas.h // 2)
                         explanation = [c for c in calls[3:] if c.args[5:] == (canvas.palette.title,)]
