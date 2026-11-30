@@ -302,7 +302,10 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertEqual(self.frames[-1].number, 1)
         entered = self.k.screen.entered
-        self.at = entered + 60
+        self.at = entered + 299
+        self.k.tick()
+        self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
+        self.at = entered + 300
         self.k.tick()
         self.assertIn(("information", self.k.screen_tag()), self.k.jobs)
         self.finish("information", [])
@@ -313,6 +316,74 @@ class Controller(unittest.TestCase):
         self.at = entered + INFORMATION_SECONDS
         self.k.tick()
         self.assertEqual((self.k.screen.page, self.k.screen.info_uid), ("board", None))
+
+    def test_configured_interval_and_coalesced_changes_only_reload_the_active_list(self):
+        self.k.settings = replace(self.k.settings, information_refresh_seconds=90)
+        self.preload()
+        self.information_card("CC", "tasks")
+        key = ("information", self.k.screen_tag())
+        self.finish("information", [])
+        self.at = 89
+        self.k.handle(("information_change", "eventbrite_events", self.at))
+        self.k.tick()
+        self.assertNotIn(key, self.k.jobs)
+        self.at = 90
+        self.k.tick()
+        self.assertIn(key, self.k.jobs)
+        self.finish("information", [])
+        # A stream of relevant changes must not keep postponing the first one.
+        for second in range(91, 122):
+            self.at = second
+            self.k.handle(("information_change", "volunteer_tasks", self.at))
+            self.k.tick()
+            if key in self.k.jobs:
+                break
+        self.assertIn(key, self.k.jobs)
+        self.assertGreater(self.at, 91)
+        self.finish("information", [("New task", "")])
+        self.assertEqual(self.k.data["information"], [("New task", "")])
+        self.assertEqual(self.k.next_refresh, self.at + 90)
+        self.assertEqual(self.k.screen.entered, 0)
+
+    def test_refresh_topics_reach_each_information_screen(self):
+        self.preload()
+        feed = DoorFeed()
+        for command, topic in [("eventbrite", "eventbrite_events/insert"), ("tasks", "fix_tickets/update"),
+                               ("checkins", "checkins/delete"), ("rates", "invoice_options/insert"),
+                               ("reservations", "tools/replace")]:
+            with self.subTest(command=command, topic=topic):
+                self.information_card(command, command)
+                self.finish("information", [])
+                self.at += 31
+                operation = topic.split("/")[1]
+                now = self.k.wall()
+                payload = f'{operation} {int(now.timestamp())} {{"document":{{"_id":"example"}}}}'.encode()
+                self.k.handle(feed.message(topic, payload, False, now, self.at))
+                self.k.tick()
+                self.assertIn(("information", self.k.screen_tag()), self.k.jobs)
+                self.finish("information", [("Updated row", "")])
+                self.assertEqual(self.k.data["information"], [("Updated row", "")])
+
+    def test_mqtt_change_during_slow_read_keeps_followup_due_after_completion(self):
+        self.preload()
+        self.information_card("CC", "reservations")
+        key = ("information", self.k.screen_tag())
+        first_read = self.k.jobs[key]
+        self.at = 10
+        self.k.handle(("change", "members", "update", self.pairs[0][0]))
+        self.at = 30
+        self.k.tick()
+        self.assertIs(self.k.jobs[key], first_read)
+        self.finish("information", [("Prior booking", "")])
+        self.assertIn(key, self.k.jobs)
+        self.assertIsNot(self.k.jobs[key], first_read)
+        self.finish("information", [("Current booking", "")])
+        # A queued notification already covered by the newer read needs no third read.
+        self.k.handle(("information_change", "reservations", 29))
+        self.at = 61
+        self.k.tick()
+        self.assertNotIn(key, self.k.jobs)
+        self.assertEqual(self.k.data["information"], [("Current booking", "")])
 
     def test_same_card_can_start_a_new_visit_when_tap_reaches_the_deadline_before_tick(self):
         self.preload()
@@ -331,7 +402,7 @@ class Controller(unittest.TestCase):
         pages = [[("title", "Page one")], [("title", "Page two")]]
         self.finish("information_layout", pages, tag=original)
         self.assertEqual((self.k.page_count, self.k.next_page), (2, 22))
-        self.at = 60
+        self.at = 300
         self.k.tick()
         self.finish("information", [("Another task", "More instructions")])
         pending = self.k.data["layout_tag"]

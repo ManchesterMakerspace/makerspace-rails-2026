@@ -20,6 +20,7 @@ class PortalCards(TestCase):
             rows = source.information(command, self.now)
         request, = opener.open.call_args.args
         self.assertEqual(request.get_header("Accept"), "application/json")
+        self.assertEqual(request.get_header("Cache-control"), "no-cache")
         self.assertGreater(opener.open.call_args.kwargs["timeout"], 0)
         return rows, request.full_url
 

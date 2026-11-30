@@ -94,11 +94,12 @@ Replace the sample hostnames and every `REPLACE` value with site-provisioned set
 | `WELCOMEPI_LOCATION_PATTERNS` | To welcome only selected doors, set a JSON list of case-insensitive regexes, e.g. `WELCOMEPI_LOCATION_PATTERNS='["^Main Entrance$"]'`. Matching uses `where`, then `reader`, then `blank:`. Leave unset to welcome all locations. An empty list disables door welcomes. A fresh check-in from any location dismisses an information card. |
 | `WELCOMEPI_NFC_PORT`, `WELCOMEPI_ROTATION` | Use `/dev/serial0` and `auto` for the initial setup. If the pixels need rotating for the physical mount, choose `left` or `right`. |
 | `WELCOMEPI_IDLE_DISPLAY` | Defaults to `black`, which displays solid black and keeps HDMI active after four idle hours. Set `standby` for HDMI standby. The installer disables console blanking on Lite. A Pi with a desktop also has a [desktop screen blanking setting](README.md#raspberry-pi-os-screen-blanking). |
+| `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between reads of an open information-card list. Defaults to 300 (five minutes). A relevant MQTT change starts an earlier refresh within 30 seconds. |
 | `WELCOMEPI_I2C_BUS`, `WELCOMEPI_I2C_ADDRESSES` | Defaults to `/dev/i2c-1` and `0x24`. For an address translator, enter its documented 7-bit addresses in probe order, separated by commas. |
 | `WELCOMEPI_SYSLOG_HOST`, `WELCOMEPI_SYSLOG_PORT` | Leave both unset for local syslog. For direct UDP delivery set both, for example `WELCOMEPI_SYSLOG_HOST=192.0.2.10` and `WELCOMEPI_SYSLOG_PORT=514`. Substitute your collector's IPv4 or IPv6 address and listening UDP port. |
 | `EVENTBRITE_ORGANIZATION_IDS`, `SLACKIDS_INELIGIBLE`, `WELCOMEPI_SLACK_TOKEN` | Match the site's Eventbrite organizations and Ledger exclusions. The optional Slack token enables private avatar images when it has access to the Ledger DM file. |
 
-Give the kiosk MongoDB **find** access on the collections in the [access table](README.md#configuration-and-access). Allow MQTT subscriptions to `activity/checkins/#`, `checkins/insert`, and to **insert**, **update**, **replace** and **delete** under both **members/** and **cards/**. The kiosk and the diagnostic use subscribe-only credentials. The diagnostic uses a separate client ID beginning with `wpi-check-` so it can run alongside the display. If broker policy binds credentials to one client ID, verify the live kiosk with the actual door scan and its journal.
+Give the kiosk MongoDB **find** access on the collections in the [access table](README.md#configuration-and-access). Apply the broker ACLs for door activity, directory updates and information-card changes. The kiosk and the diagnostic use subscribe-only credentials. The diagnostic uses a separate client ID beginning with `wpi-check-` so it can run alongside the display. If broker policy binds credentials to one client ID, verify the live kiosk with the actual door scan and its journal. [MQTT topics and ACLs](MQTT.MD#what-crosses-the-broker)
 
 ```sh
 sudo reboot
@@ -118,7 +119,7 @@ kmsprint
 sudo bash setup.sh check
 ```
 
-Look for a synchronized clock, **connected**, and an active **1280×720** mode. If `kmsprint` reports permission denied, run `sudo kmsprint`. The check prints the provisioned reader, for example `local PN532 I2C /dev/i2c-1@0x24` or `local PN532 UART /dev/serial0`. If both probes fail it reports **No PN532 found. Running MQTT-only** and continues checking the Rails and Ledger reads and all ten MQTT subscriptions. While the kiosk is running it owns the reader. Verify it with the local tap in step 7.
+Look for a synchronized clock, **connected**, and an active **1280×720** mode. If `kmsprint` reports permission denied, run `sudo kmsprint`. The check prints the provisioned reader, for example `local PN532 I2C /dev/i2c-1@0x24` or `local PN532 UART /dev/serial0`. If both probes fail it reports **No PN532 found. Running MQTT-only** and continues checking the Rails and Ledger reads and MQTT subscriptions. While the kiosk is running it owns the reader. Verify it with the local tap in step 7.
 
 ```sh
 sudo systemctl enable --now welcomepi.service

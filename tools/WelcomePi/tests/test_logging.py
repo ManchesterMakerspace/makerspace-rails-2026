@@ -179,6 +179,15 @@ class MqttErrors(unittest.TestCase):
         self.assertIn("detailed Paho error", log.output[3])
         self.assertEqual(self.emit.call_count, 3)
 
+    def test_information_acl_refusal_preserves_door_and_directory_subscriptions(self):
+        topic = "volunteer_tasks/update"
+        grants = [128 if name == topic else 2 for name, _ in TOPICS]
+        self.client.on_connect(self.client, None, {}, 0)
+        with self.assertLogs("welcomepi.inputs", level="ERROR") as logs:
+            self.client.on_subscribe(self.client, None, 7, grants)
+        self.assertIn(topic, logs.output[0])
+        self.emit.assert_called_once_with("subscribed", (topic,))
+
     def test_tls_uses_configured_ca_or_system_trust(self):
         path = "/etc/welcomepi/broker-ca.pem"
         for config, expected in (({}, None), ({"MQTT_CAFILE": ""}, None), ({"MQTT_CAFILE": path}, path)):

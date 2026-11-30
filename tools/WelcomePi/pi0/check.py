@@ -51,7 +51,10 @@ def probe_mqtt(settings, watch):
             record, _, topic, fresh = args
             if fresh and (record.uid or record.name) and settings.welcomes_location(record.location):
                 events.put((kind, topic, bool(record.uid)))
-        elif kind in ("subscribed", "disconnected"):
+        elif kind == "subscribed":
+            refused = args[0] if args else ()
+            events.put((kind, *refused))
+        elif kind == "disconnected":
             events.put((kind,))
 
     def wait_for(kind, seconds, timeout_message):
@@ -72,8 +75,14 @@ def probe_mqtt(settings, watch):
     settings = replace(settings, mqtt_id="wpi-check-" + uuid4().hex[:10])
     client = start_mqtt(settings, receive)
     try:
-        wait_for("subscribed", 20, "No subscription acknowledgment in 20 seconds. Check the broker and its ACLs.")
-        print(f"MQTT acknowledged all {len(TOPICS)} kiosk subscriptions.", flush=True)
+        refused = wait_for("subscribed", 20, "No subscription acknowledgment in 20 seconds. Check the broker and its ACLs.")
+        if refused:
+            message = "Allow MQTT reads for information-screen updates on " + ", ".join(refused)
+            if not watch:
+                raise CheckFailed(message)
+            print(message, flush=True)
+        else:
+            print(f"MQTT acknowledged all {len(TOPICS)} kiosk subscriptions.", flush=True)
         if watch:
             print("Listening. Check in at a door that matches this kiosk's location settings within 90 seconds.",
                   flush=True)

@@ -416,12 +416,14 @@ class Hardware(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, key):
                 Settings.load({**env, key: value})
 
-    def test_board_appearance_intervals(self):
+    def test_display_intervals(self):
         env = {"MLAB_URI": "test", "LEDGER_URI": "test", "MQTT_HOST": "broker"}
         settings = Settings.load(env)
         self.assertEqual((settings.layout_interval_minutes, settings.dim_after_minutes), (7, 15))
+        self.assertEqual(settings.information_refresh_seconds, 300)
         for key, field in (("WELCOMEPI_LAYOUT_INTERVAL_MINUTES", "layout_interval_minutes"),
-                           ("WELCOMEPI_DIM_AFTER_MINUTES", "dim_after_minutes")):
+                           ("WELCOMEPI_DIM_AFTER_MINUTES", "dim_after_minutes"),
+                           ("WELCOMEPI_INFORMATION_REFRESH_SECONDS", "information_refresh_seconds")):
             self.assertEqual(getattr(Settings.load({**env, key: "3"}), field), 3)
             for invalid in ("0", "-1", "1.5", "", "never"):
                 with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(ValueError, key):

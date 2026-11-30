@@ -6,7 +6,7 @@ The standalone [WelcomePi systemd service](../tools/WelcomePi/welcomepi.service)
 runs `python -m welcomepi` on the entrance Pi. Install, start, stop, and inspect
 it on that host with `systemctl`. Follow local application logs with
 `journalctl -t welcomepi` or use the configured remote syslog collector.
-It subscribes to `checkins/insert`, `activity/checkins/#` and card/member changes, reads the
+It subscribes to door check-ins and to directory and information-card collection changes, reads the
 local PN532, renders Pillow frames, and controls standby on the selected HDMI
 output. On dual-HDMI boards, `WELCOMEPI_HDMI_PORT` in `/etc/welcomepi.env`
 selects a socket by its board label (`0` or `1`), or `auto` for the first
@@ -59,8 +59,13 @@ read the public portal’s HTTPS event and signup feeds. `tasks`, `checkins` and
 read grants. The check-in screen lists individual visits from the last 24 hours
 with first name, last initial and local date/time. Reservations include
 ongoing bookings and starts in the next eight hours. The kiosk pages long lists
-every eight seconds and refreshes every minute, retrying failed reads. At 15
-minutes it returns to the board. A different local UID or a fresh MQTT check-in
+every eight seconds and reads the active list every five minutes by default,
+retrying failed reads. Set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` in
+`/etc/welcomepi.env` to change the interval. A relevant MQTT change starts a
+read within 30 seconds. Periodic reads continue when the broker is unavailable.
+[MQTT subscriptions and grants](../tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
+
+The screen returns to the board after 15 minutes. A different local UID or a fresh MQTT check-in
 from any door ends the screen earlier. Holding or retapping the same tag
 preserves the original deadline. [Information cards and reader checks](../tools/WelcomePi/README.md#information-cards)
 

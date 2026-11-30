@@ -188,6 +188,23 @@ class Commissioning(unittest.TestCase):
         client.disconnect.assert_called_once()
         client.loop_stop.assert_called_once()
 
+    def test_partial_information_grants_report_missing_topics(self):
+        client = Mock()
+        def partial(settings, emit):
+            emit("subscribed", ("invoice_options/update", "shops/insert"))
+            emit("checkin", SimpleNamespace(location="Test door", uid="00FA"), 10, "checkins/insert", True)
+            return client
+        with patch.object(check, "start_mqtt", side_effect=partial), \
+                self.assertRaisesRegex(check.CheckFailed, "invoice_options/update, shops/insert"):
+            check.probe_mqtt(self.settings, watch=False)
+        client.disconnect.assert_called_once()
+        client.loop_stop.assert_called_once()
+        output = StringIO()
+        with patch.object(check, "start_mqtt", side_effect=partial), redirect_stdout(output):
+            check.probe_mqtt(self.settings, watch=True)
+        self.assertIn("invoice_options/update, shops/insert", output.getvalue())
+        self.assertIn("Received a fresh door check-in", output.getvalue())
+
     def test_active_service_keeps_uart_and_database_errors_are_redacted(self):
         output = StringIO()
         settings = replace(self.settings, hdmi_port="1")

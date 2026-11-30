@@ -12,7 +12,7 @@ from PIL import Image
 from pymongo.errors import PyMongoError
 
 from .data import RailsData, database_provider
-from .inputs import listen_mqtt
+from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
 from .ledger import Details, LedgerData
 from .logs import driver_detail
 from .reader import read_nfc
@@ -22,6 +22,8 @@ from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_S
 
 
 LOG = logging.getLogger(__name__)
+# Coalesce bursts, leaving time for the query and repaint within 30 seconds.
+INFORMATION_CHANGE_INTERVAL = 15
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ class Kiosk:
         self.page = 0
         self.page_count = 1
         self.next_page = self.next_refresh = 0
+        self.last_information_refresh = float("-inf")
         self.last_display_activity = self.screen.last_activity
         self.visible_visit = None
         self.next_variant = {"board": 0, "welcome": 1, "agenda": 2, "details": 3}
@@ -99,6 +102,7 @@ class Kiosk:
         self.screen.pending = None
 
     def change(self, collection, operation, doc):
+        self.information_changed(collection, self.clock())
         self.revision += 1
         if collection == "cards":
             previous = self.directory.cards.get(doc["_id"])
@@ -287,6 +291,11 @@ class Kiosk:
     def screen_tag(self):
         return self.screen.generation, self.screen.member.member_id if self.screen.member else None
 
+    def information_changed(self, collection, received):
+        if (self.screen.page in INFORMATION_SCREENS_BY_COLLECTION.get(collection, ())
+                and received >= self.last_information_refresh):
+            self.next_refresh = min(self.next_refresh, self.last_information_refresh + INFORMATION_CHANGE_INTERVAL)
+
     def update_recent_board(self, now):
         if self.screen.page == "board":
             rows = self.recent.rows(now)
@@ -380,6 +389,8 @@ class Kiosk:
             self.checkin(*args)
         elif kind == "change":
             self.change(*args)
+        elif kind == "information_change":
+            self.information_changed(*args)
         elif kind in ("subscribed", "disconnected", "resync"):
             self.reset_directory(self.connected if kind == "resync" else kind == "subscribed")
         elif kind == "result":
@@ -518,8 +529,15 @@ class Kiosk:
             self.during_load = {}
             self.submit("snapshot", self.epoch, self.rails.directory, identity=True)
         if at >= self.next_refresh and self.screen.page != "sleep":
+            if self.screen.info_uid is not None:
+                if ("information", self.screen_tag()) in self.jobs:
+                    return  # Keep this refresh due until the in-flight read finishes.
+                self.last_information_refresh = at
+                interval = self.settings.information_refresh_seconds
+            else:
+                interval = 60 if self.screen.page == "board" else 15
             self.refresh(now)
-            self.next_refresh = at + (60 if self.screen.page == "board" or self.screen.info_uid is not None else 15)
+            self.next_refresh = at + interval
 
     def close(self):
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")

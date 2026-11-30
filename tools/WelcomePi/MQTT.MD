@@ -1,6 +1,6 @@
 # WelcomePi MQTT
 
-WelcomePi subscribes to door arrivals and changes to the Rails member and card directory. The kiosk and its commissioning tools use a **read-only broker account**. A local PN532 tap controls the display locally. All MQTT publishing for these feeds happens upstream.
+WelcomePi subscribes to door arrivals, directory changes and changes to records used by the five information cards. The kiosk and its commissioning tools use a **read-only broker account**. A local PN532 tap controls the display locally. All MQTT publishing for these feeds happens upstream.
 
 ## Configure the Pi
 
@@ -16,6 +16,7 @@ Edit `/etc/welcomepi.env` on the Pi and restart `welcomepi.service` after saving
 | `MQTT_CLIENT_ID` | Defaults to `welcomepi-<hostname>`. Each running kiosk needs a unique ID. Commissioning uses a separate generated `wpi-check-…` ID with the same credentials. |
 | `MLAB_URI`, `LEDGER_URI` | Both are required at startup, including for commissioning. Provide read-only MongoDB URIs with the Rails and Ledger database names respectively. |
 | `WELCOMEPI_LOCATION_PATTERNS` | Optional JSON array of case-insensitive regexes, e.g. `["^Main Entrance$"]`. Unset allows greetings from every door. An empty array disables door welcomes. Matching uses the document's `where`, then `reader`, then the literal `blank:`. A fresh check-in from any location dismisses an open information card. |
+| `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between scheduled reads of the open information-card list. Defaults to 300. |
 
 For a broker signed by a private CA, copy the CA's public certificate to the Pi, for example to `/etc/welcomepi/broker-ca.pem`, and make it readable by the `welcomepi` service account. Set `MQTT_CAFILE=/etc/welcomepi/broker-ca.pem` in `/etc/welcomepi.env`. Use a hostname in `MQTT_HOST` that matches the broker certificate. An unreadable or invalid CA file causes MQTT startup to fail.
 
@@ -28,43 +29,45 @@ For a broker signed by a private CA, copy the CA's public certificate to the Pi,
 | ChangeStream2MQTT | `members/insert`, `members/update`, `members/replace`, `members/delete` | Updates or removes entries in the local member directory. |
 | ChangeStream2MQTT | `cards/insert`, `cards/update`, `cards/replace`, `cards/delete` | Updates or removes card assignments used to resolve UIDs. |
 
+A fresh change on one of the following collection topics triggers a read of the open list within 30 seconds. The kiosk reads from the same portal or database source it uses when the card is first scanned. ChangeStream2MQTT already publishes `<collection>/<operation>` for the watched database. Each collection below uses `insert`, `update`, `replace` and `delete`.
+
+| Open information card | Collections that can change its contents |
+| --- | --- |
+| Eventbrite | `eventbrite_events` |
+| Tasks | `volunteer_tasks`, `fix_tickets`, `shops`, `tools` |
+| Check-ins | `checkins`, `members`, `cards` |
+| Rates | `invoice_options` |
+| Reservations | `reservations`, `members`, `shops`, `tools` |
+
 Messages start with an operation and its Unix publication time in seconds, followed by the document body. Change-stream messages use a `{"document": …}` envelope and the operation from the topic. Door activity also accepts a bare check-in document. The kiosk uses both the publication time and the check-in time to decide whether to wake the display. Both must be less than two minutes old and at most ten seconds ahead of the Pi. Retained check-ins do not trigger a greeting. Retained or incomplete directory updates trigger a directory refresh from MongoDB. [Message handling](welcomepi/inputs.py) · [Check-in parser](welcomepi/checkin_payload.py)
 
-A new check-in on either feed ends an open information-card screen. A welcome-enabled door can then open a greeting. An excluded door returns the display to the public board. Stale, retained, malformed and duplicate messages leave the information screen in place. [Information cards](README.md#information-cards)
+A new door arrival on either feed ends an open information-card screen immediately. A welcome-enabled door can then open a greeting. An excluded door returns the display to the public board. If a newly inserted check-in records an older arrival, the open check-ins list can refresh to include it. [Information cards](README.md#information-cards)
 
-The kiosk opens a clean session and requests all ten subscriptions at QoS 2 on each connection. It accepts broker grants of QoS 0, 1 or 2 and retries a missing subscription acknowledgment after 20 seconds.
+The kiosk opens a clean session and requests subscriptions at QoS 2 on each connection. It accepts broker grants of QoS 0, 1 or 2 and retries a missing subscription acknowledgment after 20 seconds. Existing door and directory grants support normal welcomes. If the broker refuses any additional information-card topics, the kiosk logs the missing grants and continues scheduled refreshes. Granted topics can still trigger early reads.
 
 ## Minimal Mosquitto ACL
 
-The example assumes an existing authenticated broker with `allow_anonymous false` and a password file. Point `acl_file` at the ACL file containing these entries. Each `user` is a **broker username**. Replace the example reader ID `reader-01` with the final topic segment used by that door. On a shared broker, merge these entries with the permissions its other applications need. [Mosquitto ACL reference](https://mosquitto.org/man/mosquitto-conf-5.html)
+The following shell snippet prints a Mosquitto ACL fragment for the subscriptions above. Use the deployed broker usernames and replace `reader-01` with the door's actual topic suffix. Add the printed entries to the broker's existing `acl_file` under the corresponding users. This example assumes password authentication and `allow_anonymous false`. [Mosquitto ACL reference](https://mosquitto.org/man/mosquitto-conf-5.html)
 
-```text
-user welcomepi
-topic read activity/checkins/#
-topic read checkins/insert
-topic read members/insert
-topic read members/update
-topic read members/replace
-topic read members/delete
-topic read cards/insert
-topic read cards/update
-topic read cards/replace
-topic read cards/delete
+```sh
+collection_grants() {
+    for collection in members cards checkins eventbrite_events invoice_options \
+                      volunteer_tasks fix_tickets shops tools reservations
+    do
+        for operation in insert update replace delete
+        do
+            printf 'topic %s %s/%s\n' "$1" "$collection" "$operation"
+        done
+    done
+}
 
-user changestream2mqtt
-topic write checkins/insert
-topic write members/insert
-topic write members/update
-topic write members/replace
-topic write members/delete
-topic write cards/insert
-topic write cards/update
-topic write cards/replace
-topic write cards/delete
-
-user door-reader-01
-topic write activity/checkins/reader-01
-topic write activity/checkins/activeMember/reader-01
+printf '%s\n' 'user welcomepi' 'topic read activity/checkins/#'
+collection_grants read
+printf '\n%s\n' 'user changestream2mqtt'
+collection_grants write
+printf '%s\n' '' 'user door-reader-01' \
+    'topic write activity/checkins/reader-01' \
+    'topic write activity/checkins/activeMember/reader-01'
 ```
 
 The two door rules illustrate a reader that publishes both processed and welcome messages on those paths. Give each door account only the concrete paths it publishes. The change-stream rules cover the collections and operations WelcomePi consumes. A bridge serving additional consumers needs separate grants for their topics.
@@ -75,5 +78,5 @@ Configure the bridge credentials on the **ChangeStream2MQTT host** using `MQTT_U
 
 At the kiosk's configured syslog destination, **DEBUG** marks receipt on either check-in feed before parsing. **INFO** marks a greeting or accepted scan. **WARNING** explains skipped welcomes. **ERROR** marks a failed member identification. A name-only public greeting may produce both a greeting entry and an identification error. [Kiosk logging](README.md)
 
-1. On the Pi, from the transferred WelcomePi directory, run `sudo bash setup.sh check`. The expected acknowledgment is **MQTT acknowledged all 10 kiosk subscriptions.**
-2. Run `sudo bash setup.sh watch-door`, wait for **Listening**, then use a working fob at a matching door. The observer waits up to 90 seconds and reports the received topic and whether the record included a UID. This checks actual delivery with the kiosk account. [Door commissioning procedure](setup-pi0.MD)
+1. On the Pi, from the transferred WelcomePi directory, run `sudo bash setup.sh check`. With all grants in place, look for **MQTT acknowledged all 41 kiosk subscriptions.** If the check reports missing information-screen topics, grant the listed reads and rerun it.
+2. Run `sudo bash setup.sh watch-door`, wait for **Listening**, then use a working fob at a matching door. The observer reports any missing information-screen grants and continues listening for a door check-in for up to 90 seconds. It reports the received topic and whether the record included a UID. [Door commissioning procedure](setup-pi0.MD)

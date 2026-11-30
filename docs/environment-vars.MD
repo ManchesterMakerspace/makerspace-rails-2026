@@ -43,6 +43,7 @@ job to check the release bytes a second time. Both are workflow-local.
 | `WELCOMEPI_INSET_LEFT`, `WELCOMEPI_INSET_TOP`, `WELCOMEPI_INSET_RIGHT`, `WELCOMEPI_INSET_BOTTOM` | No | Each replaces the global inset for that edge. An explicit 0 removes that edge's margin. |
 | `WELCOMEPI_FONT_STROKE` | No | Extra stroke width on all kiosk text, in whole pixels from 0 (default) to 3. |
 | `WELCOMEPI_LAYOUT_INTERVAL_MINUTES` | No | Positive whole minutes between layout and color changes while the public board stays visible. Defaults to 7. Greetings, agendas and details change layout on successive visits. |
+| `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | No | Positive whole seconds between reads of an open NFC information-card list. Defaults to 300 (five minutes). A relevant MQTT change triggers a read within 30 seconds. A fresh door check-in dismisses the list immediately. |
 | `WELCOMEPI_DIM_AFTER_MINUTES` | No | Positive whole minutes since the last fresh door check-in or distinct local fob tap before the public board dims. Defaults to 15. Personal pages and information cards use normal brightness. The four-hour idle timer uses its own activity rules. |
 | `WELCOMEPI_IDLE_DISPLAY` | No | After four hours without a qualifying scan, `black` (default) displays solid black with HDMI active. Set `standby` to put HDMI into standby. A qualifying welcome or local information card wakes the screen in either mode. |
 | `WELCOMEPI_OPPORTUNITIES` | No | Positive integer. Defaults to five opportunities on the member agenda. |

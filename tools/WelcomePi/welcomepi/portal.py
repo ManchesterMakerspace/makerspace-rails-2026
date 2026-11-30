@@ -17,7 +17,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def feed(path):
-    request = Request(PORTAL + path, headers={"Accept": "application/json", "User-Agent": "WelcomePi"})
+    # The public event feed permits shared caches to keep a response for hours.
+    request = Request(PORTAL + path, headers={"Accept": "application/json", "User-Agent": "WelcomePi",
+                                              "Cache-Control": "no-cache"})
     with build_opener(NoRedirect()).open(request, timeout=5) as response:
         payload = response.read(MAX_RESPONSE + 1)
     if len(payload) > MAX_RESPONSE:

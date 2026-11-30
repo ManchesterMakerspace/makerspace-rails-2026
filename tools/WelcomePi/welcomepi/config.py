@@ -17,12 +17,12 @@ def hdmi_connector(port):
         raise ValueError("WELCOMEPI_HDMI_PORT must be auto, 0 or 1") from None
 
 
-def positive_minutes(env, key, default):
+def positive_interval(env, key, default, unit):
     value = env.get(key, str(default))
-    minutes = int(value) if value.isascii() and value.isdecimal() else 0
-    if minutes < 1:
-        raise ValueError(f"{key} must be a positive whole number of minutes")
-    return minutes
+    interval = int(value) if value.isascii() and value.isdecimal() else 0
+    if interval < 1:
+        raise ValueError(f"{key} must be a positive whole number of {unit}")
+    return interval
 
 
 def pixels(env, key, default=0):
@@ -75,6 +75,7 @@ class Settings:
     font_stroke: int = 0
     opportunity_min_points: float = 1.0
     idle_display: str = "black"
+    information_refresh_seconds: int = 300
 
     def welcomes_location(self, location):
         return self.location_patterns is None or any(pattern.search(location) for pattern in self.location_patterns)
@@ -141,7 +142,9 @@ class Settings:
                    tuple(part.strip() for part in env.get("EVENTBRITE_ORGANIZATION_IDS", "").split(",") if part.strip()),
                    frozenset(ids), env.get("WELCOMEPI_SLACK_TOKEN", ""), server, bus, addresses, hdmi_port,
                    parse_location_patterns(env.get("WELCOMEPI_LOCATION_PATTERNS")),
-                   layout_interval_minutes=positive_minutes(env, "WELCOMEPI_LAYOUT_INTERVAL_MINUTES", 7),
-                   dim_after_minutes=positive_minutes(env, "WELCOMEPI_DIM_AFTER_MINUTES", 15),
+                   layout_interval_minutes=positive_interval(env, "WELCOMEPI_LAYOUT_INTERVAL_MINUTES", 7, "minutes"),
+                   dim_after_minutes=positive_interval(env, "WELCOMEPI_DIM_AFTER_MINUTES", 15, "minutes"),
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
-                   opportunity_min_points=minimum, idle_display=idle_display)
+                   opportunity_min_points=minimum, idle_display=idle_display,
+                   information_refresh_seconds=positive_interval(env, "WELCOMEPI_INFORMATION_REFRESH_SECONDS",
+                                                                 cls.information_refresh_seconds, "seconds"))
