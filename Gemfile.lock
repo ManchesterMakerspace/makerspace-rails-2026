@@ -255,7 +255,7 @@ GEM
     mongoid-rspec (4.4.1)
       mongoid (>= 3.0, < 10.0)
       mongoid-compatibility (>= 0.5.1)
-    mongoid_search (0.5.0)
+    mongoid_search (0.6.0)
       fast-stemmer (~> 1.0.0)
       mongoid (>= 6.0.0)
     multi_json (1.21.2)
@@ -375,13 +375,13 @@ GEM
       prism (>= 1.6.0)
       rbs (>= 4.0.0)
       tsort
-    redis (6.0.0)
-      redis-client (= 0.30.1)
+    redis (6.1.1)
+      redis-client (= 0.31.0)
     redis-actionpack (5.5.0)
       actionpack (>= 5)
       redis-rack (>= 2.1.0, < 4)
       redis-store (>= 1.1.0, < 2)
-    redis-client (0.30.1)
+    redis-client (0.31.0)
       connection_pool
     redis-rack (3.0.0)
       rack-session (>= 0.2.0)
@@ -527,7 +527,7 @@ DEPENDENCIES
   minitest (~> 6)
   mongoid (~> 8.1)
   mongoid-rspec (~> 4.4)
-  mongoid_search (~> 0.4)
+  mongoid_search (~> 0.6)
   multi_json (~> 1.21)
   nokogiri (~> 1.19.4)
   parallel_tests
@@ -536,7 +536,7 @@ DEPENDENCIES
   rack (>= 3.2.9)
   rack-cors (~> 3.0)
   rails (~> 8.0.5.2)
-  redis (~> 6.0)
+  redis (~> 6.1)
   redis-actionpack
   rest-client (~> 2.1)
   rotp (~> 6.4)
@@ -647,7 +647,7 @@ CHECKSUMS
   mongoid (8.1.13) sha256=f806b7328a251883e746a68999dcabf58c80ca8ad9a3e356d0c6d64985ee6fe0
   mongoid-compatibility (1.1.1) sha256=b09e04343240ee7a05fdd6f305080361521c39113c5c047b1e893a4c4db9493c
   mongoid-rspec (4.4.1) sha256=673f3e46f92bae8725ebc963a190dda46b0a039621a140b7b81c24e9a7b18816
-  mongoid_search (0.5.0) sha256=ee6c461a90e19fc3cd95ff22c8e50aac003e25c5c11c8fe81191c42f0557b591
+  mongoid_search (0.6.0) sha256=094db5dd7cd0be73a6d38c4367398b327bbcfe15310f426b66fd5c3fb1ff23dc
   multi_json (1.21.2) sha256=245531eaf54bdba57aba515ff08b4503505c5e09911daa89c5a561e2f85bea8e
   multipart-post (2.4.1) sha256=9872d03a8e552020ca096adadbf5e3cb1cd1cdd6acd3c161136b8a5737cdb4a8
   net-http (0.10.0) sha256=1a2ff6e37a05724973c43f2bf7bf105f59c36a4cd0a7e9b1c021a0a566987c27
@@ -703,9 +703,9 @@ CHECKSUMS
   rbs (4.1.2) sha256=050eb1d8b508f1233bed929c0f2c7052302f7adf295230d9cb314e9024078f48
   rchardet (1.10.2) sha256=e041cb195f464dc10e49ab130f78c8b5956cd9a4f4f6df84e0c183b87c135f33
   rdoc (8.0.0) sha256=03bf8c08a9639658855a0cfd77c0abca8325c227693f7f33f82957811348c469
-  redis (6.0.0) sha256=de71c10edd106986b759ec7ecdd08b63b9c0ee7414a0d0c1da73d31ba2bccda6
+  redis (6.1.1) sha256=dd9c591a518c21ba42aa8d275dc7068d25dc4a352911280a644ec2abd0ebe573
   redis-actionpack (5.5.0) sha256=dc0570b78c14ec62b35c17b97fab778ee5986bc55e695bfb6826488088693311
-  redis-client (0.30.1) sha256=5151bc5c7bbfe48623732cdae3b900d8a22dc691cc7cdfacfb351ac55116522d
+  redis-client (0.31.0) sha256=6820cb2a21e6795a823141f50fd25e655de2b8dc8ff833b43509a27b0263fd75
   redis-rack (3.0.0) sha256=abb50b82ae10ad4d11ca2e4901bfc2b98256cdafbbd95f80c86fc9e001478380
   redis-store (1.12.0) sha256=bea7ed3f9a602d991934761bd56a3bdc78de068a1497d4ccf5e071d39e11d3da
   reline (0.6.3) sha256=1198b04973565b36ec0f11542ab3f5cfeeec34823f4e54cebde90968092b1835
