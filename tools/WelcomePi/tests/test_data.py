@@ -2,13 +2,16 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 import os
 from unittest import TestCase
+from unittest.mock import patch
 from uuid import uuid4
 
 from bson import ObjectId
 import mongomock
 from pymongo import MongoClient
+from pymongo.errors import ServerSelectionTimeoutError
 
 from welcomepi.data import RailsData
+from welcomepi.impact import Metric, WeeklyImpact, read_impact
 from welcomepi.ledger import LedgerData
 from welcomepi.state import CardMatch, EASTERN, UTC, day_bounds
 
@@ -51,6 +54,77 @@ class Reads(TestCase):
         self.db.cards.insert_one({"uid": self.uid.lower(), "validity": "lost"})
         self.assertEqual(self.source.scan_identity(self.uid, self.now), (None, CardMatch.UNLINKED))
         self.assertIsNone(self.source.directory().lookup(self.uid, self.now))
+
+    def test_impact_counts_signoffs_verified_tours_and_dashboard_members_in_window(self):
+        start = self.now - timedelta(days=7)
+        older, future = start - timedelta(milliseconds=1), self.now + timedelta(milliseconds=1)
+        for changes in [{}, {"checked_out_at": start}, {"checked_out_at": older}, {"checked_out_at": future},
+                        {"revoked_at": self.now}, {"renewed_from_id": ObjectId()}, {"reinstated_from_id": ObjectId()}]:
+            self.db.tool_checkouts.insert_one({"checked_out_at": self.now, **changes})
+        for changes in [{}, {"title": "Give a TOUR", "parent_task_id": ObjectId(), "completed_at": start},
+                        {"status": "repeatable"}, {"status": "pending"}, {"title": "Setup", "description": "Tour"},
+                        {"completed_at": older}, {"completed_at": future}]:
+            self.db.volunteer_tasks.insert_one({"title": "Open house tours", "status": "completed",
+                                                "completed_at": self.now, **changes})
+        for changes in [{}, {"status": "pending", "startDate": start}, {"firstname": "Landlord"}, {"lastname": "Fob"},
+                        {"status": "nonMember"}, {"startDate": older}, {"startDate": future}, {"merged_at": self.now}]:
+            self.db.members.insert_one({"startDate": self.now, "status": "activeMember", **changes})
+        self.assertEqual(read_impact(self.source, self.ledger, self.now),
+                         WeeklyImpact({Metric.TOOL_SIGNOFFS: 2, Metric.TOURS: 2, Metric.NEW_MEMBERS: 2}))
+
+    def test_impact_adds_concluded_public_occurrences_and_closed_volunteer_events(self):
+        start = self.now - timedelta(days=7)
+        for changes in [{}, {"ends_at": start, "status": "ended"}, {"ends_at": start - timedelta(seconds=1)},
+                        {"ends_at": self.now + timedelta(seconds=1)}, {"status": "canceled"}, {"status": "draft"},
+                        {"invalidated_at": start}, {"listed": False}, {"restricted": True}, {"series_parent": True},
+                        {"organization_id": "other"}]:
+            self.db.eventbrite_events.insert_one({"name": "Open house", "listed": True, "status": "live",
+                "starts_at": start - timedelta(days=1), "ends_at": self.now, "organization_id": "space", **changes})
+        for changes in [{"event_date": self.today}, {"event_date": self.today - timedelta(days=6)},
+                        {"event_date": None, "closed_at": start}, {"event_date": self.today + timedelta(days=1)},
+                        {"event_date": self.today - timedelta(days=7), "closed_at": self.now},
+                        {"closed_at": start - timedelta(seconds=1)}, {"event_date": self.today, "status": "open"}]:
+            self.db.volunteer_events.insert_one({"title": "Open house", "status": "closed", **changes})
+        self.assertEqual(read_impact(self.source, self.ledger, self.now).totals, {Metric.EVENTS: 5})
+
+    def test_impact_rounds_net_points_half_up_then_omits_nonpositive_display_values(self):
+        start = self.now - timedelta(days=7)
+        for amount, status, stamp in [(10.25, "approved", start), (-1.75, "reversal", self.now),
+                                      (50, "pending", self.now), (100, "rejected", self.now),
+                                      (20, "approved", start - timedelta(seconds=1))]:
+            self.db.volunteer_credits.insert_one({"credit_value": amount, "status": status, "created_at": stamp})
+        self.assertEqual(read_impact(self.source, self.ledger, self.now).totals, {Metric.VOLUNTEER_POINTS: 9})
+        # 0.4, zero and a negative balance each disappear from the list.
+        for adjustment in (-8.1, -0.4, -1):
+            self.db.volunteer_credits.insert_one({"credit_value": adjustment, "status": "reversal",
+                                                  "created_at": self.now})
+            self.assertEqual(read_impact(self.source, self.ledger, self.now), WeeklyImpact({}))
+
+    def test_impact_counts_only_ledger_grants_and_distinct_group_receipts_within_seven_elapsed_days(self):
+        end = datetime(2026, 11, 1, 7, 0, tzinfo=UTC)  # Window includes the fall-back hour.
+        start = end - timedelta(days=7)
+        docs = [{"kind": "quest_group_completion", "at": start, "members": ["one", "two"]},
+                {"kind": "quest_completion", "at": end, "member_id": "one"},
+                {"kind": "quest_completion", "at": end, "member_id": "two"},
+                {"kind": "kudos", "public": False, "xp_awarded": False, "at": start, "message": "Private text"},
+                {"kind": "kudos", "public": True, "at": end, "deliveries": {"recipient": {}, "shared": {}}},
+                {"kind": "kudos", "at": start - timedelta(milliseconds=1)},
+                {"kind": "quest_group_completion", "at": end + timedelta(milliseconds=1)}]
+        self.ledger_db.ledger_evidence.insert_many(docs)
+        self.assertEqual(read_impact(self.source, self.ledger, end),
+                         WeeklyImpact({Metric.GROUP_QUESTS: 1, Metric.KUDOS: 2}))
+
+    def test_impact_retains_available_source_totals_and_distinguishes_outage_from_inactivity(self):
+        self.db.members.update_one({"_id": self.id}, {"$set": {"startDate": self.now}})
+        self.ledger_db.ledger_evidence.insert_one({"kind": "kudos", "at": self.now})
+        down = ServerSelectionTimeoutError("unreachable")
+        for source, expected in [(self.source, WeeklyImpact({Metric.KUDOS: 1}, ("Makerspace",))),
+                                 (self.ledger, WeeklyImpact({Metric.NEW_MEMBERS: 1}, ("Ledger",)))]:
+            with patch.object(source, "database", side_effect=down), self.assertLogs("welcomepi.impact", "WARNING"):
+                self.assertEqual(read_impact(self.source, self.ledger, self.now), expected)
+        with patch.object(self.source, "database", side_effect=down), patch.object(self.ledger, "database", side_effect=down), \
+                self.assertLogs("welcomepi.impact", "WARNING"):
+            self.assertEqual(read_impact(self.source, self.ledger, self.now), WeeklyImpact({}, ("Makerspace", "Ledger")))
 
     def test_card_uid_selects_the_assigned_member_even_with_identical_names(self):
         other_id = ObjectId()

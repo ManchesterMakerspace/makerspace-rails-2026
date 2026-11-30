@@ -12,6 +12,7 @@ from PIL import Image
 from pymongo.errors import PyMongoError
 
 from .data import RailsData, database_provider
+from .impact import WeeklyImpact, read_impact
 from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
 from .ledger import Details, LedgerData
 from .logs import driver_detail
@@ -24,6 +25,7 @@ from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_S
 LOG = logging.getLogger(__name__)
 # Coalesce bursts, leaving time for the query and repaint within 30 seconds.
 INFORMATION_CHANGE_INTERVAL = 15
+IMPACT_SPOTLIGHT_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,7 @@ class Kiosk:
         self.page = 0
         self.page_count = 1
         self.next_page = self.next_refresh = 0
+        self.next_spotlight = 0
         self.last_information_refresh = float("-inf")
         self.last_display_activity = self.screen.last_activity
         self.visible_visit = None
@@ -280,10 +283,12 @@ class Kiosk:
                 if details == old:
                     return
             else:
-                rows = value if not error else [("Temporarily unavailable", "")]
-                if self.data.get(name) == rows:
+                if error:
+                    value = (WeeklyImpact({}, ("Makerspace", "Ledger")) if self.screen.page == "impact"
+                             else [("Temporarily unavailable", "")])
+                if self.data.get(name) == value:
                     return
-                self.data[name] = rows
+                self.data[name] = value
                 if self.screen.greeting:
                     return  # tick advances the welcome after the minimum visible time.
             self.dirty = True
@@ -413,8 +418,25 @@ class Kiosk:
         elif self.screen.page == "board":
             self.submit("leaders", tag, self.rails.leaderboard)
             self.submit("opportunities", tag, self.rails.opportunities, None, now, 10)
+        elif self.screen.page == "impact":
+            self.submit("information", tag, read_impact, self.rails, self.ledger, now)
         elif self.screen.info_uid is not None:
             self.submit("information", tag, self.rails.information, self.screen.page, now)
+
+    def update_spotlight(self, at):
+        report = self.data.get("information")
+        if not report or not report.totals:
+            self.data.pop("spotlight", None)
+            return
+        current = self.data.get("spotlight")
+        if current in report.totals and at < self.next_spotlight:
+            return
+        selected = report.next_metric(current)
+        self.next_spotlight = at + IMPACT_SPOTLIGHT_SECONDS
+        if selected != current:
+            self.data["spotlight"] = selected
+            self.page, self.next_page = 0, at + 8
+            self.dirty = True
 
     def update_appearance(self, at):
         # Name-only welcomes and a verified member's loading greeting are one
@@ -501,7 +523,10 @@ class Kiosk:
         day = now.astimezone(EASTERN).date()
         if day != self.day:
             self.day = day
-            self.screen.generation += 1
+            if self.screen.page == "impact":
+                self.next_refresh = at  # Recheck date-only events without restarting the spotlight.
+            else:
+                self.screen.generation += 1
         if self.drawn_generation != self.screen.generation:
             for (name, tag), task in list(self.jobs.items()):
                 if name not in ("snapshot", "lookup", "recent") and tag[:2] != self.screen_tag():
@@ -510,6 +535,8 @@ class Kiosk:
             self.data = {}
             self.page, self.page_count, self.dirty = 0, 1, True
             self.next_page, self.next_refresh = at + 8, at
+        if self.screen.page == "impact":
+            self.update_spotlight(at)
         if self.screen.page == "board" and at >= self.next_refresh:
             self.update_recent_board(now)
         if self.page_count > 1 and at >= self.next_page:

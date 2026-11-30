@@ -8,6 +8,7 @@ from math import ceil
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import qrcode
 
+from .impact import Metric
 from .state import EASTERN, HOME, INFORMATION_TITLES
 
 
@@ -484,6 +485,79 @@ class Canvas:
             y += self.line
         return len(pages)
 
+    def impact_spotlight(self, metric, total, top, width, size):
+        number = f"{total:,}"
+        large = font(min(size * 4, max(14, self.h // 8)), True)
+        label = font(2 * size, True)
+        needed = large.getlength(number) + label.getlength(metric.label)
+        scale = min(1, max(1, width - self.pad) / needed)
+        if scale < 1:
+            large = font(max(1, int(large.size * scale)), True)
+            label = font(max(1, int(label.size * scale)), True)
+        height = max(large.size, label.size)
+        face = font(size, metric is Metric.VOLUNTEER_POINTS)
+        lines = wrap(metric.explanation, face, width)
+        message_y = top + height + self.pad // 2
+        line_height = max(self.line, round(size * 1.35))
+        bottom = message_y + len(lines) * line_height + self.pad // 2
+        self.draw.rectangle((0, top, self.w, bottom - 1), fill=self.palette.band)
+        self.text(self.pad, top + height // 2, number, large, self.palette.title, anchor="lm")
+        x = self.pad * 2 + ceil(large.getlength(number))
+        self.text(x, top + height // 2, metric.label, label, self.palette.title, anchor="lm")
+        for i, line in enumerate(lines):
+            self.text(self.pad, message_y + i * line_height, line, face, self.palette.title)
+        return bottom
+
+    def impact(self, report, featured, page):
+        """Keep the weekly spotlight fixed at the top while the other totals page."""
+        width = max(1, self.width - 2 * self.stroke)
+        size = max(self.body.size, min(48, width // 19, self.h // 30))
+        y = self.pad * 2 + size
+        self.draw.rectangle((0, 0, self.w, y - 1), fill=self.palette.band)
+        self.text(self.pad, self.pad, INFORMATION_TITLES["impact"], font(size, True), self.palette.kicker)
+        totals = report.totals if report else {}
+        if totals:
+            if featured not in totals:
+                featured = next(iter(totals))
+            y = self.impact_spotlight(featured, totals[featured], y, width, size)
+
+        y += self.pad
+        notice = ""
+        if report is None:
+            notice = "Loading…"
+        elif report.unavailable:
+            notice = " and ".join(report.unavailable) + " totals temporarily unavailable."
+        elif not totals:
+            notice = "No activity recorded in the past seven days."
+        for line in wrap(notice, self.body, width):
+            self.text(self.pad, y, line, self.body, self.palette.muted)
+            y += self.line
+
+        rows = [(metric, value) for metric, value in totals.items() if metric != featured]
+        footer = self.h - self.pad
+        face = font(size * 3 // 2)
+        min_height = face.size + self.pad
+        space = footer - self.small.size - self.pad - y
+        capacity = max(1, space // min_height)
+        count = max(1, ceil(len(rows) / capacity))
+        start = (page % count) * capacity
+        rows_per_page = max(1, min(capacity, len(rows)))
+        row_height = max(min_height, min(2 * min_height, space // rows_per_page))
+        for metric, value in rows[start:start + capacity]:
+            number = f"{value:,}"
+            room = width - self.pad - face.getlength(number)
+            text_y = y + (row_height - min_height) // 2
+            self.text(self.pad, text_y, fit(metric.label, face, room), face)
+            self.text(self.w - self.pad, text_y, number, face, self.palette.accent, anchor="rt")
+            y += row_height
+            self.draw.line((self.pad, y - self.pad // 2, self.w - self.pad, y - self.pad // 2),
+                           fill=self.palette.line)
+        self.text(self.pad, footer, "Past seven days", self.small, self.palette.muted, anchor="lb")
+        if count > 1:
+            self.text(self.w - self.pad, footer, f"{page % count + 1}/{count}", self.small, self.palette.muted,
+                      anchor="rb")
+        return count
+
     def personal(self, page_name, data, bounds, page):
         cue = ("Tap again to show your character or your private kudos and checkouts here."
                if page_name == "agenda" else "Tap again to clear this screen.")
@@ -554,6 +628,8 @@ def draw_page(canvas, screen, now, data, page, information_layout=information_pa
         return 1
     if screen.page == "board":
         count = canvas.board(screen, today, date, data, page)
+    elif screen.page == "impact":
+        return canvas.impact(data.get("information"), data.get("spotlight"), page)
     elif screen.page in INFORMATION_TITLES:
         bounds, _ = canvas.header(screen, today, date)
         count = canvas.information(data.get("information"), bounds, page, information_layout)

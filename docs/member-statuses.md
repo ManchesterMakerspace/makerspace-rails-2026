@@ -47,6 +47,10 @@ Expiration, card invalidation, and membership changes clear an ineligible
 personal display. Local taps control the screen without recording door events
 or changing member status.
 
+On the public impact card, **New members joined** follows the Rails dashboard.
+It counts `activeMember` and `pending` members with a start date in the past
+seven days, excluding merged records and landlord/fob placeholders.
+
 ## Pending-member exceptions
 
 Reservations and member-initiated Safety Checkout requests apply narrower

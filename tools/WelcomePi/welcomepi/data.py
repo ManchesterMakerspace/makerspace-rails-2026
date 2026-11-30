@@ -1,6 +1,7 @@
 """Projected, read-only queries against the makerspace Rails collections."""
 from dataclasses import replace
 from datetime import datetime, time, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 import re
 from threading import Lock
 
@@ -8,6 +9,7 @@ from bson import ObjectId
 from pymongo import MongoClient
 
 from . import portal
+from .impact import Metric
 from .logs import MongoFailures
 from .recent import Checkin, RECENT_WINDOW, RecentCheckins
 from .state import (CARD_FIELDS, EASTERN, MEMBER_FIELDS, UTC, CardMatch, Directory, checkin_time, clock_label,
@@ -204,16 +206,48 @@ class RailsData:
             rows.append((row.get("title") or "Reservation", " · ".join(details)))
         return rows
 
-    def eventbrite(self, now):
-        start, end = day_bounds(now)
-        query = {"starts_at": {"$gte": start, "$lt": end}, "listed": True,
-                 "restricted": {"$ne": True}, "invalidated_at": None, "series_parent": {"$ne": True},
+    def _eventbrite_query(self, **dates):
+        query = {**dates, "listed": True, "restricted": {"$ne": True},
+                 "invalidated_at": None, "series_parent": {"$ne": True},
                  "status": {"$in": ["live", "started", "ended", "completed"]}}
         if self.organization_ids:
             query["organization_id"] = {"$in": self.organization_ids}
+        return query
+
+    def eventbrite(self, now):
+        start, end = day_bounds(now)
+        query = self._eventbrite_query(starts_at={"$gte": start, "$lt": end})
         return [(row["name"], clock_label(row["starts_at"])) for row in
                 self.db.eventbrite_events.find(query, ["name", "starts_at"]).sort([("starts_at", 1), ("_id", 1)])
                 if row.get("name")]
+
+    def impact_counts(self, start, end):
+        db = self.db
+        window = {"$gte": start, "$lte": end}
+        credits = db.volunteer_credits.aggregate([
+            {"$match": {"created_at": window, "status": {"$in": ["approved", "reversal"]}}},
+            {"$group": {"_id": None, "points": {"$sum": {"$toDecimal": "$credit_value"}}}},
+        ])
+        points = Decimal(str(next(credits, {}).get("points", 0)))
+        # Mongoid stores an event's calendar date at UTC midnight. Include the
+        # last seven Manchester dates, with closure time as the fallback for undated events.
+        today = datetime.combine(end.astimezone(EASTERN).date(), time.min, UTC)
+        dates = {"$gte": today - timedelta(days=6), "$lte": today}
+        volunteer_events = db.volunteer_events.count_documents({"status": "closed", "$or": [
+            {"event_date": dates}, {"event_date": None, "closed_at": window},
+        ]})
+        hosted = db.eventbrite_events.count_documents(self._eventbrite_query(ends_at=window)) + volunteer_events
+        return {
+            Metric.TOOL_SIGNOFFS: db.tool_checkouts.count_documents({
+                "checked_out_at": window, "revoked_at": None, "renewed_from_id": None, "reinstated_from_id": None}),
+            Metric.VOLUNTEER_POINTS: int(points.to_integral_value(rounding=ROUND_HALF_UP)),
+            Metric.EVENTS: hosted,
+            Metric.TOURS: db.volunteer_tasks.count_documents({
+                "status": "completed", "completed_at": window, "title": re.compile("tour", re.IGNORECASE)}),
+            Metric.NEW_MEMBERS: db.members.count_documents({
+                "startDate": window, "status": {"$in": ["activeMember", "pending"]}, "merged_at": None,
+                "firstname": {"$ne": "Landlord"}, "lastname": {"$ne": "Fob"}}),
+        }
 
     def _claimable_tasks(self, date_key, weekday, fields, member=None):
         tasks_query = {"parent_task_id": None, "$or": [

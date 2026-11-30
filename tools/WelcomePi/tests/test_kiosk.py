@@ -11,6 +11,7 @@ from bson import ObjectId, json_util
 from welcomepi.app import Kiosk
 from welcomepi.config import Settings
 from welcomepi.display import Display
+from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.inputs import DoorFeed, TOPICS, start_mqtt
 from welcomepi.ledger import Avatar, Details
 from welcomepi.reader import CardPresence
@@ -288,6 +289,68 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertEqual((self.k.screen.page, self.k.screen.info_uid), (command, uid))
         return permission
+
+    def test_impact_card_spotlights_for_a_full_minute_independently_of_pages_and_reads(self):
+        self.preload()
+        self.page_count = 2
+        self.k.rails.impact_counts.return_value = {Metric.TOOL_SIGNOFFS: 3, Metric.VOLUNTEER_POINTS: 9}
+        self.k.ledger.impact_counts.return_value = {Metric.KUDOS: 2}
+        with patch.object(self.k.work, "submit", wraps=self.k.work.submit) as submitted:
+            self.information_card("CC", "impact")
+        read, *args = submitted.call_args.args
+        self.at = 10  # The first query completes after the card was scanned.
+        self.finish("information", read(*args))
+        self.assertEqual(self.k.data["spotlight"], Metric.TOOL_SIGNOFFS)
+        self.at = 18
+        self.k.tick()
+        self.assertEqual((self.frames[-1].number, self.frames[-1].data["spotlight"]), (1, Metric.TOOL_SIGNOFFS))
+
+        self.at = 40
+        self.k.handle(("information_change", "volunteer_credits", self.at))
+        self.k.tick()
+        self.finish("information", WeeklyImpact({Metric.TOOL_SIGNOFFS: 4, Metric.VOLUNTEER_POINTS: 10, Metric.KUDOS: 3}))
+        key = ("information", self.k.screen_tag())
+        for at, expected in [(69.99, Metric.TOOL_SIGNOFFS), (70, Metric.VOLUNTEER_POINTS),
+                             (130, Metric.KUDOS), (190, Metric.TOOL_SIGNOFFS)]:
+            self.at = at
+            self.k.tick()
+            self.assertEqual(self.k.data["spotlight"], expected)
+            self.assertNotIn(key, self.k.jobs)
+        self.assertEqual(self.k.screen.entered, 0)
+        self.at = INFORMATION_SECONDS
+        self.k.tick()
+        self.assertEqual(self.k.screen.page, "board")
+
+    def test_impact_handles_disappearing_and_single_metrics_and_dismisses_during_refresh(self):
+        self.preload()
+        self.information_card("CC", "impact")
+        self.finish("information", WeeklyImpact({Metric.VOLUNTEER_POINTS: 1, Metric.TOURS: 2}))
+        self.at = 20
+        self.k.handle(("information_change", "volunteer_credits", self.at))
+        self.k.tick()
+        self.finish("information", WeeklyImpact({Metric.TOURS: 2}, ("Ledger",)))
+        self.assertEqual(self.k.data["spotlight"], Metric.TOURS)
+        self.at = 80
+        self.k.tick()
+        self.assertEqual(self.k.data["spotlight"], Metric.TOURS)
+
+        self.k.handle(("information_change", "volunteer_tasks", self.at))
+        self.k.tick()
+        self.finish("information", WeeklyImpact({}))
+        self.assertNotIn("spotlight", self.k.data)
+        self.at = 100
+        self.k.handle(("information_change", "volunteer_events", self.at))
+        self.k.tick()
+        tag = self.k.screen_tag()
+        self.k.jobs["information", tag].set_running_or_notify_cancel()
+        arrival = Checkin(self.k.wall(), name="Sample", location="Side door")
+        self.k.handle(("checkin", arrival, self.at, "checkins/insert", True))
+        self.finish("information", WeeklyImpact({Metric.EVENTS: 1}), tag=tag)
+        self.assertEqual(self.k.screen.page, "board")
+        self.assertNotIn("information", self.k.data)
+        self.information_card("DD", "impact")
+        self.local_card("EE")
+        self.assertEqual(self.k.screen.page, "board")
 
     def test_information_card_wakes_and_pages_until_absolute_deadline(self):
         self.preload()

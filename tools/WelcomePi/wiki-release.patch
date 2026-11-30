@@ -1,8 +1,8 @@
 diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspace/members/check-in-activity.md
-index e7dea43..cd9f587 100644
+index e7dea43..ac13b6a 100644
 --- a/digital-makerspace/members/check-in-activity.md
 +++ b/digital-makerspace/members/check-in-activity.md
-@@ -22,6 +22,24 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
+@@ -22,6 +22,26 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
 
  Scans include both successful entries and refused ones. If a scan was refused, the validity column is the first place to look. If you still cannot get in, see [Troubleshooting](/digital-makerspace/troubleshooting).
 
@@ -22,16 +22,18 @@ index e7dea43..cd9f587 100644
 +
 +Tap the information card on the reader beside the entrance display. The Eventbrite card shows ongoing and upcoming events. The tasks card shows volunteer work, descriptions, points and prerequisites. The rates card shows the portal’s current **Membership Options**. The check-ins card lists door visits over the past 24 hours, including repeat visits, with each person’s first name, last initial and local date and time. The reservations card shows bookings in progress and those starting in the next eight hours across the shops.
 +
++Tap the impact card for **This Week at the Makerspace**. It shows tool sign-offs, volunteer points, group quests completed, events hosted, kudos granted, tours conducted and new members joined over the past seven days. Only positive, whole-number totals appear. The top of the screen highlights a statistic every minute and explains how to get involved. Kudos appear as a count, including private thanks.
++
 +Long lists turn pages automatically. The kiosk checks the open list for changes every five minutes by default and within 30 seconds of receiving a relevant update. A list stays open for up to 15 minutes. A different card or a new check-in at any door ends it sooner. Tap your member fob to open your own welcome, or tap a different information card to switch lists.
 +
  ## For admins
 
  Admins can open the tab on a member's profile. For admins it also lists **Additional Details** for each scan, such as the **Card Holder**, plus the validity and location. Use it to help a member whose fob does not work: find their recent scans and read the validity of the refused ones. Open it only for a real need, such as a member asking for help, and do not share what you see with others.
 diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
-index 6bbd6bb..13940f3 100644
+index 6bbd6bb..d2eea1d 100644
 --- a/digital-makerspace/troubleshooting.md
 +++ b/digital-makerspace/troubleshooting.md
-@@ -42,6 +42,22 @@ A fob works only while your membership is active and not expired, and only if it
+@@ -42,6 +42,24 @@ A fob works only while your membership is active and not expired, and only if it
 
  Look at **Subscriptions** in the portal menu. If you pay by subscription, the date moves forward after each successful payment. If something does not look right, tell the board.
 
@@ -51,15 +53,17 @@ index 6bbd6bb..13940f3 100644
 +
 +Hold the information card steady on the reader beside the display. If a different card was scanned or someone just checked in at a door, lift and tap the information card again. The kiosk also returns to the board after 15 minutes. If the list opens but fails to load, it retries automatically, every five minutes by default. If it still fails, tell the board which card you used, what the display showed and when.
 +
++On the impact card, **No activity recorded in the past seven days.** means all weekly totals rounded to zero or below. If the screen says that **Makerspace** or **Ledger** totals are temporarily unavailable, it shows any totals it could read and retries on the next refresh. Include the source named on the display when reporting a persistent problem.
++
  ## Payments
 
  ### My payment failed
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..02e5df9
+index 0000000..7a25ce1
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,55 @@
 +---
 +title: WelcomePi updates
 +description: Configure the entrance display, prepare information cards and manage automatic updates.
@@ -86,9 +90,11 @@ index 0000000..02e5df9
 +
 +## Prepare an information card
 +
-+Any readable ISO 14443-A NDEF tag with a UID absent from the member card directory can serve as an information card. Write an NFC Forum Text record containing `eventbrite`, `tasks`, `checkins`, `rates` or `reservations`. A URI ending in the command also works. Letter case is ignored. If there are several records, the reader tests URIs in order. It checks Text records only when the tag contains no URI records. A member fob follows the member-card flow even if it contains a command.
++Any readable ISO 14443-A NDEF tag with a UID absent from the member card directory can serve as an information card. Write an NFC Forum Text record containing `eventbrite`, `tasks`, `checkins`, `rates`, `reservations` or `impact`. A URI ending in the command also works. Letter case is ignored. If there are several records, the reader tests URIs in order. It checks Text records only when the tag contains no URI records. A member fob follows the member-card flow even if it contains a command.
 +
-+Test the tag on the kiosk’s local reader. Allow outbound HTTPS to `members.manchestermakerspace.org` for events and membership rates. The other three lists use the existing read-only Rails database connection. Lists change pages every eight seconds when needed. They refresh every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` to a positive number of whole seconds in `/etc/welcomepi.env` and restart `welcomepi.service`. A relevant MQTT change triggers a read within 30 seconds. Grant the kiosk and bridge access to the collection topics listed in the MQTT guide. A session ends after 15 minutes, on a different local card, or immediately on a fresh check-in from any door. Retapping the same tag preserves the deadline. [Information-card commands and hardware checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#information-cards) · [MQTT topics and grants](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
++Test the tag on the kiosk’s local reader. Allow outbound HTTPS to `members.manchestermakerspace.org` for events and membership rates. Tasks, check-ins and reservations use the read-only Rails database connection. Lists change pages every eight seconds when needed. They refresh every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` to a positive number of whole seconds in `/etc/welcomepi.env` and restart `welcomepi.service`. A relevant MQTT change triggers a read within 30 seconds. A session ends after 15 minutes, on a different local card, or immediately on a fresh check-in from any door. Retapping the same tag preserves the deadline. [Information-card commands and hardware checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#information-cards)
++
++The impact card reads weekly totals from the existing read-only makerauth and Ledger connections. Its spotlight rotates locally every minute. Apply the broker grants for `tool_checkouts`, `volunteer_credits` and `volunteer_events` alongside the existing member, Eventbrite and volunteer task grants. These makerauth changes trigger early refreshes. Ledger kudos and group quest completions appear on the next scheduled read. [Weekly impact totals](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#weekly-impact) · [MQTT topics and grants](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
 +
 +## Adjust screen layout and dimming
 +

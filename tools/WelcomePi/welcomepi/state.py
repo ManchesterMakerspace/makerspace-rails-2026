@@ -17,6 +17,7 @@ INFORMATION_TITLES = {
     "checkins": "Check-ins in the past 24 hours",
     "rates": "Membership Options",
     "reservations": "Reservations in the next 8 hours",
+    "impact": "This Week at the Makerspace",
 }
 HANDOFF_SECONDS = 30
 SLEEP_SECONDS = 4 * 3600

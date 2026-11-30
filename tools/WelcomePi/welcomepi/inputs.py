@@ -23,14 +23,17 @@ MUTATIONS = ("insert", "update", "replace", "delete")
 ACTIVITY = "activity/checkins/#"
 DIRECTORY_COLLECTIONS = ("members", "cards")
 INFORMATION_SCREENS_BY_COLLECTION = {
-    "eventbrite_events": ("eventbrite",),
+    "eventbrite_events": ("eventbrite", "impact"),
     "invoice_options": ("rates",),
     "reservations": ("reservations",),
-    "volunteer_tasks": ("tasks",),
+    "volunteer_tasks": ("tasks", "impact"),
+    "volunteer_credits": ("impact",),
+    "volunteer_events": ("impact",),
+    "tool_checkouts": ("impact",),
     "fix_tickets": ("tasks",),
     "shops": ("tasks", "reservations"),
     "tools": ("tasks", "reservations"),
-    "members": ("checkins", "reservations"),
+    "members": ("checkins", "reservations", "impact"),
     "cards": ("checkins",),
     "checkins": ("checkins",),
 }

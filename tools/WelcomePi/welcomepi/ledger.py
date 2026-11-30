@@ -11,6 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from PIL import Image
 from pymongo.errors import PyMongoError
 
+from .impact import Metric
 from .logs import driver_detail
 
 
@@ -83,6 +84,16 @@ class LedgerData:
     def paused(self):
         control = self.database().ledger_catalog.find_one({"_id": "control"}, ["paused"])
         return bool(control and control.get("paused"))
+
+    def impact_counts(self, start, end):
+        # There is one group completion receipt per quest and one kudos receipt
+        # per accepted submission. Aggregate on the server, including private kudos.
+        rows = self.database().ledger_evidence.aggregate([
+            {"$match": {"kind": {"$in": ["quest_group_completion", "kudos"]}, "at": {"$gte": start, "$lte": end}}},
+            {"$group": {"_id": "$kind", "total": {"$sum": 1}}},
+        ])
+        counts = {row["_id"]: row["total"] for row in rows}
+        return {Metric.GROUP_QUESTS: counts.get("quest_group_completion", 0), Metric.KUDOS: counts.get("kudos", 0)}
 
     def artwork(self, member, participant, uid):
         if not participant or not participant.get("preferences", {}).get("avatars", True):
