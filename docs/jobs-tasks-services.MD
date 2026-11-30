@@ -65,6 +65,12 @@ retrying failed reads. Set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` in
 read within 30 seconds. Periodic reads continue when the broker is unavailable.
 [MQTT subscriptions and grants](../tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
 
+The `impact` card combines makerauth sign-offs, net volunteer points, hosted events,
+verified tour tasks and new members with Ledger group quest completions and kudos.
+It displays positive, rounded seven-day totals and highlights one statistic every
+60 seconds using the data already loaded. A read failure identifies the affected
+source and leaves available totals visible. [Metric definitions](../tools/WelcomePi/README.md#weekly-impact)
+
 The screen returns to the board after 15 minutes. A different local UID or a fresh MQTT check-in
 from any door ends the screen earlier. Holding or retapping the same tag
 preserves the original deadline. [Information cards and reader checks](../tools/WelcomePi/README.md#information-cards)

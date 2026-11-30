@@ -19,7 +19,8 @@ class DoorRecords(unittest.TestCase):
 
     def test_information_topics_only_forward_collection_and_receipt_time(self):
         for collection in ("eventbrite_events", "invoice_options", "volunteer_tasks", "fix_tickets",
-                           "shops", "tools", "reservations", "checkins"):
+                           "shops", "tools", "reservations", "checkins", "tool_checkouts",
+                           "volunteer_credits", "volunteer_events"):
             for operation in MUTATIONS:
                 topic = f"{collection}/{operation}"
                 with self.subTest(topic=topic):

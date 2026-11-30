@@ -14,6 +14,7 @@ from PIL import Image, ImageColor, ImageDraw
 
 from welcomepi.config import Settings
 from welcomepi.display import Display, Output, orientation, scanout
+from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.ledger import Avatar, Details, PrivateFileRedirect, fetch_avatar
 from welcomepi.render import BoardQR, Canvas, font, information_pages, qr_image, qr_modules, render, section_pages, wrap
 from welcomepi.state import HOME, INFORMATION_TITLES, Identity, Screen, UTC
@@ -347,7 +348,8 @@ class Layout(unittest.TestCase):
         self.assertEqual(len(corners), 4)
 
     def test_information_cards_have_public_headings_and_distinct_statuses(self):
-        for command, title in INFORMATION_TITLES.items():
+        for command in ("eventbrite", "tasks", "checkins", "rates", "reservations"):
+            title = INFORMATION_TITLES[command]
             screen = Screen(0)
             screen.show_information(command, "AABB", 5)
             for data, status in (({}, "Loading…"), ({"information": []}, "No entries to display."),
@@ -358,6 +360,60 @@ class Layout(unittest.TestCase):
                     visible = [c.args[3] for c in labels.call_args_list]
                     self.assertEqual(visible, ["Sunday, November 22", title, status])
                     self.assertEqual((image.size, count), ((320, 240), 1))
+
+    def test_impact_keeps_spotlight_at_top_across_pages_and_fits_both_orientations(self):
+        screen = Screen(0)
+        screen.show_information("impact", "AABB", 5)
+        report = WeeklyImpact({metric: i * 1111 for i, metric in enumerate(Metric, 1)})
+        insets = (7, 10, 5, 9)
+        for size, variant in [((320, 240), 0), ((320, 480), 1), ((1280, 720), 3), ((720, 1280), 2)]:
+            for featured in (Metric.VOLUNTEER_POINTS, Metric.TOURS):
+                with self.subTest(size=size, variant=variant, featured=featured):
+                    args = size, screen, self.now, {"information": report, "spotlight": featured}
+                    image, count = render(*args, variant=variant, insets=insets, stroke=1)
+                    if size == (320, 240):
+                        self.assertGreater(count, 1)
+                    others = []
+                    for page in range(count):
+                        with patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as drawn:
+                            frame, _ = render(*args, page, variant=variant, insets=insets, stroke=1)
+                        calls = drawn.call_args_list
+                        self.assertEqual([c.args[3] for c in calls[:3]],
+                                         [INFORMATION_TITLES["impact"], f"{report.totals[featured]:,}", featured.label])
+                        canvas = calls[0].args[0]
+                        self.assertLess(calls[2].args[2], canvas.h // 2)
+                        explanation = [c for c in calls[3:] if c.args[5:] == (canvas.palette.title,)]
+                        self.assertEqual(" ".join(c.args[3] for c in explanation), featured.explanation)
+                        if featured is Metric.VOLUNTEER_POINTS:
+                            self.assertTrue(all(c.args[4] is font(c.args[4].size, True) for c in explanation))
+                        others.extend(c.args[3] for c in calls if len(c.args) == 5)
+                        for call in calls:
+                            _, x, y, text, face, *_ = call.args
+                            left, top, right, bottom = face.getbbox(text, anchor=call.kwargs.get("anchor", "lt"),
+                                                                   stroke_width=1)
+                            self.assertGreaterEqual(min(x + left, y + top), 0)
+                            self.assertLessEqual(x + right, canvas.w)
+                            self.assertLessEqual(y + bottom, canvas.h)
+                        band = (0, 0, size[0], explanation[-1].args[2] + insets[1] + canvas.line)
+                        self.assertEqual(frame.crop(band).tobytes(), image.crop(band).tobytes())
+                    self.assertEqual(others, [metric.label for metric in Metric if metric != featured])
+
+    def test_impact_distinguishes_loading_empty_partial_and_unavailable_data(self):
+        screen = Screen(0)
+        screen.show_information("impact", "AABB", 0)
+        cases = [(None, "Loading…"), (WeeklyImpact({}), "No activity recorded in the past seven days."),
+                 (WeeklyImpact({Metric.EVENTS: 3}, ("Ledger",)), "Ledger totals temporarily unavailable."),
+                 (WeeklyImpact({}, ("Makerspace", "Ledger")), "Makerspace and Ledger totals temporarily unavailable.")]
+        for report, message in cases:
+            with self.subTest(report=report), patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as labels:
+                _, pages = render((320, 240), screen, self.now, {"information": report})
+                text = " ".join(c.args[3] for c in labels.call_args_list)
+                self.assertEqual(pages, 1)
+                self.assertIn(message, text)
+                if report and report.unavailable:
+                    self.assertNotIn("No activity", text)
+                if report and report.totals:
+                    self.assertIn("3 Events hosted", text)
 
     def test_all_information_pages_fit_and_reuse_text_measurements(self):
         screen = Screen(0)

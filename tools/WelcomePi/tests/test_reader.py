@@ -153,6 +153,8 @@ class ReaderTests(unittest.TestCase):
             ([text("tasks ")], None),
             ([text("reservations")], "reservations"),
             ([uri("https://example.org/checkins")], "checkins"),
+            ([text("tasks"), uri("https://example.org/ImPaCt")], "impact"),
+            ([text("IMPACT")], "impact"),
         ]
         for records, expected in cases:
             with self.subTest(records=records):
