@@ -101,6 +101,23 @@ existing maximum; existing task edits and event credits remain uncapped. See
 
 ## Repository boundary
 
+### WelcomePi LAN resources
+
+The entrance Pi serves these read-only resources directly over HTTP on port 8080.
+Anyone with network access to that port can use them without credentials or parameters.
+
+| Method and path | Response |
+| --- | --- |
+| `GET /index.html` | HTML signage viewer with a 180-second refresh interval. |
+| `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM. Returns 503 with `Retry-After: 5` until the first image is ready. |
+| `GET /stats.html` | HTML daemon statistics, scan times and MQTT topic receipt timestamps. |
+
+All three endpoints send `Cache-Control: no-store`. The image includes the names
+and arrival times normally visible on the public board. See the
+[WelcomePi operator guide](../tools/WelcomePi/README.md#view-the-board-and-daemon-statistics-on-the-lan).
+
+### Rails and the Member Portal
+
 Checkout Required sheet generation uses authenticated POST endpoints at
 `/api/shops/:id/checkout_required_sheet` and
 `/api/tools/:id/checkout_required_sheet`, with optional `copies` (1 or 2, default

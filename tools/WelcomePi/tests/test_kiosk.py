@@ -189,6 +189,7 @@ class Controller(unittest.TestCase):
         self.cache = directory(*self.pairs)
         self.display = Mock()
         self.display.probe.return_value = False
+        self.display.lost_signal = False
         self.display.output.size = (800, 480)
         self.frames = []
         self.page_count = 1
@@ -203,6 +204,8 @@ class Controller(unittest.TestCase):
         self.k.work.shutdown()
         self.k.identity_work.shutdown()
         self.k.work = self.k.identity_work = ManualExecutor()
+        self.k.web_board.worker.shutdown()
+        self.k.web_board.worker = ManualExecutor()
         self.k.tick()
 
     def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout):
@@ -212,6 +215,8 @@ class Controller(unittest.TestCase):
         return Mock(), self.page_count
 
     def finish(self, name, value=None, error=None, tag=None, known=False):
+        if tag is None and (name, self.k.screen_tag()) in self.k.jobs:
+            tag = self.k.screen_tag()
         tag = next(t for n, t in self.k.jobs if n == name) if tag is None else tag
         future = self.k.jobs[(name, tag)]
         if error:
@@ -768,6 +773,36 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.screen.member.first, "Lee")
         self.assertTrue(self.frames[-1].greeting)
 
+    def test_web_board_keeps_receiving_public_results_through_private_and_card_sessions(self):
+        self.preload()
+        self.display.output.size = (1920, 1080)
+        self.finish("leaders", [("Public volunteer", "3 points")])
+        with patch.object(self.k.web_board, "update", wraps=self.k.web_board.update) as publish:
+            self.scan("AA")
+            self.assertTrue(self.frames[-1].greeting)
+            self.finish("opportunities", [("Member-specific task", "")])
+            self.finish("opportunities", [("Public task", "")], tag=("board", self.k.day))
+            self.finish("reservations", [("Member reservation", "")])
+            self.at += 3
+            self.k.tick()
+            self.assertFalse(self.frames[-1].greeting)
+            self.scan("AA")
+            self.finish("details", Details([("Kudos received", [("Private thanks", "")])]))
+            self.information_card("CC", "eventbrite")
+            self.finish("information", [("Card-only event", "")])
+            self.at += 60
+            self.k.tick()
+            self.finish("leaders", [("New volunteer", "5 points")])
+
+        for call in publish.call_args_list:
+            _, _, rows, displayed_board = call.args
+            self.assertIsNone(displayed_board)
+            self.assertLessEqual(rows.keys(), {"recent", "leaders", "opportunities"})
+            self.assertIn(rows.get("opportunities"), (None, [("Public task", "")]))
+        self.assertEqual(rows["leaders"], [("New volunteer", "5 points")])
+        self.assertEqual(self.frames[-1].data["information"], [("Card-only event", "")])
+        self.assertFalse(self.k.web_board.future.done())  # A busy encoder never held up the greeting.
+
     def test_empty_agenda_finishes_greeting_without_replaying_it_on_member_refresh(self):
         self.preload()
         self.scan("BB", False)
@@ -825,7 +860,7 @@ class Controller(unittest.TestCase):
         self.k.screen.last_activity = self.at - 300
         self.k.tick()
         self.assertNotEqual(first, self.k.screen_tag())
-        self.assertIn(("leaders", self.k.screen_tag()), self.k.jobs)
+        self.assertIn(("leaders", ("board", self.k.day)), self.k.jobs)
 
     def test_location_filter_logs_activity_and_updates_board_without_welcoming(self):
         self.preload()
@@ -869,7 +904,7 @@ class Controller(unittest.TestCase):
             self.k.handle(event)
         self.k.tick()
         self.assertIn("activity/checkins/Door A (blank:)", log.output[0])
-        self.assertEqual((self.k.screen.page, self.k.data["recent"]), ("board", [("River", "10:00 AM")]))
+        self.assertEqual((self.k.screen.page, self.k.board_data["recent"]), ("board", [("River", "10:00 AM")]))
 
     def test_name_only_welcome_then_document_uid_on_another_feed(self):
         self.preload()
@@ -1033,16 +1068,16 @@ class Controller(unittest.TestCase):
             self.finish("recent", [old, Checkin(NOW - timedelta(hours=15), uid="BB", name="Lee")])
             self.k.handle(("disconnected",))
             self.k.tick()
-            self.assertEqual(self.k.data["recent"], [("Mara", "10:00 AM"), ("Lee", "7 PM")])
+            self.assertEqual(self.k.board_data["recent"], [("Mara", "10:00 AM"), ("Lee", "7 PM")])
             self.k.handle(("subscribed",))
             self.at = 14 * 3600  # Midnight in Manchester.
             self.k.screen.last_activity = self.at - 300
             self.k.tick()
-            self.assertEqual(self.k.data["recent"], [("Mara", "10 AM")])
+            self.assertEqual(self.k.board_data["recent"], [("Mara", "10 AM")])
             self.at += 2 * 3600 + 61
             self.k.screen.last_activity = self.at - 300
             self.k.tick()
-            self.assertEqual(self.k.data["recent"], [])
+            self.assertEqual(self.k.board_data["recent"], [])
             self.assertEqual(sum(c.args[0] == "recent" for c in submit.call_args_list), 1)
 
     def test_broker_offline_during_startup_still_seeds_once_and_accepts_history_after_failure(self):
@@ -1056,7 +1091,7 @@ class Controller(unittest.TestCase):
         history = Checkin(NOW - timedelta(hours=2), uid="BB", name="Lee", location="Door A")
         self.k.handle(("checkin", history, self.at, "checkins/insert", False))
         self.k.tick()
-        self.assertEqual((self.k.screen.page, self.k.data["recent"]), ("board", [("Lee", "8:00 AM")]))
+        self.assertEqual((self.k.screen.page, self.k.board_data["recent"]), ("board", [("Lee", "8:00 AM")]))
 
     def test_ledger_failure_is_visible_only_on_requested_page(self):
         self.preload()
@@ -1066,7 +1101,7 @@ class Controller(unittest.TestCase):
             self.finish("details", error=ConnectionError())
         self.assertIn("temporarily unavailable", self.k.data["details"].sections[0][1][0][0])
         self.scan("AA")
-        self.assertEqual((self.k.screen.page, self.k.data), ("board", {"recent": []}))
+        self.assertEqual((self.k.screen.page, self.frames[-1].data), ("board", {"recent": []}))
 
     def test_a_fuller_copy_of_an_earlier_door_tap_respects_the_intervening_local_card(self):
         self.preload()

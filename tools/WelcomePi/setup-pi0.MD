@@ -129,6 +129,12 @@ sudo journalctl -b -t welcomepi -f
 
 The monitor should show today's date, the public board and the portal QR. Look for **HDMI HDMI-A-1: 1280x720** with the detected rotation and the PN532 provisioning result. With remote syslog selected, follow the receiver's `welcomepi` records for this Pi. HDMI cable warnings and recovery messages also go to stderr. Follow them on the Pi with `sudo journalctl -b -u welcomepi.service -f`. UDP delivery is best effort. Use a second SSH session for the MQTT check below.
 
+From a workstation on the kiosk LAN, open `http://welcomepi.local:8080/index.html`
+and `http://welcomepi.local:8080/stats.html`. The viewer can display the public
+board before a monitor is connected. During the tests below, reload the viewer
+while the kiosk is showing an agenda and confirm the web image still shows the
+public board. [LAN viewer and statistics](README.md#view-the-board-and-daemon-statistics-on-the-lan)
+
 ## 7. Verify each first welcome
 
 Use a fob with one active card record linked to an unmerged **activeMember** whose `expirationTime` is in the future. Start each test on the **generic board** so a same-member arrival is visibly a first welcome.

@@ -68,10 +68,11 @@ class Arrival:
 
 
 class DoorFeed:
-    def __init__(self, on_persisted_checkin=None):
+    def __init__(self, on_persisted_checkin=None, on_checkin_time=None):
         self.seen = deque()
         self.last_public = None
         self.on_persisted_checkin = on_persisted_checkin
+        self.on_checkin_time = on_checkin_time
 
     def arrival_time(self, record, source, identifier, door_time, monotonic):
         """Return the first receipt time for a new arrival or useful enrichment."""
@@ -115,6 +116,11 @@ class DoorFeed:
             CHECKIN_LOG.debug("Received MQTT check-in on %s (%d bytes, retained=%s)", topic, len(payload), retained)
             record, operation, published, identifier, door_time = parse_checkin(payload)
             ages = [(now - stamp).total_seconds() for stamp in (published, record.at)]
+            if self.on_checkin_time and ages[1] >= -10:
+                if topic == "checkins/insert" and operation == "insert":
+                    self.on_checkin_time("recorded", record.at)
+                elif topic != "checkins/insert":
+                    self.on_checkin_time("activity", record.at)
             if (topic == "checkins/insert" and operation == "insert" and not retained
                     and -10 <= ages[0] < PERSONAL_SECONDS and self.on_persisted_checkin):
                 # A newly persisted backfill or copy of an earlier door tap can change the history list.
@@ -169,8 +175,9 @@ def reason_text(reason, legacy, properties=None):
     return f"{description} ({code})" + (f" — {message}" if message else "")
 
 
-def start_mqtt(settings, emit):
-    feed = DoorFeed(on_persisted_checkin=lambda at: emit("information_change", "checkins", at))
+def start_mqtt(settings, emit, stats=None):
+    feed = DoorFeed(on_persisted_checkin=lambda at: emit("information_change", "checkins", at),
+                    on_checkin_time=stats.checkin if stats is not None else None)
     pending = None
     timer = None
     subscription_lock = RLock()
@@ -246,8 +253,11 @@ def start_mqtt(settings, emit):
         emit("disconnected")
 
     def received(_client, _data, msg):
+        now, at = datetime.now(UTC), time.monotonic()
+        if stats is not None:
+            stats.received(msg.topic, now, at)
         try:
-            event = feed.message(msg.topic, msg.payload, msg.retain, datetime.now(UTC), time.monotonic())
+            event = feed.message(msg.topic, msg.payload, msg.retain, now, at)
         except (BSONError, ValueError, KeyError, TypeError, OverflowError, AttributeError, OSError, RecursionError) as error:
             # BSON decode errors can quote field values. These are payload errors, not driver errors.
             reason = str(error) if isinstance(error, CheckinFormatError) else type(error).__name__
@@ -284,10 +294,10 @@ def start_mqtt(settings, emit):
         raise
 
 
-def listen_mqtt(settings, emit, stop):
+def listen_mqtt(settings, emit, stop, stats=None):
     while not stop.is_set():
         try:
-            client = start_mqtt(settings, emit)
+            client = start_mqtt(settings, emit, stats)
         except (OSError, ValueError, RuntimeError):
             stop.wait(5)
             continue

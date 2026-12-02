@@ -1,0 +1,192 @@
+"""Read-only LAN views of the public board and daemon observations."""
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import logging
+from pathlib import Path
+from threading import Lock
+import time
+
+from .inputs import ACTIVITY, TOPICS
+from .state import EASTERN, UTC
+
+
+LOG = logging.getLogger(__name__)
+ADDRESS = ("0.0.0.0", 8080)
+MONGO_TOPICS = frozenset(topic for topic, _ in TOPICS if topic != ACTIVITY)
+VIEWER = b"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WelcomePi public board</title>
+<style>
+html, body { height: 100%; margin: 0; overflow: hidden; background: black; color: white; }
+img { display: block; width: 100%; height: 100%; object-fit: contain; }
+</style></head><body><img src="/index.image" alt="WelcomePi public board"></body></html>"""
+
+
+def elapsed(seconds):
+    return str(timedelta(seconds=max(0, int(seconds))))
+
+
+def timestamp(when):
+    return when.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def system_uptime():
+    try:
+        return elapsed(float(Path("/proc/uptime").read_text().split()[0]))
+    except (OSError, ValueError, IndexError):
+        return "Unavailable"
+
+
+@dataclass(frozen=True)
+class Receipt:
+    when: datetime
+    tick: float
+
+    def describe(self, at):
+        return f"{timestamp(self.when)} ({elapsed(at - self.tick)} ago)"
+
+
+class WebState:
+    def __init__(self, clock=time.monotonic, wall=lambda: datetime.now(UTC)):
+        self.clock, self.wall = clock, wall
+        self.started = clock()
+        self.lock = Lock()
+        self.last_message = None
+        self.mongo_topics = {}
+        self.subscription = "Awaiting subscriptions"
+        self.checkins = {}
+        self.history_status = "Loading startup history"
+        self.png = None
+        self.published_at = None
+
+    def received(self, topic, when, at):
+        receipt = Receipt(when, at)
+        with self.lock:
+            self.last_message = receipt
+            if topic in MONGO_TOPICS:
+                self.mongo_topics[topic] = receipt
+
+    def set_subscription(self, connected, refused=()):
+        with self.lock:
+            if refused:
+                self.subscription = f"Partially subscribed ({len(refused)} refused)"
+            else:
+                self.subscription = "Subscribed" if connected else "Disconnected"
+
+    def checkin(self, source, when):
+        with self.lock:
+            previous = self.checkins.get(source)
+            if previous is None or previous < when:
+                self.checkins[source] = when
+
+    def history_loaded(self, latest, success):
+        if latest is not None:
+            self.checkin("recorded", latest)
+        with self.lock:
+            self.history_status = ("None in 16-hour startup history or since startup" if success
+                                   else "Startup history unavailable. Awaiting a check-in.")
+
+    def publish(self, png):
+        with self.lock:
+            self.png, self.published_at = png, self.clock()
+
+    def image(self):
+        with self.lock:
+            return self.png
+
+    def stats_html(self):
+        with self.lock:
+            topics = dict(self.mongo_topics)
+            checkins = dict(self.checkins)
+            mqtt, subscription = self.last_message, self.subscription
+            history_status = self.history_status
+            image_at, size = self.published_at, len(self.png or b"")
+        at, now = self.clock(), self.wall()
+
+        def event(source, missing):
+            when = checkins.get(source)
+            return f"{timestamp(when)} ({elapsed((now - when).total_seconds())} ago)" if when else missing
+
+        last_mongo = max(topics.values(), key=lambda receipt: receipt.tick, default=None)
+        rows = [
+            ("Daemon uptime", elapsed(at - self.started)), ("System uptime", system_uptime()),
+            ("Last recorded door check-in", event("recorded", history_status)),
+            ("Last door activity announcement", event("activity", "None observed since startup")),
+            ("MQTT subscriptions", subscription),
+            ("Last MQTT message received", mqtt.describe(at) if mqtt else "None received"),
+            ("Last Mongo change-topic message received", last_mongo.describe(at) if last_mongo else "None received"),
+            ("Public board image", f"{size:,} bytes, cached {elapsed(at - image_at)} ago"
+             if image_at is not None else "Awaiting first image"),
+        ]
+
+        def row(label, value):
+            return f'<tr><th scope="row">{escape(label)}</th><td>{escape(value)}</td></tr>'
+
+        details = "".join(row(label, value) for label, value in rows)
+        receipts = "".join(row(topic, receipt.describe(at)) for topic, receipt in sorted(topics.items()))
+        return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WelcomePi statistics</title><style>
+body {{ font: 1rem system-ui, sans-serif; margin: 1rem; }} table {{ border-collapse: collapse; }}
+th, td {{ text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #ccc; overflow-wrap: anywhere; }}
+</style></head><body><h1>WelcomePi statistics</h1><table>{details}</table>
+<h2>Mongo topics received</h2><table><tr><th>Topic</th><th>Last received</th></tr>
+{receipts or '<tr><td colspan="2">None received since startup</td></tr>'}</table></body></html>""".encode("utf-8")
+
+
+class BoardHandler(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def do_GET(self):
+        path = self.path.partition("?")[0]
+        status, mime, headers = 200, "text/html; charset=utf-8", {}
+        if path == "/index.html":
+            body = VIEWER
+            headers["Refresh"] = "180"
+        elif path == "/stats.html":
+            body = self.server.state.stats_html()
+        elif path == "/index.image":
+            body = self.server.state.image()
+            if body is None:
+                status, mime, body = 503, "text/plain", b"Waiting for the first public board image.\n"
+                headers["Retry-After"] = "5"
+            else:
+                mime = "image/png"
+        else:
+            status, mime, body = 404, "text/plain", b"Not found\n"
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in headers.items():
+            self.send_header(name, value)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionError, TimeoutError):
+            pass  # A viewer closed or moved on during delivery.
+
+    def log_message(self, *_args):
+        pass  # Periodic signage requests do not belong in the kiosk journal.
+
+
+class BoardServer(ThreadingHTTPServer):
+    def __init__(self, address, state):
+        super().__init__(address, BoardHandler)
+        self.state = state
+        self.timeout = 0.5
+
+
+def serve(state, stop, address=ADDRESS):
+    while not stop.is_set():
+        try:
+            with BoardServer(address, state) as server:
+                LOG.info("WelcomePi web service listening on %s:%d", *server.server_address)
+                while not stop.is_set():
+                    server.handle_request()
+        except OSError as error:
+            LOG.warning("WelcomePi web service unavailable on %s:%d (%s). Retrying in 30 seconds.", *address, error)
+            stop.wait(30)

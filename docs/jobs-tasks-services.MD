@@ -2,6 +2,17 @@
 
 ## WelcomePi entrance display
 
+The `welcomepi.service` process also listens on all IPv4 interfaces on TCP port 8080.
+LAN clients can read `/index.html`, the cached PNG at `/index.image`, and daemon
+statistics at `/stats.html` without signing in. The public board refreshes its
+data once a minute even without HDMI, during sleep, and during personal or
+information-card sessions. A background worker encodes the current public page
+at full brightness after HDMI presentation when a monitor is showing the board.
+An encoding failure keeps the last complete image available and retries after
+five seconds. If the port is occupied, the display continues operating and the
+listener retries after 30 seconds. Restarting the service clears the image and
+receipt statistics. [LAN viewer and statistics](../tools/WelcomePi/README.md#view-the-board-and-daemon-statistics-on-the-lan)
+
 The standalone [WelcomePi systemd service](../tools/WelcomePi/welcomepi.service)
 runs `python -m welcomepi` on the entrance Pi. Install, start, stop, and inspect
 it on that host with `systemctl`. Follow local application logs with

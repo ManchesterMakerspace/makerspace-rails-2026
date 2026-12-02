@@ -20,6 +20,8 @@ from .reader import read_nfc
 from .recent import RecentCheckins
 from .render import VARIANT_COUNT, agenda_ready, information_pages, render
 from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
+from .web import WebState, serve
+from .web_board import FULL_HD, DisplayedBoard, WebBoard
 
 
 LOG = logging.getLogger(__name__)
@@ -40,6 +42,8 @@ class Kiosk:
                  wall=lambda: datetime.now(UTC)):
         self.settings, self.rails, self.ledger, self.display = settings, rails, ledger, display
         self.clock, self.wall = clock, wall
+        self.stats = WebState(clock, wall)
+        self.web_board = WebBoard(self.stats, settings)
         self.events = Queue()
         self.work = ThreadPoolExecutor(3, "agenda")
         self.identity_work = ThreadPoolExecutor(2, "directory")
@@ -62,6 +66,8 @@ class Kiosk:
         self.last_local_scan = float("-inf")
         self.drawn_generation = -1
         self.data = {}
+        self.board_data = {}
+        self.next_board_refresh = 0
         self.page = 0
         self.page_count = 1
         self.next_page = self.next_refresh = 0
@@ -234,6 +240,7 @@ class Kiosk:
             self.next_snapshot = self.clock() + (300 if value is not None else 5)
         elif name == "recent":
             now = self.wall()
+            self.stats.history_loaded(max((record.at for record in value or ()), default=None), error is None)
             for record in value or ():
                 self.recent.add(record.with_directory(self.directory) if self.trusted else record, now)
             self.update_recent_board(now)
@@ -253,6 +260,8 @@ class Kiosk:
                             "card or membership is ineligible" if match is CardMatch.LINKED
                             else "card could not be linked to a member",
                             unidentified=match is not CardMatch.LINKED)
+        elif tag == ("board", self.day):
+            self.set_board_rows(name, [("Temporarily unavailable", "")] if error else value)
         elif tag[:2] == self.screen_tag():
             if name == "information_layout":
                 if tag == self.data.get("layout_tag"):
@@ -301,12 +310,15 @@ class Kiosk:
                 and received >= self.last_information_refresh):
             self.next_refresh = min(self.next_refresh, self.last_information_refresh + INFORMATION_CHANGE_INTERVAL)
 
-    def update_recent_board(self, now):
-        if self.screen.page == "board":
-            rows = self.recent.rows(now)
-            if self.data.get("recent") != rows:
-                self.data["recent"] = rows
+    def set_board_rows(self, name, rows):
+        # Replace the mapping so an encoder already reading it sees one complete frame.
+        if self.board_data.get(name) != rows:
+            self.board_data = {**self.board_data, name: rows}
+            if self.screen.page == "board":
                 self.dirty = True
+
+    def update_recent_board(self, now):
+        self.set_board_rows("recent", self.recent.rows(now))
 
     def scan(self, uid, local, at, source, record=None, *, after_paint=False, ndef_request=None):
         uid = uid_key(uid)
@@ -397,6 +409,8 @@ class Kiosk:
         elif kind == "information_change":
             self.information_changed(*args)
         elif kind in ("subscribed", "disconnected", "resync"):
+            if kind != "resync":
+                self.stats.set_subscription(kind == "subscribed", *args)
             self.reset_directory(self.connected if kind == "resync" else kind == "subscribed")
         elif kind == "result":
             self.result(*args)
@@ -415,9 +429,6 @@ class Kiosk:
             self.load_agenda(tag, member, now)
         elif self.screen.page == "details":
             self.submit("details", tag, self.ledger.details, member, now)
-        elif self.screen.page == "board":
-            self.submit("leaders", tag, self.rails.leaderboard)
-            self.submit("opportunities", tag, self.rails.opportunities, None, now, 10)
         elif self.screen.page == "impact":
             self.submit("information", tag, read_impact, self.rails, self.ledger, now)
         elif self.screen.info_uid is not None:
@@ -471,6 +482,7 @@ class Kiosk:
     def paint(self, at, now):
         if at < self.retry_paint_at:
             return
+        reusable_board = None
         try:
             idle = self.screen.page == "sleep"
             standby = idle and self.settings.idle_display == "standby"
@@ -493,11 +505,15 @@ class Kiosk:
                 output.present(Image.new("RGB", output.size, "black"))
             else:
                 previous_count = self.page_count
-                image, self.page_count = render(output.size, self.screen, now, self.data, self.page,
+                board = self.screen.page == "board" and not self.screen.greeting
+                data = self.board_data if board else self.data
+                image, self.page_count = render(output.size, self.screen, now, data, self.page,
                                                 variant=self.variant, dimmed=self.dimmed,
                                                 insets=self.settings.insets, stroke=self.settings.font_stroke,
                                                 information_layout=self.information_layout)
                 output.present(image)
+                if board and not self.dimmed and output.size == FULL_HD:
+                    reusable_board = image
                 if self.screen.info_uid is not None and previous_count == 1 and self.page_count > 1:
                     self.next_page = at + 8  # Give the first populated page its full reading time.
                 if self.screen.page == "welcome" or self.screen.greeting:
@@ -510,6 +526,7 @@ class Kiosk:
             self.dirty = False
             self.retry_paint_at = 0
             self.greeting_started = None
+            return reusable_board
         except (OSError, RuntimeError, ValueError, IndexError, StopIteration) as error:
             if not self.retry_paint_at:
                 LOG.warning("HDMI unavailable (%s); probing again", type(error).__name__)
@@ -523,13 +540,14 @@ class Kiosk:
         day = now.astimezone(EASTERN).date()
         if day != self.day:
             self.day = day
+            self.next_board_refresh = at
             if self.screen.page == "impact":
                 self.next_refresh = at  # Recheck date-only events without restarting the spotlight.
             else:
                 self.screen.generation += 1
         if self.drawn_generation != self.screen.generation:
             for (name, tag), task in list(self.jobs.items()):
-                if name not in ("snapshot", "lookup", "recent") and tag[:2] != self.screen_tag():
+                if name not in ("snapshot", "lookup", "recent") and tag[:2] not in (self.screen_tag(), ("board", day)):
                     task.cancel()
             self.drawn_generation = self.screen.generation
             self.data = {}
@@ -537,14 +555,18 @@ class Kiosk:
             self.next_page, self.next_refresh = at + 8, at
         if self.screen.page == "impact":
             self.update_spotlight(at)
-        if self.screen.page == "board" and at >= self.next_refresh:
+        if at >= self.next_board_refresh:
             self.update_recent_board(now)
         if self.page_count > 1 and at >= self.next_page:
             self.page = (self.page + 1) % self.page_count
             self.dirty = True
             self.next_page = at + 8
         # Present the first-name greeting before scheduling any agenda reads.
-        self.paint(at, now)
+        image = self.paint(at, now)
+        visible = None
+        if self.screen.page == "board" and self.display.output and not self.dirty and not self.display.lost_signal:
+            visible = DisplayedBoard(self.page, self.variant, self.display.output.size, self.page_count, image)
+        self.web_board.update(at, now, self.board_data, visible)
         for uid in self.uids_after_paint:
             if uid in self.waiting:
                 self.resolve(uid)
@@ -555,14 +577,19 @@ class Kiosk:
         if self.connected and self.during_load is None and at >= self.next_snapshot:
             self.during_load = {}
             self.submit("snapshot", self.epoch, self.rails.directory, identity=True)
-        if at >= self.next_refresh and self.screen.page != "sleep":
+        if at >= self.next_board_refresh:
+            tag = ("board", day)
+            self.submit("leaders", tag, self.rails.leaderboard)
+            self.submit("opportunities", tag, self.rails.opportunities, None, now, 10)
+            self.next_board_refresh = at + 60
+        if at >= self.next_refresh and self.screen.page not in ("sleep", "board"):
             if self.screen.info_uid is not None:
                 if ("information", self.screen_tag()) in self.jobs:
                     return  # Keep this refresh due until the in-flight read finishes.
                 self.last_information_refresh = at
                 interval = self.settings.information_refresh_seconds
             else:
-                interval = 60 if self.screen.page == "board" else 15
+                interval = 15
             self.refresh(now)
             self.next_refresh = at + interval
 
@@ -570,6 +597,7 @@ class Kiosk:
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")
         self.work.shutdown(wait=False, cancel_futures=True)
         self.identity_work.shutdown(wait=False, cancel_futures=True)
+        self.web_board.close()
         if self.display.output:
             try:
                 self.display.output.disable()
@@ -583,8 +611,10 @@ def run(settings, display, stop):
     ledger = LedgerData(database_provider(settings.ledger_uri), rails, settings.excluded, settings.slack_token)
     kiosk = Kiosk(settings, rails, ledger, display)
     reader = Thread(target=read_nfc, args=(settings, kiosk.emit, stop), daemon=True, name="PN532")
-    broker = Thread(target=listen_mqtt, args=(settings, kiosk.emit, stop), daemon=True, name="MQTT")
+    broker = Thread(target=listen_mqtt, args=(settings, kiosk.emit, stop, kiosk.stats), daemon=True, name="MQTT")
+    web = Thread(target=serve, args=(kiosk.stats, stop), daemon=True, name="HTTP")
     try:
+        web.start()
         kiosk.tick()
         reader.start()
         broker.start()
@@ -599,6 +629,8 @@ def run(settings, display, stop):
     finally:
         stop.set()
         kiosk.close()
+        if web.is_alive():
+            web.join(timeout=2)
         if broker.is_alive():
             broker.join(timeout=3)
         if reader.is_alive():

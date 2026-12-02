@@ -1,0 +1,263 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from http.client import HTTPConnection
+from io import BytesIO
+from queue import Queue
+from threading import Event, Thread
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageChops
+
+from welcomepi.app import Kiosk, run
+from welcomepi.config import Settings
+from welcomepi.inputs import start_mqtt
+from welcomepi.render import render
+from welcomepi.state import Screen, UTC
+from welcomepi.web import BoardServer, WebState, serve
+from welcomepi.web_board import FULL_HD, WebBoard, encode_board
+
+
+NOW = datetime(2026, 12, 2, 17, tzinfo=UTC)
+SETTINGS = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker",
+                          "WELCOMEPI_DIM_AFTER_MINUTES": "1"})
+
+
+class HttpViews(unittest.TestCase):
+    def setUp(self):
+        self.at = 0
+        self.state = WebState(lambda: self.at, lambda: NOW + timedelta(seconds=self.at))
+        self.server = BoardServer(("127.0.0.1", 0), self.state)
+        self.thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": .05})
+        self.thread.start()
+        self.addCleanup(self.thread.join)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def get(self, path):
+        client = HTTPConnection(*self.server.server_address, timeout=5)
+        try:
+            client.request("GET", path)
+            response = client.getresponse()
+            return response.status, response.headers, response.read()
+        finally:
+            client.close()
+
+    def test_viewer_available_before_image_and_only_named_routes_served(self):
+        status, headers, body = self.get("/index.html")
+        self.assertEqual((status, headers["Refresh"], headers["Cache-Control"]), (200, "180", "no-store"))
+        self.assertIn(b'src="/index.image"', body)
+        status, headers, _ = self.get("/index.image")
+        self.assertEqual((status, headers["Retry-After"]), (503, "5"))
+        self.assertEqual(self.get("/welcomepi.env.example")[0], 404)
+        self.state.history_loaded(None, True)
+        status, _, html = self.get("/stats.html")
+        self.assertEqual(status, 200)
+        self.assertIn(b"None in 16-hour startup history", html)
+        self.assertIn(b"Awaiting first image", html)
+        png, _ = encode_board(NOW, {}, 0, 0, SETTINGS.insets, 0, None, 1)
+        self.state.publish(png)
+        status, headers, body = self.get("/index.image")
+        self.assertEqual((status, headers["Content-Type"], int(headers["Content-Length"])), (200, "image/png", len(png)))
+        with Image.open(BytesIO(body)) as image:
+            image.load()
+            self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+
+    def test_scan_times_and_receipt_times_remain_distinct_across_reconnect_and_replay(self):
+        with patch("welcomepi.inputs.mqtt.Client") as factory:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(SETTINGS, Mock(), self.state)
+        epoch = int(NOW.timestamp())
+
+        def receive(tick, topic, text, retained=False):
+            self.at = tick
+            msg = SimpleNamespace(topic=topic, payload=text.encode(), retain=retained)
+            with patch("welcomepi.inputs.datetime") as clock, patch("welcomepi.inputs.time.monotonic", return_value=tick):
+                clock.now.return_value = NOW + timedelta(seconds=tick)
+                client.on_message(client, None, msg)
+
+        insert = 'insert %d {"_id":"a","holder":"Private payload","time":%d}'
+        receive(1, "checkins/insert", insert % (epoch, epoch - 600))
+        self.state.history_loaded(NOW - timedelta(hours=1), True)
+        self.state.set_subscription(False)
+        self.state.set_subscription(True, ("shops/delete",))
+        receive(4, "checkins/insert", insert % (epoch, epoch - 3600), retained=True)
+        receive(5, "cards/update", "malformed Private payload")
+        receive(7, "activity/checkins/Reader", f'welcome {epoch} {{"_id":{epoch},"name":"Private payload"}}')
+        self.at = 10
+        with patch("welcomepi.web.Path.read_text", return_value="123456.78 99.00"):
+            status, headers, data = self.get("/stats.html")
+        html = data.decode()
+        self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
+        for label, value in (
+                ("Daemon uptime", "0:00:10"), ("System uptime", "1 day, 10:17:36"),
+                ("Last recorded door check-in", "2026-12-02 11:50:00 EST (0:10:10 ago)"),
+                ("Last door activity announcement", "2026-12-02 12:00:00 EST (0:00:10 ago)"),
+                ("Last MQTT message received", "2026-12-02 12:00:07 EST (0:00:03 ago)"),
+                ("Last Mongo change-topic message received", "2026-12-02 12:00:05 EST (0:00:05 ago)"),
+                ("checkins/insert", "2026-12-02 12:00:04 EST (0:00:06 ago)"),
+                ("cards/update", "2026-12-02 12:00:05 EST (0:00:05 ago)")):
+            self.assertIn(f"{label}</th><td>{value}</td>", html)
+        self.assertIn("1 refused", html)
+        self.assertNotIn("Private payload", html)
+
+    def test_reads_during_encoding_and_coalescing(self):
+        board = WebBoard(self.state, SETTINGS)
+        self.addCleanup(board.close)
+        self.state.publish(b"previous")
+        started, release = Event(), Event()
+        seen = []
+
+        def encode(now, rows, *args):
+            seen.append(rows["recent"])
+            started.set()
+            if not release.wait(10):
+                raise RuntimeError("Encoder gate timed out")
+            return rows["recent"].encode(), 1
+
+        with patch("welcomepi.web_board.encode_board", side_effect=encode):
+            board.update(1, NOW, {"recent": "first"})
+            try:
+                self.assertTrue(started.wait(5))
+                board.update(2, NOW, {"recent": "intermediate"})
+                board.update(3, NOW, {"recent": "latest"})
+                with ThreadPoolExecutor(3) as clients:
+                    replies = list(clients.map(self.get, ("/index.image", "/stats.html", "/index.image")))
+                self.assertEqual([r[0] for r in replies], [200, 200, 200])
+                self.assertEqual((replies[0][2], replies[2][2]), (b"previous", b"previous"))
+            finally:
+                release.set()
+            board.future.result(timeout=5)
+            board.update(4, NOW, {"recent": "latest"})
+            board.future.result(timeout=5)
+            board.update(5, NOW, {"recent": "latest"})
+        status, headers, body = self.get("/index.image")
+        self.assertEqual((status, headers["Content-Type"], headers["Cache-Control"], body),
+                         (200, "image/png", "no-store", b"latest"))
+        self.assertEqual(seen, ["first", "latest"])
+
+    def test_listener_bind_failure_waits_for_retry_without_stopping_daemon(self):
+        stop = Event()
+        with patch("welcomepi.web.BoardServer", side_effect=OSError("port in use")), \
+                patch.object(stop, "wait", side_effect=lambda _: stop.set()) as wait, \
+                self.assertLogs("welcomepi.web", "WARNING"):
+            serve(self.state, stop)
+        wait.assert_called_once_with(30)
+
+
+class DaemonLifecycle(unittest.TestCase):
+    def test_headless_daemon_starts_http_and_releases_listener_on_shutdown(self):
+        listeners, ready, stop = Queue(), Event(), Event()
+        original_publish = WebState.publish
+
+        def listen(address, state):
+            server = BoardServer(("127.0.0.1", 0), state)
+            listeners.put((address, server))
+            return server
+
+        def image_ready(state, png):
+            original_publish(state, png)
+            ready.set()
+
+        display = Mock(output=None, lost_signal=False)
+        with patch("welcomepi.app.RailsData") as rails, patch("welcomepi.app.read_nfc"), \
+                patch("welcomepi.app.listen_mqtt"), patch("welcomepi.web.BoardServer", side_effect=listen), \
+                patch.object(WebState, "publish", image_ready), ThreadPoolExecutor(1) as daemon:
+            rails.return_value.leaderboard.return_value = []
+            rails.return_value.opportunities.return_value = []
+            task = daemon.submit(run, SETTINGS, display, stop)
+            try:
+                address, server = listeners.get(timeout=5)
+                self.assertEqual(address, ("0.0.0.0", 8080))
+                self.assertTrue(ready.wait(10))
+                client = HTTPConnection(*server.server_address, timeout=5)
+                try:
+                    client.request("GET", "/index.image")
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    with Image.open(BytesIO(response.read())) as image:
+                        self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+                finally:
+                    client.close()
+            finally:
+                stop.set()
+            task.result(timeout=5)
+        self.assertEqual(server.fileno(), -1)
+
+
+class PublicFrames(unittest.TestCase):
+    def setUp(self):
+        self.at = 0
+        self.display = Mock(output=None, lost_signal=False)
+        self.display.probe.return_value = False
+        self.k = Kiosk(SETTINGS, Mock(), Mock(), self.display, clock=lambda: self.at,
+                       wall=lambda: NOW + timedelta(seconds=self.at))
+        self.addCleanup(self.k.close)
+        self.k.submit = Mock()  # No database or broker is needed to render these frames.
+
+    def frame(self):
+        self.k.tick()
+        future = self.k.web_board.future
+        if future is not None:
+            future.result(timeout=10)
+            self.k.tick()
+        png = self.k.stats.image()
+        with Image.open(BytesIO(png)) as image:
+            self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+            return image.convert("RGB")
+
+    def test_present_then_reuse_native_frame_and_render_dimmed_board_at_normal_intensity(self):
+        self.display.output = Mock(size=FULL_HD)
+        with patch("welcomepi.web_board.render", side_effect=AssertionError("Native board rendered twice")):
+            normal = self.frame()
+        physical, = self.display.output.present.call_args.args
+        self.assertIsNone(ImageChops.difference(normal, physical).getbbox())
+        self.at = 61
+        self.k.set_board_rows("leaders", [("Public volunteer", "2")])
+        bright = self.frame()
+        dimmed, = self.display.output.present.call_args.args
+        expected, _ = render(FULL_HD, Screen(0), self.k.wall(), self.k.board_data, variant=self.k.variant)
+        self.assertIsNone(ImageChops.difference(bright, expected).getbbox())
+        self.assertIsNotNone(ImageChops.difference(bright, dimmed).getbbox())
+
+    def test_headless_start_portrait_disconnect_and_sleep_keep_generating_public_pages(self):
+        self.k.set_board_rows("opportunities", [(f"Volunteer task {n}", "5 pts") for n in range(32)])
+        first = self.frame()
+        self.assertGreater(self.k.web_board.page_count, 1)
+        self.at = 8
+        second = self.frame()
+        self.assertIsNotNone(ImageChops.difference(first, second).getbbox())
+        self.at = 9
+        self.display.output = Mock(size=(480, 800))
+        portrait = self.frame()
+        physical, = self.display.output.present.call_args.args
+        self.assertEqual(physical.size, (480, 800))
+        self.assertEqual(portrait.size, FULL_HD)
+        self.k.set_board_rows("recent", [("New", "10 AM")])
+        self.display.output.present.side_effect = OSError("HDMI unplugged")
+        with self.assertLogs("welcomepi.app", "WARNING"):
+            self.frame()
+        self.display.output = None
+        self.at = 4 * 3600
+        self.frame()
+        self.assertEqual(self.k.screen.page, "sleep")
+        self.assertEqual(self.k.web_board.variant, 1)
+        reads = [call.args for call in self.k.submit.call_args_list if call.args[0] == "opportunities"]
+        self.assertEqual(len(reads), 2)  # One read at startup and one while asleep.
+        self.assertEqual(reads[-1][3:], (None, self.k.wall(), 10))
+
+    def test_failed_encoder_retries_and_serves_last_complete_image(self):
+        self.frame()
+        previous = self.k.stats.image()
+        self.k.set_board_rows("leaders", [("Another volunteer", "3 pts")])
+        with patch("welcomepi.web_board.encode_board", side_effect=OSError("PNG unavailable")):
+            self.k.tick()
+            with self.assertRaises(OSError):
+                self.k.web_board.future.result(timeout=5)
+            with self.assertLogs("welcomepi.web_board", "WARNING"):
+                self.k.tick()
+        self.assertIs(self.k.stats.image(), previous)
+        self.at = 5
+        self.frame()
+        self.assertNotEqual(self.k.stats.image(), previous)
