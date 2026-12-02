@@ -209,9 +209,9 @@ identity conflicts check looks at. GET /api/admin/slack_identity_conflicts now r
 scan_size, live_check may be scanning, and a progress object accompanies it while a
 check is under way; see jobs-tasks-services.MD. Still admin and board only.
 
-GET /api/admin/system_configs also returns the flag weekly_membership_report_enabled (off by default) and lists the
-weekly_membership_report job; PUT update_flag accepts that flag and POST run_job accepts
-key=weekly_membership_report. Its slack group adds slack_channel_membership (default membership), the open
+GET /api/admin/system_configs also returns the flags weekly_membership_report_enabled and weekly_usage_report_enabled
+(both off by default) and lists the weekly_membership_report and weekly_usage_report jobs; PUT update_flag accepts
+those flags and POST run_job accepts key=weekly_membership_report and key=weekly_usage_report. Its slack group adds slack_channel_membership (default membership), the open
 channel for the weekly renewal list, which PUT update_setting accepts. Admin and board only; no anonymous route
 is added.
 

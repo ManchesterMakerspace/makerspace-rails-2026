@@ -92,8 +92,8 @@ RSpec.describe 'System configuration', type: :request do
         context 'weekly membership report' do
           run_test! do |response|
             body = JSON.parse(response.body)
-            expect(body.fetch('flags')).to include('weekly_membership_report_enabled' => false)
-            expect(body.fetch('jobs').map { |job| job['key'] }).to include('weekly_membership_report')
+            expect(body.fetch('flags')).to include('weekly_membership_report_enabled' => false, 'weekly_usage_report_enabled' => false)
+            expect(body.fetch('jobs').map { |job| job['key'] }).to include('weekly_membership_report', 'weekly_usage_report')
           end
         end
         context 'member reminder settings' do

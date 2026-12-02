@@ -77,6 +77,11 @@ every :day, at: '11am' do
   runner "WeeklyMembershipReportJob.perform_later(scheduled: true)"
 end
 
+# Daily, but it posts only on Wednesdays (Eastern) and only while switched on in Portal Settings.
+every :day, at: '11am' do
+  runner "WeeklyUsageReportJob.perform_later(scheduled: true)"
+end
+
 every :day, at: '9:15am' do
   runner "FixTicketAssigneeExpirationJob.perform_later"
 end

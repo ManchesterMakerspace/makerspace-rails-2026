@@ -12,6 +12,7 @@ class Admin::SystemConfigsController < AdminController
     SystemConfig::FOB_REMINDER_ENABLED,
     SystemConfig::SIGNUP_REMINDER_ENABLED,
     SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED,
+    SystemConfig::WEEKLY_USAGE_REPORT_ENABLED,
   ].freeze
 
   # Keys that can be updated as plain string values
@@ -67,6 +68,7 @@ class Admin::SystemConfigsController < AdminController
       fob_reminder_enabled:           SystemConfig.enabled?(SystemConfig::FOB_REMINDER_ENABLED),
       signup_reminder_enabled:        SystemConfig.enabled?(SystemConfig::SIGNUP_REMINDER_ENABLED),
       weekly_membership_report_enabled: SystemConfig.enabled?(SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED),
+      weekly_usage_report_enabled:      SystemConfig.enabled?(SystemConfig::WEEKLY_USAGE_REPORT_ENABLED),
     }
 
     jobs = SystemConfig::JOB_KEYS.map do |job_key, task_name|
@@ -257,6 +259,8 @@ class Admin::SystemConfigsController < AdminController
       RentalVacatingCheckJob.perform_later
     when 'weekly_membership_report'
       WeeklyMembershipReportJob.perform_later
+    when 'weekly_usage_report'
+      WeeklyUsageReportJob.perform_later
     end
 
     render json: { message: "#{job_key} enqueued successfully" }, status: :ok

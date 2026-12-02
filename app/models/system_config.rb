@@ -30,6 +30,9 @@ class SystemConfig
   # Off by default, so nothing is posted until an admin turns it on.
   WEEKLY_MEMBERSHIP_REPORT_ENABLED = "weekly_membership_report_enabled"
 
+  # The Wednesday usage count for the membership channel (Service::WeeklyUsageReport). Off by default.
+  WEEKLY_USAGE_REPORT_ENABLED = "weekly_usage_report_enabled"
+
   # The Slack Identity Conflicts page scans Slack's user directory in pieces (Service::SlackUserSync).
   # This is how many Slack accounts one piece checks at most; a smaller number is gentler on Slack and
   # the server (and slower overall), so an admin lowers it from that page if the scan still fails.
@@ -63,7 +66,8 @@ class SystemConfig
     "checkout_request_reminder" => "checkout_request_reminder",
     "checkout_request_digest" => "checkout_request_digest",
     "rental_vacating_check" => "rental_vacating_check",
-    "weekly_membership_report" => "weekly_membership_report"
+    "weekly_membership_report" => "weekly_membership_report",
+    "weekly_usage_report" => "weekly_usage_report"
   }.freeze
 
   def self.get(key)

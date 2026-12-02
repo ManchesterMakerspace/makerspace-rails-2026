@@ -9503,7 +9503,8 @@
                       "checkout_request_reminder",
                       "checkout_request_digest",
                       "rental_vacating_check",
-                      "weekly_membership_report"
+                      "weekly_membership_report",
+                      "weekly_usage_report"
                     ]
                   }
                 }
