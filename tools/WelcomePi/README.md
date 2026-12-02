@@ -144,7 +144,7 @@ Open `http://welcomepi.local:8080/index.html` from a signage browser on the kios
 | --- | --- |
 | `/index.html` | A viewer that fits the entire image to the browser window and reloads every three minutes. |
 | `/index.image` | The latest complete 1920 × 1080 PNG of the public board at normal brightness. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
-| `/stats.html` | Daemon and system uptime, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current ages. |
+| `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current values. |
 
 The Pi keeps one compressed image in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders and volunteer opportunities. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
 

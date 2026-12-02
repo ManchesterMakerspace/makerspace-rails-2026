@@ -2,7 +2,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from io import BytesIO
+import os
+from pathlib import Path
 from queue import Queue
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from types import SimpleNamespace
 import unittest
@@ -63,6 +66,18 @@ class HttpViews(unittest.TestCase):
         with Image.open(BytesIO(body)) as image:
             image.load()
             self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+
+    def test_stats_show_installed_main_script_modification_time(self):
+        with TemporaryDirectory() as folder, patch("welcomepi.web.__file__", str(Path(folder) / "web.py")):
+            script = Path(folder) / "__main__.py"
+            status, _, html = self.get("/stats.html")
+            self.assertEqual(status, 200)
+            self.assertIn(b"Main script last updated</th><td>Unavailable</td>", html)
+            script.touch()
+            os.utime(script, (NOW.timestamp(), NOW.timestamp()))
+            status, _, html = self.get("/stats.html")
+            self.assertEqual(status, 200)
+            self.assertIn(b"Main script last updated</th><td>2026-12-02 12:00:00 EST</td>", html)
 
     def test_scan_times_and_receipt_times_remain_distinct_across_reconnect_and_replay(self):
         with patch("welcomepi.inputs.mqtt.Client") as factory:

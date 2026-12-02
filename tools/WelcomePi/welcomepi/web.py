@@ -33,6 +33,14 @@ def timestamp(when):
     return when.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+def main_script_updated():
+    try:
+        modified = Path(__file__).with_name("__main__.py").stat().st_mtime
+        return timestamp(datetime.fromtimestamp(modified, UTC))
+    except (OSError, OverflowError, ValueError):
+        return "Unavailable"
+
+
 def system_uptime():
     try:
         return elapsed(float(Path("/proc/uptime").read_text().split()[0]))
@@ -113,6 +121,7 @@ class WebState:
         last_mongo = max(topics.values(), key=lambda receipt: receipt.tick, default=None)
         rows = [
             ("Daemon uptime", elapsed(at - self.started)), ("System uptime", system_uptime()),
+            ("Main script last updated", main_script_updated()),
             ("Last recorded door check-in", event("recorded", history_status)),
             ("Last door activity announcement", event("activity", "None observed since startup")),
             ("MQTT subscriptions", subscription),

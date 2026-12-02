@@ -4,7 +4,8 @@
 
 The `welcomepi.service` process also listens on all IPv4 interfaces on TCP port 8080.
 LAN clients can read `/index.html`, the cached PNG at `/index.image`, and daemon
-statistics at `/stats.html` without signing in. The public board refreshes its
+statistics at `/stats.html` without signing in. **Main script last updated**
+shows the installed `welcomepi/__main__.py` file's modification time. The public board refreshes its
 data once a minute even without HDMI, during sleep, and during personal or
 information-card sessions. A background worker encodes the current public page
 at full brightness after HDMI presentation when a monitor is showing the board.

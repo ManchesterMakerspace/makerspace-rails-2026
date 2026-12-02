@@ -110,7 +110,7 @@ Anyone with network access to that port can use them without credentials or para
 | --- | --- |
 | `GET /index.html` | HTML signage viewer with a 180-second refresh interval. |
 | `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM. Returns 503 with `Retry-After: 5` until the first image is ready. |
-| `GET /stats.html` | HTML daemon statistics, scan times and MQTT topic receipt timestamps. |
+| `GET /stats.html` | HTML daemon statistics, main script modification time, scan times and MQTT topic receipt timestamps. |
 
 All three endpoints send `Cache-Control: no-store`. The image includes the names
 and arrival times normally visible on the public board. See the
