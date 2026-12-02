@@ -1033,12 +1033,12 @@ class Controller(unittest.TestCase):
             self.finish("recent", [old, Checkin(NOW - timedelta(hours=15), uid="BB", name="Lee")])
             self.k.handle(("disconnected",))
             self.k.tick()
-            self.assertEqual(self.k.data["recent"], [("Mara", "10:00 AM"), ("Lee", "7:00 PM")])
+            self.assertEqual(self.k.data["recent"], [("Mara", "10:00 AM"), ("Lee", "7 PM")])
             self.k.handle(("subscribed",))
             self.at = 14 * 3600  # Midnight in Manchester.
             self.k.screen.last_activity = self.at - 300
             self.k.tick()
-            self.assertEqual(self.k.data["recent"], [("Mara", "10:00 AM")])
+            self.assertEqual(self.k.data["recent"], [("Mara", "10 AM")])
             self.at += 2 * 3600 + 61
             self.k.screen.last_activity = self.at - 300
             self.k.tick()

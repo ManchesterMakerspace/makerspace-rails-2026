@@ -11,6 +11,30 @@ NOW = datetime(2026, 11, 24, 12, tzinfo=UTC)
 
 
 class RecentArrivals(unittest.TestCase):
+    def test_cached_arrival_changes_precision_at_each_age_cutoff(self):
+        cache = RecentCheckins()
+        at = NOW.replace(minute=12, second=30)  # 7:12:30 AM Eastern
+        cache.add(Checkin(at, name="Dana"), at)
+        second = timedelta(seconds=1)
+        for hours, before, after in ((2, "7:12 AM", "7:15 AM"),
+                                     (4, "7:15 AM", "7:00 AM"),
+                                     (6, "7:00 AM", "7 AM")):
+            with self.subTest(hours=hours):
+                cutoff = at + timedelta(hours=hours)
+                self.assertEqual(cache.rows(cutoff - second), [("Dana", before)])
+                self.assertEqual(cache.rows(cutoff), [("Dana", after)])
+
+    def test_rounding_midpoints_and_clock_rollovers(self):
+        for hour, minute, second, age, label in (
+                (16, 52, 29, 2, "11:45 AM"), (16, 52, 30, 2, "12:00 PM"),
+                (16, 14, 59, 4, "11:00 AM"), (16, 15, 0, 4, "11:30 AM"),
+                (4, 29, 59, 6, "11 PM"), (4, 30, 0, 6, "12 AM")):
+            with self.subTest(label=label):
+                cache = RecentCheckins()
+                at = NOW.replace(hour=hour, minute=minute, second=second)
+                cache.add(Checkin(at, name="Dana"), at)
+                self.assertEqual(cache.rows(at + timedelta(hours=age)), [("Dana", label)])
+
     def test_out_of_order_seed_merges_with_live_arrival_and_expires_without_io(self):
         cache = RecentCheckins()
         live = Checkin(NOW, "00aF", "Dana", "door")
@@ -23,7 +47,7 @@ class RecentArrivals(unittest.TestCase):
         self.assertEqual(len(rest), 9)
         self.assertEqual(cache.rows(NOW), [("Dana", "7:00 AM"), ("Guest1", "6:59 AM"), ("Guest2", "6:58 AM"),
                                            ("Guest3", "6:57 AM"), ("Guest4", "6:56 AM")])
-        self.assertEqual(cache.rows(NOW + timedelta(hours=16)), [("Dana", "7:00 AM")])
+        self.assertEqual(cache.rows(NOW + timedelta(hours=16)), [("Dana", "7 AM")])
         self.assertEqual(cache.rows(NOW + timedelta(hours=16, seconds=1)), [])
 
     def test_namesakes_and_a_reassigned_card_remain_distinct(self):

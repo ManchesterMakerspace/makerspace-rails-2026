@@ -4,12 +4,31 @@ from datetime import datetime, timedelta
 
 from bson import ObjectId
 
-from .state import UTC, clock_label, uid_key
+from .state import EASTERN, UTC, clock_label, uid_key
 
 
 RECENT_WINDOW = timedelta(hours=16)
 # The welcome and insert publishers timestamp different stages of a door tap.
 COPY_INTERVAL = timedelta(seconds=10)
+
+
+def recent_clock_label(at, now):
+    at = at.astimezone(UTC)
+    age = now.astimezone(UTC) - at
+    if age < timedelta(hours=2):
+        return clock_label(at)
+    if age < timedelta(hours=4):
+        minutes = 15
+    elif age < timedelta(hours=6):
+        minutes = 30
+    else:
+        minutes = 60
+
+    shifted = at + timedelta(minutes=minutes) / 2
+    rounded = shifted.replace(minute=shifted.minute // minutes * minutes, second=0, microsecond=0)
+    if minutes == 60:
+        return rounded.astimezone(EASTERN).strftime("%I %p").lstrip("0")
+    return clock_label(rounded)
 
 
 def string_value(value):
@@ -162,4 +181,5 @@ class RecentCheckins:
 
     def rows(self, now):
         self._expire(now)
-        return [((entry.name or "Member").split()[0], clock_label(entry.at)) for entry in self.entries[:5]]
+        return [((entry.name or "Member").split()[0], recent_clock_label(entry.at, now))
+                for entry in self.entries[:5]]
