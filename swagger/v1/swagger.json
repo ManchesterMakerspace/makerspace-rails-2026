@@ -9502,7 +9502,8 @@
                       "member_reminders",
                       "checkout_request_reminder",
                       "checkout_request_digest",
-                      "rental_vacating_check"
+                      "rental_vacating_check",
+                      "weekly_membership_report"
                     ]
                   }
                 }
@@ -18332,6 +18333,11 @@
                           "default": "upcoming-events",
                           "description": "Eventbrite announcement channel. Unset or blank uses upcoming-events. Existing messages retain their saved channel."
                         },
+                        "slack_channel_membership": {
+                          "type": "string",
+                          "default": "membership",
+                          "description": "Open channel for the weekly renewal list (names and dates only). Unset or blank uses membership."
+                        },
                         "slack_channel_rm": {
                           "type": "string",
                           "default": "resource_managers",
@@ -18478,6 +18484,7 @@
                       "slack_channel_logs",
                       "slack_channel_tickets",
                       "slack_channel_new_members",
+                      "slack_channel_membership",
                       "slack_channel_upcoming_events",
                       "volunteer_pending_slack_channel",
                       "volunteer_credits_per_discount",
@@ -18528,6 +18535,7 @@
                           "slack_channel_logs",
                           "slack_channel_tickets",
                           "slack_channel_new_members",
+                          "slack_channel_membership",
                           "slack_channel_upcoming_events",
                           "volunteer_pending_slack_channel",
                           "volunteer_credits_per_discount",
