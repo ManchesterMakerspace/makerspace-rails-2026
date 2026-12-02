@@ -136,6 +136,22 @@ For check-in topics, the payload starts with `welcome`, `processed` or `insert`,
 - **ERROR** reports when an MQTT welcome cannot identify a member through the card and member directory, including a failed database lookup. A name-only greeting can still appear on the public display. An error for the missing UID explains why it could not open a personal agenda.
 - **ERROR** records MQTT socket/TLS, connection, subscription and keepalive failures, and MongoDB query, server-selection and heartbeat failures with their driver messages. Credentials and echoed MongoDB commands are filtered from application logs.
 
+## View the board and daemon statistics on the LAN
+
+Open `http://welcomepi.local:8080/index.html` from a signage browser on the kiosk LAN. Substitute the Pi's hostname or IP address if it uses another name. Anyone who can reach TCP port 8080 can view the public board, including the names and times shown under **Recent check-ins**.
+
+| GET path | What the Pi serves |
+| --- | --- |
+| `/index.html` | A viewer that fits the entire image to the browser window and reloads every three minutes. |
+| `/index.image` | The latest complete 1920 × 1080 PNG of the public board at normal brightness. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
+| `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current values. |
+
+The Pi keeps one compressed image in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders and volunteer opportunities. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
+
+**Last recorded door check-in** uses the scan time from the newest known database record. The daemon starts with its 16-hour history and then observes `checkins/insert`. **Last door activity announcement** uses the scan time reported on the door activity feed. A local fob tap operates the display. Replaying an old scan preserves its original age.
+
+The MQTT rows show when messages reached this process, including retained or malformed deliveries. The topic table lists the latest receipt on each subscribed Mongo collection/operation topic seen since startup. It contains timestamps and topic names only. Times are shown in Eastern time. If the viewer is unreachable, check `sudo journalctl -b -t welcomepi` for a port conflict. The daemon keeps the kiosk running and retries the listener after 30 seconds.
+
 ## Operation
 
 - A fresh check-in with a name from a matching door can display the recorded first name immediately in the largest type that fits. A name-only welcome stays public until the kiosk receives the scanned card’s UID, for example in a fuller record of the same tap. The member can also tap their own active fob on the kiosk reader. An open private details screen keeps priority over a name-only arrival.
@@ -215,4 +231,6 @@ On each target model, verify the following using test accounts and fobs.
 9. From an information screen try a different command tag, an eligible fob, a blank tag, and fresh check-ins from included and excluded doors. In standby or black-screen mode, tap a command tag and verify the list opens. In a quiet 15-minute session, remove and retap that same tag partway through. Check the board returns at the original deadline.
 10. On a commissioning kiosk with the information-card MQTT grants, open the tasks card. Edit a visible test task's description and verify the kiosk reloads it within 30 seconds of the change reaching the broker. To check the timer separately, set a short interval such as `WELCOMEPI_INFORMATION_REFRESH_SECONDS=20`, restart the service, and repeat with the broker disconnected. Restore the connection and the desired interval after the check.
 
-The [wiki release patch](wiki-release.patch) updates **Check-In Activity** and **Troubleshooting** and adds **WelcomePi updates** for kiosk operators. Release these pages once the entrance display runs all six information cards and the board updates, the matching setup script is available, and its updater is deployed. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.
+11. On a commissioning Pi Zero, start without HDMI and open the LAN viewer. Reconnect the monitor and reload the viewer during a local greeting, a card session, and after dimming. Confirm the web image always shows the full-brightness public board. During a board page change, repeat the warm-cache fob test in step 3 and check the 500 ms greeting target while the Pi encodes the full-HD image. After a real door scan, compare the two scan times and the MQTT receipt times on `/stats.html`.
+
+The [wiki release patch](wiki-release.patch) updates **Check-In Activity** and **Troubleshooting** and adds **WelcomePi updates** for kiosk operators. Release these pages once the entrance display runs all six information cards, the board updates and the LAN viewer, the matching setup script is available, and its updater is deployed. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.
