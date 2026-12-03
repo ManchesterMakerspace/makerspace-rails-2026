@@ -48,6 +48,8 @@ WELCOMEPI_FONT_STROKE=1
 
 Set `WELCOMEPI_INSET` for a margin on all four sides (default 0). Each of `WELCOMEPI_INSET_TOP`, `WELCOMEPI_INSET_RIGHT`, `WELCOMEPI_INSET_BOTTOM` and `WELCOMEPI_INSET_LEFT` replaces that side's value, including when set to 0. Edges follow the upright picture on a rotated monitor. The kiosk lays out every page inside the remaining space and fills the margins with black.
 
+The occupancy strip fits between the left and right insets, against the top or bottom inset opposite the title bar. The LAN board uses the same pixel margins on its 1920 × 1080 image, even when the monitor is disconnected or displaying a member page.
+
 `WELCOMEPI_FONT_STROKE` thickens text on every screen. Start with 1 pixel for small labels. The supported range is 0 (default) through 3 pixels.
 
 ## Choosing an older board
@@ -135,6 +137,7 @@ For check-in topics, the payload starts with `welcome`, `processed` or `insert`,
 - **WARNING** gives the reason a check-in was skipped for a welcome, including malformed data, retained or duplicate delivery, timestamps outside the freshness window, a location filter, ineligibility, or a newer arrival. History can still use a valid record. An unverified local tap or unavailable PN532 also produces a warning.
 - **ERROR** reports when an MQTT welcome cannot identify a member through the card and member directory, including a failed database lookup. A name-only greeting can still appear on the public display. An error for the missing UID explains why it could not open a personal agenda.
 - **ERROR** records MQTT socket/TLS, connection, subscription and keepalive failures, and MongoDB query, server-selection and heartbeat failures with their driver messages. Credentials and echoed MongoDB commands are filtered from application logs.
+- A floorplan subscription **ERROR** names the affected filters on stderr and in syslog. A rejected floorplan message produces a **WARNING** on stderr with the reason, topic and payload. [Troubleshoot occupancy lamps](MQTT.MD#what-crosses-the-broker)
 
 ## View the board and daemon statistics on the LAN
 

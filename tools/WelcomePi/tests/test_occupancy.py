@@ -45,7 +45,9 @@ class FilterAndPayload(unittest.TestCase):
             with self.assertLogs("welcomepi.app", "WARNING"):
                 kiosk = Kiosk(cfg, Mock(), Mock(), Mock(output=None))
             self.addCleanup(kiosk.close)
-            kiosk.handle(("floorplan", "floorplan/wood", ("green", 30), NOW, 1))
+            with self.assertLogs("welcomepi.occupancy", "WARNING") as log:
+                kiosk.handle(("floorplan", "floorplan/wood", b"30", NOW, 1))
+            self.assertIn("no workshop artwork loaded", log.output[0])
             self.assertIsNone(kiosk.lamps)
             self.assertIn(b"Last floorplan message received</th><td>2026-12-03 10:00:00 EST", kiosk.stats.stats_html())
 
@@ -77,7 +79,7 @@ class FilterAndPayload(unittest.TestCase):
             for topic in ("floorplan", "/floorplan/woodshop3/mmwave", "lab/a/motion/wood"):
                 emit.reset_mock()
                 client.on_message(client, None, SimpleNamespace(topic=topic, retain=True, payload=b"ON"))
-                self.assertEqual(emit.call_args.args[:3], ("floorplan", topic, ("green", 100)))
+                self.assertEqual(emit.call_args.args[:3], ("floorplan", topic, b"ON"))
             emit.reset_mock()
             client.on_message(client, None, SimpleNamespace(topic="floorplan2/wood", retain=False, payload=b"on"))
             emit.assert_not_called()
@@ -98,15 +100,45 @@ class WorkshopStrip(unittest.TestCase):
         self.state = Occupancy()
         self.state.install(self.art)
 
+    def test_sensor_green_backgrounds_and_snow_reset(self):
+        topic = "/floorplan/woodshop3/mmwave"
+        wood = next(tile for tile in self.art.tiles if tile.names[0] == "wood")
+        # Sample a fully exposed part of the wood shop's background in the SVG.
+        y, x = divmod(wood.plate.tobytes().index(255), wood.plate.width)
+        background_pixel = (wood.x + x, y)
+
+        def render():
+            return self.art.draw(self.art.size, LIGHT.paper, LIGHT.ink, self.state.snapshot()[1])
+
+        monochrome = render()
+        lamp = self.state.lamps["wood"]
+        for payload, rgb in (
+            (b"lightgreen", (144, 238, 144)),
+            (b"lime", (0, 255, 0)),
+            (b"lawngreen", (124, 252, 0)),
+            (b"forestgreen", (34, 139, 34)),
+            (b"darkgreen", (0, 100, 0)),
+        ):
+            with self.subTest(payload=payload):
+                self.assertTrue(self.state.receive(topic, payload, NOW, 0))
+                self.assertEqual((lamp.color, lamp.opacity), (payload.decode("ascii"), 100))
+                self.assertEqual(render().getpixel(background_pixel), rgb)
+
+                self.assertTrue(self.state.receive(topic, b"snow", NOW, 0))
+                self.assertEqual((lamp.color, lamp.opacity), (None, 0))
+                self.assertIsNone(ImageChops.difference(render(), monochrome).getbbox())
+
     def test_alias_precedence_and_decay(self):
         s = self.state
         self.assertEqual(len(s.rows()), 13)
-        self.assertTrue(s.receive("floorplan/WELD/WOOD", ("purple", 100), NOW, 0))
+        self.assertTrue(s.receive("floorplan/WELD/WOOD", b"purple", NOW, 0))
         self.assertIsNone(s.lamps["wood"].seen)
-        self.assertFalse(s.receive("floorplan/unknown", None, NOW, 1))
+        with self.assertLogs("welcomepi.occupancy", "WARNING"):
+            self.assertFalse(s.receive("floorplan/unknown", b"on", NOW, 1))
         self.assertFalse(s.decay(59.9))
         self.assertTrue(s.decay(60))
-        self.assertFalse(s.receive("/floorplan/METAL2", None, NOW + timedelta(seconds=61), 61))
+        with self.assertLogs("welcomepi.occupancy", "WARNING"):
+            self.assertFalse(s.receive("/floorplan/METAL2", b"invalid", NOW + timedelta(seconds=61), 61))
         self.assertFalse(s.decay(120))
         for at, expected in [(180, 40), (240, 10), (300, 0)]:
             self.assertTrue(s.decay(at))
@@ -117,9 +149,9 @@ class WorkshopStrip(unittest.TestCase):
     def test_real_tile_ink_plate_and_adjacent_tiles(self):
         art = self.art
         for palette in (LIGHT, DARK):
-            self.state.receive("wood", (None, 0), NOW, 0)
+            self.state.receive("wood", b"off", NOW, 0)
             quiet = art.draw(art.size, palette.paper, palette.ink, self.state.snapshot()[1])
-            self.state.receive("/floorplan/Woodshop3/mmwave", ("green", 50), NOW, 1)
+            self.state.receive("/floorplan/Woodshop3/mmwave", b"50", NOW, 1)
             active = art.draw(art.size, palette.paper, palette.ink, self.state.snapshot()[1])
             wood = next(t for t in art.tiles if t.names == ("wood",))
             left, _, right, _ = ImageChops.difference(quiet, active).getbbox()
@@ -145,11 +177,11 @@ class WorkshopStrip(unittest.TestCase):
             screen.page = page
             self.assertIsNone(lamp_strip(FULL_HD, screen, 0, False, (0, 0, 0, 0), snap))
         screen.page = "board"
-        band, (x, _) = lamp_strip((1600, 240), screen, 0, False, (0, 0, 0, 0), snap)
-        self.assertLess(band.width, 1600)
-        self.assertEqual(x, (1600 - band.width)//2)
+        band, (x, y) = lamp_strip((1600, 270), screen, 0, False, (19, 7, 31, 23), snap)
+        self.assertLess(band.width, 1550)
+        self.assertEqual((x, y), (19 + (1550 - band.width) // 2, 270 - 23 - band.height))
         self.assertAlmostEqual(band.width / self.art.ratio, band.height, delta=1)
-        self.state.receive("weld", ("purple", 100), NOW, 0)
+        self.state.receive("weld", b"purple", NOW, 0)
         snap = self.state.snapshot()
         png, _ = encode_board(NOW, {}, 0, 0, (0, 0, 0, 0), 0, None, 1, snap)
         band, (x, y) = lamp_strip(FULL_HD, screen, 0, False, (0, 0, 0, 0), snap)
@@ -171,7 +203,7 @@ class WorkshopStrip(unittest.TestCase):
             k.web_board.update = Mock()
             k.tick()
             path.write_text("invalid")  # Normal receipts, ticks and renders use the in-memory artwork.
-            k.handle(("floorplan", "/floorplan/library", ("green", 100), NOW, at))
+            k.handle(("floorplan", "/floorplan/library", b"on", NOW, at))
             k.tick()
             display.output.present_strip.assert_called_once()
             k.screen.greet_record("Tester", at)
@@ -196,7 +228,7 @@ class WorkshopStrip(unittest.TestCase):
             path.write_bytes(DEFAULT_SVG.read_bytes().replace(b'lobby|library', b'Lobby|books'))
             reload()
             self.assertEqual(k.occupancy.lamps["lobby"].opacity, 40)
-            k.handle(("floorplan", "/floorplan/books", ("red", 100), NOW, at))
+            k.handle(("floorplan", "/floorplan/books", b"red", NOW, at))
             k.tick()
             self.assertEqual(display.output.present.call_count, paints)
             k.screen.show("board", at)
@@ -209,9 +241,9 @@ class WorkshopStrip(unittest.TestCase):
 
             # A burst already in the queue and a scan are handled before the next flip.
             for value in range(1, 31):
-                k.emit("floorplan", "/floorplan/wood", ("green", value), NOW, at)
+                k.emit("floorplan", "/floorplan/wood", str(value).encode(), NOW, at)
             k.emit("scan", "A1", True, at, "test reader")
-            k.emit("floorplan", "/floorplan/wood", ("green", 100), NOW, at)
+            k.emit("floorplan", "/floorplan/wood", b"100", NOW, at)
             k.handle_ready(k.events.get_nowait())
             self.assertEqual(k.occupancy.lamps["wood"].opacity, 30)
             self.assertEqual(k.last_local_scan, at)

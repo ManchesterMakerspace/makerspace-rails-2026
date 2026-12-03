@@ -16,7 +16,7 @@ from PIL import Image, ImageChops
 from welcomepi.app import Kiosk, run
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt
-from welcomepi.render import lamp_strip, render
+from welcomepi.render import DARK, LIGHT, lamp_strip, render
 from welcomepi.state import Screen, UTC
 from welcomepi.web import BoardServer, WebState, serve
 from welcomepi.web_board import FULL_HD, WebBoard, encode_board
@@ -24,7 +24,8 @@ from welcomepi.web_board import FULL_HD, WebBoard, encode_board
 
 NOW = datetime(2026, 12, 2, 17, tzinfo=UTC)
 SETTINGS = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker",
-                          "WELCOMEPI_DIM_AFTER_MINUTES": "1"})
+                          "WELCOMEPI_DIM_AFTER_MINUTES": "1", "WELCOMEPI_INSET": "12",
+                          "WELCOMEPI_INSET_TOP": "7", "WELCOMEPI_INSET_RIGHT": "0", "WELCOMEPI_INSET_BOTTOM": "23"})
 
 
 class HttpViews(unittest.TestCase):
@@ -233,9 +234,38 @@ class PublicFrames(unittest.TestCase):
         bright = self.frame()
         dimmed, = self.display.output.present.call_args.args
         strip = lamp_strip(FULL_HD, Screen(0), self.k.variant, False, SETTINGS.insets, self.k.lamps)
-        expected, _ = render(FULL_HD, Screen(0), self.k.wall(), self.k.board_data, variant=self.k.variant, strip=strip)
+        expected, _ = render(FULL_HD, Screen(0), self.k.wall(), self.k.board_data, variant=self.k.variant,
+                             insets=SETTINGS.insets, strip=strip)
         self.assertIsNone(ImageChops.difference(bright, expected).getbbox())
         self.assertIsNotNone(ImageChops.difference(bright, dimmed).getbbox())
+
+    def test_strip_respects_insets_on_headless_lan_board_portrait_hdmi_and_live_repaint(self):
+        def check_frame(image, strip_on_top):
+            self.assertEqual(image.getbbox(), (12, 7, image.width, image.height - 23))
+            art, states = self.k.lamps
+            width = image.width - 12  # The right edge explicitly overrides the global inset to zero.
+            height = round(width / art.ratio)
+            y = 7 if strip_on_top else image.height - 23 - height
+            palette = DARK if strip_on_top else LIGHT
+            expected = art.draw((width, height), palette.paper, palette.ink, states)
+            self.assertEqual(image.crop((12, y, image.width, y + height)).tobytes(), expected.tobytes())
+
+        self.k.handle(("floorplan", "/floorplan/wood", b"100", NOW, self.at))
+        check_frame(self.frame(), strip_on_top=False)
+        self.k.next_variant["board"] = 1
+        self.display.output = Mock(size=(480, 800))
+        check_frame(self.frame(), strip_on_top=True)
+        physical, = self.display.output.present.call_args.args
+        check_frame(physical, strip_on_top=True)
+
+        self.k.handle(("floorplan", "/floorplan/wood", b"purple", NOW, self.at))
+        check_frame(self.frame(), strip_on_top=True)
+        self.display.output.present_strip.assert_called_once()
+        band, position = self.display.output.present_strip.call_args.args
+        self.assertEqual(position, (12, 7))
+        updated = physical.copy()
+        updated.paste(band, position)
+        check_frame(updated, strip_on_top=True)
 
     def test_headless_start_portrait_disconnect_and_sleep_keep_generating_public_pages(self):
         self.k.set_board_rows("opportunities", [(f"Volunteer task {n}", "5 pts") for n in range(32)])

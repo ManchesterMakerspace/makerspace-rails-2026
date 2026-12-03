@@ -14,6 +14,8 @@ from pymongo.errors import OperationFailure
 
 LOCAL_SYSLOG = Path("/dev/log")
 HDMI_CABLE_LOG = logging.getLogger("welcomepi.display.cable")
+FLOORPLAN_SUBSCRIPTION_LOG = logging.getLogger("welcomepi.inputs.floorplan_subscription")
+FLOORPLAN_MESSAGE_LOG = logging.getLogger("welcomepi.occupancy.message")
 
 
 def driver_detail(error):
@@ -88,6 +90,10 @@ def kiosk_logging(settings):
     sink.setFormatter(formatter)
     queue = SimpleQueue()
     handler = QueueHandler(queue)
+    stderr_loggers = (HDMI_CABLE_LOG, FLOORPLAN_SUBSCRIPTION_LOG, FLOORPLAN_MESSAGE_LOG)
+    if sink is not stderr:
+        # Rejected sensor payloads belong on the Pi's stderr only.
+        handler.addFilter(lambda record: record.name != FLOORPLAN_MESSAGE_LOG.name)
     listener = QueueListener(queue, sink)
     root = logging.getLogger()
     old_handlers, old_level, old_raise = root.handlers[:], root.level, logging.raiseExceptions
@@ -104,12 +110,14 @@ def kiosk_logging(settings):
     listener.start()
     if sink is not stderr:
         stderr.setFormatter(formatter)
-        HDMI_CABLE_LOG.addHandler(stderr)
+        for logger in stderr_loggers:
+            logger.addHandler(stderr)
     try:
         yield
     finally:
         if sink is not stderr:
-            HDMI_CABLE_LOG.removeHandler(stderr)
+            for logger in stderr_loggers:
+                logger.removeHandler(stderr)
             stderr.close()
         root.handlers[:] = old_handlers
         root.setLevel(old_level)

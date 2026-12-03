@@ -11,6 +11,9 @@ on `/stats.html`. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
 state. An initial artwork failure leaves the other kiosk functions available.
 The service logs reload errors and retains the last working strip.
+Floorplan subscription failures identify the affected MQTT filters on stderr
+and in syslog. For messages with an unknown shop or an unparsable payload,
+stderr includes the reason, topic and payload.
 [Workshop occupancy lamps](../tools/WelcomePi/README.md#workshop-occupancy-lamps)
 
 The `welcomepi.service` process also listens on all IPv4 interfaces on TCP port 8080.
@@ -42,7 +45,8 @@ control the display. Database access is read-only. The optional Slack credential
 reads the current Ledger avatar into RAM.
 
 The kiosk lays out every page within the configured `WELCOMEPI_INSET` margins,
-with individual edge overrides for monitor overscan. `WELCOMEPI_FONT_STROKE`
+with individual edge overrides for monitor overscan. The LAN image uses the same
+pixel margins for the board and its occupancy strip, including when HDMI is disconnected. `WELCOMEPI_FONT_STROKE`
 adds weight to text on every page. [Display adjustments](../tools/WelcomePi/README.md#adjust-overscan-and-text-weight)
 
 The service starts on the public board. It seeds a rolling 16-hour arrival

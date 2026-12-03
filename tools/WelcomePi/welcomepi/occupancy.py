@@ -10,6 +10,8 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageChops, ImageColor, ImageOps
 
+from .logs import FLOORPLAN_MESSAGE_LOG
+
 
 DEFAULT_SVG = Path(__file__).with_name("shop_indicators_strip_named.svg")
 SVG = "{http://www.w3.org/2000/svg}"
@@ -162,17 +164,22 @@ class Occupancy:
                       for tile in art.tiles}
         self.art = art
 
-    def receive(self, topic, value, when, at):
+    def receive(self, topic, payload, when, at):
         self.last_receipt = when
-        topic = topic.casefold()
+        folded_topic = topic.casefold()
         for tile in self.art.tiles if self.art else ():
-            if any(name.casefold() in topic for name in tile.names):
+            if any(name.casefold() in folded_topic for name in tile.names):
                 lamp = self.lamps[tile.names[0].casefold()]
                 lamp.seen, lamp.tick = when, at
+                value = appearance(payload)
                 if value is not None:
                     lamp.color, lamp.opacity = value
                     return True
+                reason = "unparsable payload"
                 break
+        else:
+            reason = "no matching shop name or alias" if self.art else "no workshop artwork loaded"
+        FLOORPLAN_MESSAGE_LOG.warning("Ignored floorplan message (%s): topic=%r payload=%r", reason, topic, payload)
         return False
 
     def decay(self, at):
