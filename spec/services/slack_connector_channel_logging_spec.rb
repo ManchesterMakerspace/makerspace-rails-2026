@@ -22,8 +22,8 @@ RSpec.describe 'Slack channel error logging' do
       sdk_client.send(:connection).builder.adapter(:test, stubs)
       sdk_client
     end
-    # The diagnostic must not call Slack to report Slack's own failure.
-    expect(connector).not_to receive(:send_slack_message)
+    allow(connector).to receive(:logs_channel).and_return('portal-logs')
+    allow(connector).to receive(:send_slack_message)
   end
 
   def reject_request(operation, method: :post, error: 'channel_not_found')
@@ -33,6 +33,12 @@ RSpec.describe 'Slack channel error logging' do
       [200, { 'Content-Type' => 'application/json' }, { ok: false, error: error, token: 'response-secret' }.to_json]
     end
     requests
+  end
+
+  def list_channels(channels)
+    stubs.post('/api/conversations.list') do
+      [200, { 'Content-Type' => 'application/json' }, { ok: true, channels: channels }.to_json]
+    end
   end
 
   [nil, 'general', '#general', 'C12345678'].each do |channel|
@@ -48,6 +54,9 @@ RSpec.describe 'Slack channel error logging' do
       expect(Rails.logger).not_to have_received(:error).with(a_string_including('private message'))
       expect(Rails.logger).not_to have_received(:error).with(a_string_including('response-secret'))
       expect(Rails.logger).not_to have_received(:error).with(a_string_including('test-secret'))
+      expect(connector).to have_received(:send_slack_message).once.with(
+        a_string_including('"operation":"chat.postMessage"', "\"channel\":#{channel.to_json}"), 'portal-logs'
+      )
     end
   end
 
@@ -66,12 +75,62 @@ RSpec.describe 'Slack channel error logging' do
     end.to output(a_string_including('"channel":"C12345678"', '"operation":"chat.delete"')).to_stderr
   end
 
-  it 'covers generated edit endpoints and retains their error behavior' do
-    reject_request('chat.update')
+  describe 'checkout announcement edits' do
+    before do
+      allow(Rails.env).to receive(:test?).and_return(false)
+      allow(connector).to receive(:send_slack_message).and_call_original
+    end
+
+    [
+      ['the SDK cannot resolve the channel', [], Slack::Web::Api::Errors::SlackError],
+      ['Slack rejects the resolved channel ID', [{ id: 'C12345678', name: 'wood-shop' }], Slack::Web::Api::Errors::ChannelNotFound]
+    ].each do |scenario, channels, error_class|
+      it "posts the original channel name to the configured logs channel when #{scenario}" do
+        list_channels(channels)
+        edits = reject_request('chat.update')
+        posts = []
+        stubs.post('/api/chat.postMessage') do |env|
+          posts << Faraday::Utils.parse_nested_query(env.body)
+          [200, { 'Content-Type' => 'application/json' }, { ok: true }.to_json]
+        end
+
+        expect do
+          expect { connector.update_slack_message('#wood-shop', '123.456', 'Private checkout details') }
+            .to raise_error(error_class, 'channel_not_found') { |error| expect(error).to be_instance_of(error_class) }
+        end.to output(a_string_including('"channel":"#wood-shop"')).to_stderr
+
+        expect(posts).to contain_exactly(hash_including('channel' => 'portal-logs',
+          'text' => a_string_including('channel_not_found', '"operation":"chat.update"', '"channel":"#wood-shop"')))
+        expect(posts.first.fetch('text')).not_to match(/Private checkout details|response-secret|test-secret/)
+        expect(edits.map { |edit| edit.fetch('channel') }).to eq(channels.map { |channel| channel.fetch(:id) })
+      end
+    end
+
+    it 'retains the edit error and stops reporting if the logs channel also rejects the post' do
+      list_channels([{ id: 'C12345678', name: 'wood-shop' }])
+      reject_request('chat.update')
+      posts = reject_request('chat.postMessage')
+
+      expect do
+        expect { connector.update_slack_message('#wood-shop', '123.456', 'Changed') }
+          .to raise_error(Slack::Web::Api::Errors::ChannelNotFound) { |error|
+            expect(error.response.env.url.path).to eq('/api/chat.update')
+          }
+      end.to output(a_string_including('"channel":"#wood-shop"', '"channel":"portal-logs"')).to_stderr
+      expect(posts.map { |post| post.fetch('channel') }).to eq(%w[portal-logs portal-logs])
+      expect(connector).to have_received(:send_slack_message).once
+    end
+  end
+
+  it 'reports SDK name resolution failures for other channel operations' do
+    list_channels([])
     expect do
-      expect { client.chat_update(channel: 'C12345678', ts: '123.456', text: 'Changed') }
-        .to raise_error(Slack::Web::Api::Errors::ChannelNotFound)
-    end.to output(a_string_including('"channel":"C12345678"', '"operation":"chat.update"')).to_stderr
+      expect { client.chat_delete(channel: '#old-shop', ts: '123.456') }
+        .to raise_error(Slack::Web::Api::Errors::SlackError, 'channel_not_found')
+    end.to output(a_string_including('"channel":"#old-shop"')).to_stderr
+    expect(connector).to have_received(:send_slack_message).once.with(
+      a_string_including('"channel":"#old-shop"'), 'portal-logs'
+    )
   end
 
   it 'covers the admin client and channel ID arrays' do
@@ -101,6 +160,31 @@ RSpec.describe 'Slack channel error logging' do
     end.to output(a_string_including('"channel":"test_channel"', '"mode":"test"')).to_stderr
     expect(requests.map { |body| body.fetch('channel') }).to eq(%w[test_channel test_channel])
     expect(Rails.logger).to have_received(:error).with(a_string_including('"channel":"test_channel"')).twice
+    expect(connector).not_to have_received(:send_slack_message)
+  end
+
+  it 'sends one alert after both attempts to post to a channel fail' do
+    requests = reject_request('chat.postMessage')
+    expect do
+      expect { connector.post_slack_message('Private body', '#shop-alerts') }
+        .to raise_error(Slack::Web::Api::Errors::ChannelNotFound)
+    end.to output(a_string_including('"channel":"#shop-alerts"')).to_stderr
+    expect(requests.size).to eq(2)
+    expect(connector).to have_received(:send_slack_message).once.with(
+      a_string_including('"channel":"#shop-alerts"'), 'portal-logs'
+    )
+  end
+
+  it 'lets the lookup report the requested name when conversations.list has no channel argument' do
+    allow(Service::SlackChannelCache).to receive(:fetch).and_return(nil)
+    allow(Honeybadger).to receive(:notify)
+    reject_request('conversations.list')
+    expect do
+      expect(connector.find_channel_id('#wood-shop')).to be_nil
+    end.to output(a_string_including('"channel":null')).to_stderr
+    expect(connector).to have_received(:send_slack_message).once.with(
+      a_string_including('channel="#wood-shop"', 'conversations.list'), 'portal-logs'
+    )
   end
 
   it 'preserves the original exception even when the logger fails' do
@@ -125,5 +209,6 @@ RSpec.describe 'Slack channel error logging' do
     end
     expect(client.chat_postMessage(channel: 'general', text: 'Hello').ts).to eq('123.456')
     expect(Rails.logger).not_to have_received(:error)
+    expect(connector).not_to have_received(:send_slack_message)
   end
 end

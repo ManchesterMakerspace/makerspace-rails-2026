@@ -447,8 +447,9 @@ Production and test receipts remain separate; do not relabel old deliveries.
 Every shared-client `ChannelNotFound` response also writes `[SlackChannelNotFound]`
 to stderr and Rails logs with the operation, mode and actual channel argument:
 null, a name, or an ID. APIs using `channel_id`, `channels` or `channel_ids` include
-those fields too. This records attempted requests only; stopped deliveries make
-no request and therefore have no new channel-error log.
+those fields too. The configured Slack Logs Channel receives the attempted
+destination and operation for a rejected delivery. If that channel is also
+unreachable, use the local diagnostic. Stopped deliveries make no Slack request.
 For `missing_scope` or `invalid_auth`, correct the Slack app/token configuration.
 For invalid blocks, inspect the validation details before retrying. After correcting
 a **known rejection** (no outstanding send marker), run
