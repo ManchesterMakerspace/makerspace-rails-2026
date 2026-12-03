@@ -18,7 +18,6 @@ module Service
 
         resolved[field.to_s] = { id: channel_id, name: name }
       rescue Slack::Web::Api::Errors::SlackError => error
-        bot_channel_not_found = error if error.is_a?(Slack::Web::Api::Errors::ChannelNotFound)
         Rails.logger.warn(
           "[SlackChannelAssignment] resolution failed field=#{field} " \
           "channel=#{name.inspect} error=#{error.class}"
@@ -38,7 +37,7 @@ module Service
           on_channel_not_found: ->(error) { bot_channel_not_found = error }
         )
       rescue Slack::Web::Api::Errors::SlackError => error
-        bot_channel_not_found = error if error.is_a?(Slack::Web::Api::Errors::ChannelNotFound)
+        bot_channel_not_found = error if Service::SlackConnector.channel_not_found?(error)
         Rails.logger.warn(
           "[SlackChannelAssignment] bot channel resolution failed " \
           "channel=#{channel_name.inspect} error=#{error.class}; retrying with admin token"
@@ -49,22 +48,21 @@ module Service
       return channel_id if channel_id.present?
 
       admin_channel_id = begin
-        find_channel_id_with_admin(channel_name)
-      rescue Slack::Web::Api::Errors::ChannelNotFound
-        raise
-      rescue
+        Service::SlackConnector.without_channel_error_alerts { find_channel_id_with_admin(channel_name) }
+      rescue => error
+        if Service::SlackConnector.channel_not_found?(error)
+          operation = Service::SlackChannelCache.channel_id?(channel_name) ?
+            'conversations.info admin channel resolution' : 'conversations.list admin channel resolution'
+          Service::SlackConnector.report_channel_not_found(channel_name, error, operation: operation)
+          return nil
+        end
+
         report_deferred_channel_not_found(channel_name, bot_channel_not_found)
         raise
       end
       return admin_channel_id if admin_channel_id.present?
 
       report_deferred_channel_not_found(channel_name, bot_channel_not_found)
-      nil
-    rescue Slack::Web::Api::Errors::ChannelNotFound => error
-      operation = Service::SlackChannelCache.channel_id?(channel_name) ?
-        'conversations.info admin channel resolution' :
-        'conversations.list admin channel resolution'
-      Service::SlackConnector.report_channel_not_found(channel_name, error, operation: operation)
       nil
     end
 
