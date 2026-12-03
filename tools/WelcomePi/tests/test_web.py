@@ -250,7 +250,7 @@ class PublicFrames(unittest.TestCase):
             expected = art.draw((width, height), palette.paper, palette.ink, states)
             self.assertEqual(image.crop((12, y, image.width, y + height)).tobytes(), expected.tobytes())
 
-        self.k.handle(("floorplan", "/floorplan/wood", ("green", 100), NOW, self.at))
+        self.k.handle(("floorplan", "/floorplan/wood", b"100", NOW, self.at))
         check_frame(self.frame(), strip_on_top=False)
         self.k.next_variant["board"] = 1
         self.display.output = Mock(size=(480, 800))
@@ -258,7 +258,7 @@ class PublicFrames(unittest.TestCase):
         physical, = self.display.output.present.call_args.args
         check_frame(physical, strip_on_top=True)
 
-        self.k.handle(("floorplan", "/floorplan/wood", ("purple", 100), NOW, self.at))
+        self.k.handle(("floorplan", "/floorplan/wood", b"purple", NOW, self.at))
         check_frame(self.frame(), strip_on_top=True)
         self.display.output.present_strip.assert_called_once()
         band, position = self.display.output.present_strip.call_args.args
