@@ -5,6 +5,9 @@ import math
 import os
 import re
 import socket
+from pathlib import Path
+
+from .occupancy import DEFAULT_SVG
 
 
 HDMI_CONNECTORS = {"auto": None, "0": "HDMI-A-1", "1": "HDMI-A-2"}
@@ -30,6 +33,21 @@ def pixels(env, key, default=0):
     if not (value.isascii() and value.isdecimal()):
         raise ValueError(f"{key} must be a nonnegative whole number of pixels")
     return int(value)
+
+
+def floorplan_filters(value):
+    filters = []
+    for topic in value.split(","):
+        root = topic.strip().removeprefix("/").removesuffix("/")
+        if not root:
+            continue
+        levels = root.split("/")
+        if (any("+" in level and level != "+" for level in levels) or
+                "#" in "/".join(levels[:-1]) or ("#" in levels[-1] and levels[-1] != "#") or "\0" in root):
+            raise ValueError("Invalid MQTT filter in FLOORPLAN_TOPICS")
+        subtree = root if levels[-1] == "#" else root + "/#"
+        filters.extend((subtree, "/" + subtree))
+    return tuple(dict.fromkeys(filters))
 
 
 def parse_location_patterns(value):
@@ -76,6 +94,9 @@ class Settings:
     opportunity_min_points: float = 1.0
     idle_display: str = "black"
     information_refresh_seconds: int = 300
+    floorplan_topics: tuple = ("floorplan/#", "/floorplan/#")
+    floorplan_svg_path: Path = DEFAULT_SVG
+    floorplan_decay_interval_seconds: int = 60
 
     def welcomes_location(self, location):
         return self.location_patterns is None or any(pattern.search(location) for pattern in self.location_patterns)
@@ -146,5 +167,9 @@ class Settings:
                    dim_after_minutes=positive_interval(env, "WELCOMEPI_DIM_AFTER_MINUTES", 15, "minutes"),
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    opportunity_min_points=minimum, idle_display=idle_display,
+                   floorplan_topics=floorplan_filters(env.get("FLOORPLAN_TOPICS", "floorplan/#")),
+                   floorplan_svg_path=Path(env.get("FLOORPLAN_SVG_PATH") or DEFAULT_SVG),
+                   floorplan_decay_interval_seconds=positive_interval(env, "FLOORPLAN_DECAY_INTERVAL_SECONDS",
+                                                                    60, "seconds"),
                    information_refresh_seconds=positive_interval(env, "WELCOMEPI_INFORMATION_REFRESH_SECONDS",
                                                                  cls.information_refresh_seconds, "seconds"))

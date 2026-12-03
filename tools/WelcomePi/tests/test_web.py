@@ -16,7 +16,7 @@ from PIL import Image, ImageChops
 from welcomepi.app import Kiosk, run
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt
-from welcomepi.render import render
+from welcomepi.render import lamp_strip, render
 from welcomepi.state import Screen, UTC
 from welcomepi.web import BoardServer, WebState, serve
 from welcomepi.web_board import FULL_HD, WebBoard, encode_board
@@ -232,7 +232,8 @@ class PublicFrames(unittest.TestCase):
         self.k.set_board_rows("leaders", [("Public volunteer", "2")])
         bright = self.frame()
         dimmed, = self.display.output.present.call_args.args
-        expected, _ = render(FULL_HD, Screen(0), self.k.wall(), self.k.board_data, variant=self.k.variant)
+        strip = lamp_strip(FULL_HD, Screen(0), self.k.variant, False, SETTINGS.insets, self.k.lamps)
+        expected, _ = render(FULL_HD, Screen(0), self.k.wall(), self.k.board_data, variant=self.k.variant, strip=strip)
         self.assertIsNone(ImageChops.difference(bright, expected).getbbox())
         self.assertIsNotNone(ImageChops.difference(bright, dimmed).getbbox())
 

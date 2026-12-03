@@ -32,6 +32,9 @@ job to check the release bytes a second time. Both are workflow-local.
 | `MQTT_CAFILE` | No | Optional path on the Pi to a readable PEM CA bundle for verifying the MQTT broker. Unset or empty uses system trust. Used only when MQTT TLS is enabled. |
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | Password | Optional credentials for the broker's subscribe-only kiosk account. |
 | `MQTT_CLIENT_ID` | No | Defaults to `welcomepi-<hostname>`. Use a unique ID for each running kiosk. |
+| `FLOORPLAN_TOPICS` | No | Comma-separated MQTT roots or subtree filters. Defaults to `floorplan/#`. Each root includes its descendants and both leading-slash spellings. An empty list disables floorplan subscriptions. |
+| `FLOORPLAN_DECAY_INTERVAL_SECONDS` | No | Positive whole seconds between lamp decay checks, default 60. After 60 seconds without a matching receipt, each check subtracts 30 percentage points. |
+| `FLOORPLAN_SVG_PATH` | No | Optional readable local artwork file. Unset or empty uses the bundled workshop strip. Reload edited artwork with `sudo systemctl reload welcomepi`. Restart the service after changing environment settings. |
 | `WELCOMEPI_LOCATION_PATTERNS` | No | Optional JSON array of case-insensitive regular expressions. A fresh MQTT arrival can trigger a welcome if any expression matches anywhere in its document location (`where`, then `reader`, then the literal `blank:` even when the activity topic identifies a sending reader). Unset allows all locations. An empty array `[]` disables door welcomes. Any fresh check-in still dismisses an open information card. Local fob taps work independently. |
 | `WELCOMEPI_I2C_BUS` | No | Linux I²C adapter to probe for a PN532 when present. Defaults to `/dev/i2c-1`. |
 | `WELCOMEPI_I2C_ADDRESSES` | No | Comma-separated 7-bit addresses in probe order. Defaults to the standard `0x24`. Set additional addresses only for a known mapping. |

@@ -87,7 +87,7 @@ class Publication(unittest.TestCase):
         self.publisher("publish", original["sha256"])
         self.assertEqual(self.remote("rev-parse", channel), initial)
 
-        write_tree(self.tool, {"welcomepi/first.py": b"new code"})
+        write_tree(self.tool, {"welcomepi/shop_indicators_strip_named.svg": b"<svg/>"})
         intermediate = self.commit()
         outdated = self.inspect()
         write_tree(self.tool, {"requirements.txt": b"new requirement"})
@@ -217,6 +217,14 @@ class PiUpdates(unittest.TestCase):
         with patch.object(update, "write_file") as write:
             self.pi.poll()
             write.assert_not_called()
+
+    def test_enrollment_includes_installed_svg_in_the_baseline(self):
+        app = self.app.parent / "kiosk-with-lamps"
+        artwork = "welcomepi/shop_indicators_strip_named.svg"
+        write_tree(app, {**BASE, artwork: b"<svg/>", ".venv/bin/python": b"interpreter"})
+        install = update.Installation(app, self.app.parent / "run", self.host, self.feed)
+        install.enroll()
+        self.assertEqual((install.active_release(install.current) / artwork).read_bytes(), b"<svg/>")
 
     def test_app_only_restarts_once_reuses_venv_and_removes_old_modules(self):
         first = {**BASE, "welcomepi/temporary.py": b"# extra"}

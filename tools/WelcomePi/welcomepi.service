@@ -9,6 +9,7 @@ Group=welcomepi
 SupplementaryGroups=video dialout i2c
 WorkingDirectory=/opt/welcomepi
 EnvironmentFile=/etc/welcomepi.env
+ExecReload=/bin/kill -HUP $MAINPID
 ExecStart=/opt/welcomepi/.venv/bin/python -B -m welcomepi
 Restart=on-failure
 RestartSec=5

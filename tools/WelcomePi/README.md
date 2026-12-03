@@ -72,7 +72,7 @@ Select **Raspberry Pi OS Lite (32-bit)** for Trixie or **Legacy Lite (32-bit)** 
 sudo apt update
 sudo apt install python3-venv python3-kms++ kms++-utils python3-pil python3-pymongo \
   python3-dnspython python3-paho-mqtt python3-qrcode python3-serial python3-usb1 \
-  libusb-1.0-0 i2c-tools ca-certificates fonts-dejavu-core tzdata
+  libusb-1.0-0 i2c-tools ca-certificates fonts-dejavu-core librsvg2-bin tzdata
 sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin welcomepi
 sudo install -d /opt/welcomepi
 sudo cp -R welcomepi requirements.txt /opt/welcomepi/
@@ -152,6 +152,14 @@ The Pi keeps one compressed image in RAM. The public board continues paging and 
 
 The MQTT rows show when messages reached this process, including retained or malformed deliveries. The topic table lists the latest receipt on each subscribed Mongo collection/operation topic seen since startup. It contains timestamps and topic names only. Times are shown in Eastern time. If the viewer is unreachable, check `sudo journalctl -b -t welcomepi` for a port conflict. The daemon keeps the kiosk running and retries the listener after 30 seconds.
 
+## Workshop occupancy lamps
+
+The strip opposite the title bar shows current sensor readings on the public board and the six public information screens. Inactive workshops use the page's primary text color. Active workshops show the artwork's original colors over a sensor-selected background. Green intensity follows a numeric reading. After 60 seconds of silence, the lamp fades by 30 percentage points per check. Member greetings, agendas and details use the full screen. The public board shows the latest values when it returns. The LAN board includes the lamps throughout and its browser viewer refreshes every three minutes.
+
+On `/stats.html`, **Workshop occupancy** shows the background color, opacity and last receipt in Eastern time for each shop. **Never** means the kiosk has received no matching message since startup or since the shop was added. Compare **Last floorplan message received** with the shop's timestamp to check the subscription and name match. [Topics, aliases and payloads](MQTT.MD#what-crosses-the-broker)
+
+The bundled artwork is `welcomepi/shop_indicators_strip_named.svg`. For local edits, copy it to a persistent file readable by the service account and set `FLOORPLAN_SVG_PATH` in `/etc/welcomepi.env`. Restart once after changing settings. Keep one labeled child group per tile inside the main group. Each label begins with the main name, followed by any aliases separated by `|`. Each tile has a white rounded background rectangle. After editing the SVG, run `sudo systemctl reload welcomepi`. If a reload fails, the previous drawing stays visible. Read `journalctl -t welcomepi` for the cause.
+
 ## Operation
 
 - A fresh check-in with a name from a matching door can display the recorded first name immediately in the largest type that fits. A name-only welcome stays public until the kiosk receives the scanned card’s UID, for example in a fuller record of the same tap. The member can also tap their own active fob on the kiosk reader. An open private details screen keeps priority over a name-only arrival.
@@ -208,6 +216,8 @@ If the Pi also runs the Raspberry Pi OS desktop, open a terminal as the desktop 
 ## Verification
 
 Run from this directory on a development machine with Python 3.11 or newer. The suite uses synthetic documents, a fake clock, a memory-backed display, and the publisher's wire format. To exercise the queries against a **disposable local MongoDB**, set `WELCOMEPI_TEST_MONGO_PORT` to its loopback port. Each test creates and removes only its randomly named test databases.
+
+The occupancy tests render the bundled artwork. Install `rsvg-convert` on the test machine's PATH (`librsvg2-bin` on Debian).
 
 ```sh
 python3 -m venv .venv
