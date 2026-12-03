@@ -11,6 +11,8 @@ class Admin::SystemConfigsController < AdminController
     SystemConfig::SIGNUP_LOCKOUT_ENABLED,
     SystemConfig::FOB_REMINDER_ENABLED,
     SystemConfig::SIGNUP_REMINDER_ENABLED,
+    SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED,
+    SystemConfig::WEEKLY_USAGE_REPORT_ENABLED,
   ].freeze
 
   # Keys that can be updated as plain string values
@@ -24,6 +26,7 @@ class Admin::SystemConfigsController < AdminController
     'slack_channel_logs',
     'slack_channel_tickets',
     'slack_channel_new_members',
+    'slack_channel_membership',
     'slack_channel_upcoming_events',
     'volunteer_pending_slack_channel',
     # Volunteer settings
@@ -64,6 +67,8 @@ class Admin::SystemConfigsController < AdminController
       signup_lockout_enabled:         SystemConfig.enabled?(SystemConfig::SIGNUP_LOCKOUT_ENABLED),
       fob_reminder_enabled:           SystemConfig.enabled?(SystemConfig::FOB_REMINDER_ENABLED),
       signup_reminder_enabled:        SystemConfig.enabled?(SystemConfig::SIGNUP_REMINDER_ENABLED),
+      weekly_membership_report_enabled: SystemConfig.enabled?(SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED),
+      weekly_usage_report_enabled:      SystemConfig.enabled?(SystemConfig::WEEKLY_USAGE_REPORT_ENABLED),
     }
 
     jobs = SystemConfig::JOB_KEYS.map do |job_key, task_name|
@@ -85,6 +90,7 @@ class Admin::SystemConfigsController < AdminController
       slack_channel_logs:               SystemConfig.get('slack_channel_logs')               || 'interface-logs',
       slack_channel_new_members:        SystemConfig.get('slack_channel_new_members')        || 'new_members',
       volunteer_pending_slack_channel:  SystemConfig.get('volunteer_pending_slack_channel')  || 'general',
+      slack_channel_membership:         Service::SlackConnector.membership_channel,
       channel_cache:                     Service::SlackChannelCache.status,
     }
 
@@ -251,6 +257,10 @@ class Admin::SystemConfigsController < AdminController
       CheckoutRequestDigestJob.perform_later
     when 'rental_vacating_check'
       RentalVacatingCheckJob.perform_later
+    when 'weekly_membership_report'
+      WeeklyMembershipReportJob.perform_later
+    when 'weekly_usage_report'
+      WeeklyUsageReportJob.perform_later
     end
 
     render json: { message: "#{job_key} enqueued successfully" }, status: :ok

@@ -41,6 +41,13 @@ and in the future. Expiration is therefore independent of `status`:
 only where full activation, rather than general membership eligibility, is
 required.
 
+The [weekly membership report](jobs-tasks-services.MD#weekly-membership-report)
+lists upcoming renewals, in the open membership channel, for `activeMember` and
+`pending` only. Its staff-only list of recently expired memberships includes every
+status except `revoked` and `suspended`, because a lapsed member can still be
+`activeMember` or `pending` (expiration changes no status) or have been set to
+`inactive` or `nonMember`. It changes no status.
+
 The [WelcomePi entrance display](../tools/WelcomePi/README.md) applies this
 condition and requires a unique active card linked to an unmerged member.
 Expiration, card invalidation, and membership changes clear an ineligible

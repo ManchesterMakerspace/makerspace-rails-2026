@@ -23,6 +23,7 @@ RSpec.describe 'System configuration', type: :request do
           flags: { type: :object }, jobs: { type: :array, items: { type: :object } },
           slack: { type: :object, required: %w[slack_channel_rm slack_channel_admin slack_channel_tickets], properties: {
             slack_channel_upcoming_events: { type: :string, default: 'upcoming-events', description: 'Eventbrite announcement channel. Unset or blank uses upcoming-events. Existing messages retain their saved channel.' },
+            slack_channel_membership: { type: :string, default: 'membership', description: 'Open channel for the weekly renewal list (names and dates only). Unset or blank uses membership.' },
             slack_channel_rm: { type: :string, default: 'resource_managers', description: 'Resource Managers channel. Unset or blank values use resource_managers. Membership and billing notices use slack_channel_admin instead.' },
             slack_channel_admin: { type: :string, default: 'members_relations', description: 'Members Relations channel, stored under the legacy slack_channel_admin key. Unset or blank values use members_relations.' },
             slack_channel_tickets: { type: :string, description: 'Effective ticket announcement channel. Saved override (including blank) takes precedence over SLACK_TICKETS_CHANNEL; no default channel. Blank disables central publication.' }
@@ -44,7 +45,7 @@ RSpec.describe 'System configuration', type: :request do
           run_test! do |response|
             expect(JSON.parse(response.body).fetch('slack')).to include(
               'slack_channel_rm' => 'resource_managers', 'slack_channel_admin' => 'members_relations',
-              'slack_channel_upcoming_events' => 'upcoming-events')
+              'slack_channel_upcoming_events' => 'upcoming-events', 'slack_channel_membership' => 'membership')
           end
         end
         context 'reservation announcement job' do
@@ -87,6 +88,13 @@ RSpec.describe 'System configuration', type: :request do
         context 'with a configured cap' do
           before { SystemConfig.set('ticket_open_limit', '12') }
           run_test! { |response| expect(JSON.parse(response.body).dig('security', 'ticket_open_limit')).to eq(12) }
+        end
+        context 'weekly membership report' do
+          run_test! do |response|
+            body = JSON.parse(response.body)
+            expect(body.fetch('flags')).to include('weekly_membership_report_enabled' => false, 'weekly_usage_report_enabled' => false)
+            expect(body.fetch('jobs').map { |job| job['key'] }).to include('weekly_membership_report', 'weekly_usage_report')
+          end
         end
         context 'member reminder settings' do
           run_test! do |response|
@@ -138,6 +146,11 @@ RSpec.describe 'System configuration', type: :request do
           run_test! do |response|
             expect(JSON.parse(response.body)).to include('key' => 'slack_channel_upcoming_events', 'value' => '#classes')
           end
+        end
+        context 'membership channel for the weekly renewal list' do
+          let(:setting) { { key: 'slack_channel_membership', value: 'C0123456789' } }
+          before { allow(Service::SlackChannelCache).to receive(:lookup) }
+          run_test! { expect(Service::SlackConnector.membership_channel).to eq('C0123456789') }
         end
         context 'open ticket limit' do
           run_test! do |response|

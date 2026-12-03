@@ -275,5 +275,25 @@ RSpec.describe Admin::SystemConfigsController, type: :controller do
       expect(response).to have_http_status(200)
       expect(MembershipExpirationNoticeJob).to have_received(:perform_later)
     end
+
+    it "enqueues the weekly usage report without the Wednesday guard" do
+      allow(WeeklyUsageReportJob).to receive(:perform_later)
+
+      post :run_job, params: { key: "weekly_usage_report" }, format: :json
+
+      expect(response).to have_http_status(200)
+      expect(WeeklyUsageReportJob).to have_received(:perform_later).with(no_args)
+    end
+
+    it "enqueues the weekly membership report without the Saturday guard" do
+      allow(WeeklyMembershipReportJob).to receive(:perform_later)
+
+      post :run_job,
+           params: { key: "weekly_membership_report" },
+           format: :json
+
+      expect(response).to have_http_status(200)
+      expect(WeeklyMembershipReportJob).to have_received(:perform_later).with(no_args)
+    end
   end
 end

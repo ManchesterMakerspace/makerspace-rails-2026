@@ -610,6 +610,11 @@ module Service
       SystemConfig.get('slack_channel_admin').presence || 'members_relations'
     end
 
+    # The open channel members read; the weekly renewal list posts there.
+    def self.membership_channel
+      SystemConfig.get('slack_channel_membership').presence || 'membership'
+    end
+
     def self.resource_managers_channel
       SystemConfig.get('slack_channel_rm').presence || 'resource_managers'
     end

@@ -679,6 +679,77 @@ job wrapper records `job_status_<admin key>` with a completion time and
 | `checkout_request_reminder` | `checkout_request_reminder` | Use `RAILS_ENV=production bundle exec rails runner 'CheckoutRequestReminderJob.perform_now'`. | Posts grouped reminders to the configured Resource Managers Slack channel (`slack_channel_rm`, default `resource_managers`) for requests open 5, 10 and 15 days. Each request records its own delivery history. Five days after its third reminder, the job automatically declines an outstanding request, records the decision and DMs the requester. It updates existing posts as requests close and retries interrupted sends and edits. |
 | `checkout_request_digest` | `checkout_request_digest` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'CheckoutRequestDigestJob.perform_now'`. | Sends each resource manager and assigned approver one Slack DM rolling up every open checkout request they can act on, grouped by requester with each tool, its shop, and its age in calendar days. A recipient is messaged only when there is a request new since their last digest, or an open request that is exactly 5, 10, 15, ... days old, and at most once a day; nothing is sent otherwise. Not sent to a requester about their own request, or to members without a linked Slack account or with suppressed notifications. Redis keys (`checkout_request_digest:MEMBER_ID:DATE`, `checkout_request_digest_last:MEMBER_ID`) prevent duplicates and track the last digest, and `checkout_request_digest_message:MEMBER_ID` remembers the last digest's Slack message so the next digest can edit it into a "replaced" stub; the daily key is released after a failed send. Individual failures are reported without stopping the run. Also posts one daily list to Members Relations of open requests nobody would receive a digest for, until someone is assigned. |
 | `rental_vacating_check` | `rental_vacating_check` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'RentalVacatingCheckJob.perform_now'`. | Reminds staff, in one Members Relations post, about rentals still `vacating` after their end date and rentals a member says they have vacated (`awaiting_verification`). It never changes a rental and posts nothing when none are waiting. Records its run status. |
+| `weekly_membership_report` | `weekly_membership_report` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'WeeklyMembershipReportJob.perform_now'` (any day), or add `(scheduled: true)` for the Saturday-only form. | Posts the [weekly membership report](#weekly-membership-report) to the membership and Members Relations channels, only while `weekly_membership_report_enabled` is on (off by default). Run now posts on any day but also needs the switch. Records its run status, except for a scheduled run on a day other than Saturday, which does nothing. |
+| `weekly_usage_report` | `weekly_usage_report` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'WeeklyUsageReportJob.perform_now'` (any day), or add `(scheduled: true)` for the Wednesday-only form. | Posts the [weekly usage report](#weekly-usage-report) to the membership channel, only while `weekly_usage_report_enabled` is on (off by default, separate from the membership report's switch). Run now posts on any day but also needs the switch. Records its run status, except for a scheduled run on a day other than Wednesday, which does nothing. |
+
+### Weekly membership report
+
+`WeeklyMembershipReportJob` runs `Service::WeeklyMembershipReport`, which replaces the Slack posts of the old
+AWS Lambda reminder bot. It posts to two channels, sends no DM or email to a member, and changes no record. Turn
+it on with **Weekly membership report** in Portal Settings, Jobs.
+
+| Post | Channel setting (default) | Contents |
+| --- | --- | --- |
+| **Renewal Reminders** | `slack_channel_membership` (`membership`), an open channel | Members and rentals due for renewal: names, rental numbers and dates only. |
+| **Weekly Membership Report** | `slack_channel_admin` (`members_relations`) | Recent expirations, totals and rentals past their expiration. |
+
+The portal bot must be a member of both channels. Each post is built and sent on its own: if one channel refuses
+it (for example `not_in_channel`), the other is still posted, then the run is recorded as failed and the error is
+reported. Running the job again posts both again, including the one that had succeeded.
+
+The scheduled form (`perform_now(scheduled: true)`) does anything only on Saturdays in `America/New_York`; **Run
+now** posts on any day. Both need the switch. Running either twice posts twice.
+
+Each section is left out when empty, and a post with no sections is not sent. Names link to the portal profile
+(`/members/:id`), and the `Landlord Fob` system record is excluded. Organization and shared accounts are
+included, because nothing marks them.
+
+**Renewal Reminders.** Add nothing about billing or status to this post: the channel is open.
+
+1. **Renewals due in the next 14 days**: `activeMember` and `pending` members whose `expirationTime` falls within
+   14 days, with no subscription (their own, or their household's) and no Earned Membership that is not suspended.
+2. **Rental renewals due in the next 14 days**: `active` rentals without a `subscription_id` expiring within 14
+   days. While every rental is billed by subscription this section is normally absent. No rental reminder goes to
+   the member.
+
+**Weekly Membership Report.**
+
+1. **Expired in the last 14 days**: memberships whose `expirationTime` passed within 14 days, whatever the status
+   except `revoked` and `suspended`; soft-deleted accounts are left out. Each is marked `no subscription` or
+   `subscription (check payment)`.
+2. **Totals**: active members, on subscription, and past month gained and lost, exactly as the admin dashboard
+   counts them (`Service::Analytics::Members.summary_counts`); renewing soon (the number of members in the renewal
+   list); and prepaid (active, no subscription of their own, more than 14 days left, which includes household
+   secondaries and Earned Memberships). When those three groups do not add up to the active total, because earned
+   or household-covered memberships expire within 14 days, the remainder is shown on its own line.
+3. **Rentals past expiration**: `active` rentals past their expiration, marked `subscription issue` when they have
+   a `subscription_id`. Vacating and awaiting-verification rentals belong to `RentalVacatingCheckJob` and are not
+   repeated.
+
+A long list is split into several section blocks, and into further messages if one would pass Slack's limits. A
+record that cannot be rendered (for example a rental whose member no longer exists) is left out and reported
+through `Service::ErrorReporter`.
+
+### Weekly usage report
+
+`WeeklyUsageReportJob` runs `Service::WeeklyUsageReport`, which replaces the old "north star" Lambda. It posts one
+message to the membership channel (`slack_channel_membership`, default `membership`, an open channel; the portal
+bot must be a member): "We have had N members actively using the makerspace the past 1 month", followed by a link,
+**View the analytics**, to `/admin/analytics` built from the configured base URL. That page opens only for admins
+and board members, whatever the channel can read. The message holds a count only, never a name, and it sends
+nothing to any member. Turn it on with **Weekly usage report** in Portal Settings, Jobs.
+
+N is the number of check-in names with three or more counted check-ins in the past month (one month before the
+run, not a calendar month). Check-ins come from the `checkins` collection (read directly, never written), grouped
+by `name`. For each name, in time order, the first check-in counts and each later one counts only if it is more
+than 24 hours after the last one that counted, so several door taps in a day are one visit. A check-in's time is
+`timeOf`, else `time`, whether stored in seconds or milliseconds (`CheckinTimeHelper`, as the space-usage page
+does). Names that are not people are left out, ignoring case: `Landlords Fob`, `Landlord's Fob 2` and the
+portal's `Landlord Fob`; so are check-ins without a name. A count of zero is still posted. The old Lambda's Slack
+commands (activity and inactive lists) were not ported.
+
+The scheduled form (`perform_now(scheduled: true)`) does anything only on Wednesdays in `America/New_York`; **Run
+now** posts on any day. Both need the switch. A failed post records a failed run and raises.
 
 ### Triggering through the admin API
 
@@ -717,6 +788,8 @@ values and would use the chosen scheduler's timezone.
 | Daily at 08:00 | `VolunteerEventReminderJob.perform_later` | `RAILS_ENV=production bundle exec rails runner 'VolunteerEventReminderJob.perform_now'` | Sends/retries assigned shop RM review DMs for submitted tasks and dated open events ready for closure, then posts or updates Members Relations Channel reminders after more than five days and retries saved final-outcome updates. The job records success after the scan completes even if individual Slack deliveries fail; inspect error reporting to confirm delivery. Also exposed as `volunteer_event_reminder` in the admin jobs list. |
 | Daily at 09:00 | `MembershipExpirationNoticeJob.perform_later` | `RAILS_ENV=production bundle exec rails runner 'MembershipExpirationNoticeJob.perform_now'` | Runs the membership-expiration-notice workflow described above. |
 | Daily at 09:30 | `MemberReminderJob.perform_later` | `RAILS_ENV=production bundle exec rails runner 'MemberReminderJob.perform_now'` | Runs the member-reminder workflow described above. |
+| Daily at 11:00 UTC | `WeeklyMembershipReportJob.perform_later(scheduled: true)` | `RAILS_ENV=production bundle exec rails runner 'WeeklyMembershipReportJob.perform_now(scheduled: true)'` | Posts the weekly membership report on Saturdays (Eastern) while switched on. Also exposed as `weekly_membership_report` in the admin jobs list. |
+| Daily at 11:00 UTC | `WeeklyUsageReportJob.perform_later(scheduled: true)` | `RAILS_ENV=production bundle exec rails runner 'WeeklyUsageReportJob.perform_now(scheduled: true)'` | Posts the weekly usage report on Wednesdays (Eastern) while switched on. Also exposed as `weekly_usage_report` in the admin jobs list. |
 | Daily at 12:30 UTC | `CheckoutRequestReminderJob.perform_later` | `RAILS_ENV=production bundle exec rails runner 'CheckoutRequestReminderJob.perform_now'` | Runs the checkout-request reminder scan described above. Also exposed as `checkout_request_reminder` in the admin jobs list. |
 | Daily at 14:30 UTC | `CheckoutRequestDigestJob.perform_later` | `RAILS_ENV=production bundle exec rails runner 'CheckoutRequestDigestJob.perform_now'` | Sends the checkout-request approver digests described above. Also exposed as `checkout_request_digest` in the admin jobs list. |
 
@@ -727,6 +800,15 @@ minutes, including the 7-AM Eastern boundary. Its application-timezone guard
 handles daylight saving. This requirement is not evidence that the dashboard
 entry has already been installed; update the recorded production table only
 after configuring the scheduler.
+
+Pending deployment: add `bundle exec rails runner 'WeeklyMembershipReportJob.perform_now(scheduled: true)'`
+daily at 11:00 UTC (7:00 am Eastern during daylight saving time, 6:00 am otherwise). It does anything only on
+Saturdays and only while the **Weekly membership report** switch is on. This is not evidence that the entry has
+been installed; add it to the table below after configuring the scheduler.
+
+Pending deployment: add `bundle exec rails runner 'WeeklyUsageReportJob.perform_now(scheduled: true)'` daily at
+11:00 UTC. It does anything only on Wednesdays and only while the **Weekly usage report** switch is on. Like the
+entry above, it is not installed until it appears in the table below.
 
 Production work is scheduled in the **Heroku Scheduler** add-on of `makerspace-interface-prod`,
 not by Whenever. The dashboard is the source of truth; this table records it as of
@@ -876,6 +958,8 @@ synchronous diagnostic invocation where one is useful.
 | `Service::GoogleDrive.upload_backup` | Do not call alone; use `RAILS_ENV=production bundle exec rake backup`. | Uploads the archive created by the backup task to Google Drive. Calling it directly requires an existing archive filename and does not create a database dump. |
 | `Service::MembershipExpirationNotice.run!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::MembershipExpirationNotice.run!'` | Performs the daily membership-expiration-notice scan and email sends described above. Outside production, it logs each candidate date window and the comma-delimited names (or `nil`) in the expiring-soon and expired lists. Prefer the job if admin-visible status is required. |
 | `Service::MemberReminders.run!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::MemberReminders.run!'` | Performs the fob-reminder and signup-reminder scans and sends the emails and Slack DMs described above, returning the number sent for each (`{ fob: n, signup: n }`); a reminder whose flag is off is skipped. Prefer the job if admin-visible status is required. |
+| `Service::WeeklyMembershipReport.run!` | `RAILS_ENV=production bundle exec rails runner 'Service::WeeklyMembershipReport.run!'` | Builds and posts the [weekly membership report](#weekly-membership-report) to the membership and Members Relations channels and returns the number of messages sent (0 when there is nothing to show). A failed channel does not stop the other; `DeliveryError` is raised afterwards. It ignores the switch and the Saturday guard; prefer the job. Read-only apart from the Slack posts. |
+| `Service::WeeklyUsageReport.run!` | `RAILS_ENV=production bundle exec rails runner 'Service::WeeklyUsageReport.run!'` | Counts the active check-in names and posts the [weekly usage report](#weekly-usage-report) to the membership channel, returning the count. It ignores the switch and the Wednesday guard; prefer the job. Reads `checkins` only. |
 | `Service::MemberSoftDelete.delete!` and `.restore!` | Request-time only (**Delete Account** / **Restore Account** on a member profile: `POST /api/admin/members/:id/soft_delete` and `/restore`); no manual command. | Soft-deletes a duplicate or abandoned account: sets `merged_at`, which hides it from ordinary member queries and frees its email. It refuses a member with an active unexpired membership or live subscription, and one with an open invoice (no settlement date and not refunded, which includes a paid payment held for a fob). It then calls `Service::MemberAccess.full_deprovision(member, alert: false)`, which cancels the subscription, removes the member from Slack (`users.admin.setInactive`) and from the Resources and Transfer Share Drive folders (including a share under `google_previous_email`), turns on `silence_emails` and rotates the session token. If a Slack or Drive removal errors, or was skipped for a member who has that access, the delete stops with HTTP 422 and `manual_removal_required: true`; the admin removes them by hand and repeats the request with `manual_removal_confirmed=true`, which is recorded in the audit entry. On success the status becomes `inactive` (`revoked` and `suspended` are kept) and a `member_soft_deleted` audit entry is written and posted to the logs channel. Restore clears `merged_at` only; it does not change the status or re-provision access. Mail to a soft-deleted member is dropped by `ApplicationMailer` (see `email.MD`). |
 | `Service::MemberAccess.revoke` and `.full_deprovision` | Used by the `member_access:revoke` task, by setting a member's status to `revoked`, and by the soft delete. | `revoke` removes Drive (Resources and Transfer Share, under the current and previous email) and Slack access and returns a status per system; `full_deprovision` also cancels the subscription, turns on `silence_emails` and rotates the session token, and returns the per-step results. A failed removal posts an `@channel` alert to the admin channel unless the caller passes `alert: false` (the soft delete does, because it reports the failure to the admin instead). |
 | `Service::VolunteerApprovalReminder` | Use `RAILS_ENV=production bundle exec rails runner 'VolunteerEventReminderJob.perform_now'`. | Owns pending-approval Slack message content, saved delivery receipts, in-place age updates, final-outcome updates, retirement of rescheduled event reminders, and recovery of failed final updates. Task/event lifecycle methods invoke it after approval, rejection, event closure, or rescheduling; use the job for recurring scans and status tracking. |
