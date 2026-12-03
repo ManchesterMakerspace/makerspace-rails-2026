@@ -1,5 +1,5 @@
 diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspace/members/check-in-activity.md
-index e7dea43..ac13b6a 100644
+index e7dea43..8e7b02e 100644
 --- a/digital-makerspace/members/check-in-activity.md
 +++ b/digital-makerspace/members/check-in-activity.md
 @@ -22,6 +22,26 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
@@ -14,7 +14,7 @@ index e7dea43..ac13b6a 100644
 +
 +**Everyone near the screen can see your personal information if you open it.** While your agenda is on screen, tap your own active fob on the kiosk reader to open your details. Ledger participants see their character sheet and current avatar or rank icon. Other members see the text of kudos they have received, including private messages, followed by their current tool checkouts. Tap once more to clear your details.
 +
-+A different local fob starts its owner's welcome immediately. On the details screen you have 30 seconds before a waiting arrival with a verified fob takes over. A name-only arrival leaves your details on screen. After two minutes without a qualifying scan, the display returns to the five most recently checked-in members from the past 16 hours, lifetime volunteer point leaders, **Volunteer Opportunities**, and the portal QR code. Each member appears once at their latest arrival time, including arrivals at doors that do not open a welcome on this kiosk. After four quiet hours the screen goes dark until the next qualifying scan.
++A different local fob starts its owner's welcome immediately. On the details screen you have 30 seconds before a waiting arrival with a verified fob takes over. A name-only arrival leaves your details on screen. After two minutes without a qualifying scan, the display returns to the five most recently checked-in members from the past 16 hours, lifetime volunteer point leaders, **Volunteer Opportunities**, and the portal QR code. Each member appears once at their latest arrival time, including arrivals at doors that do not open a welcome on this kiosk. The board shows the actual minute for the first two hours. At two hours it starts rounding to the nearest 15 minutes, at four hours to the nearest half hour, and at six hours to the nearest whole hour (for example, **10 AM**). After four quiet hours the screen goes dark until the next qualifying scan.
 +
 +The public board changes colors and moves the portal QR through all four corners to reduce monitor burn-in. The QR can extend past the colored title bar into a clear corner. It stays steady as the lists page, so you can keep your phone aimed at it. A fresh door check-in or a tap on the display's reader brightens a dim board. Greetings, agendas and details stay at normal brightness and use a different layout the next time you open them.
 +
@@ -60,10 +60,10 @@ index 6bbd6bb..d2eea1d 100644
  ### My payment failed
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..7a25ce1
+index 0000000..4855643
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,61 @@
 +---
 +title: WelcomePi updates
 +description: Configure the entrance display, prepare information cards and manage automatic updates.
@@ -75,6 +75,12 @@ index 0000000..7a25ce1
 +---
 +
 +# WelcomePi updates
++
++## Open the board from another display
++
++On the kiosk LAN, open `http://welcomepi.local:8080/index.html` using the entrance Pi's hostname. The viewer fits the public board to the window and reloads every three minutes. Use `/index.image` on the same host and port for the full-brightness 1920 × 1080 PNG. It stays on the public board while someone uses a fob or information card, while the monitor sleeps, and when HDMI is disconnected. Anyone who can reach this port can see the board.
++
++Open `/stats.html` for daemon and system uptime, the last recorded door scan and door activity announcement, MQTT subscription status, the last receipt by Mongo topic, and the age of the image. **Main script last updated** shows when the installed `welcomepi/__main__.py` file was last modified, in Eastern time. A replay changes the receipt time while the scan keeps its original time. If the image reports that it is waiting for the first board, retry in five seconds. If the service is unreachable, check `sudo journalctl -b -t welcomepi` for a port conflict.
 +
 +## Choose the HDMI socket on a Pi 4B or Pi 5
 +

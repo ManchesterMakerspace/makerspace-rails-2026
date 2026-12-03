@@ -10,13 +10,41 @@ module Service
     # Wrap the SDK's shared request boundary, including direct client calls and
     # admin APIs. Capture channel arguments before the SDK compacts nil values.
     module ChannelErrorLogging
+      # chat.update converts #names to IDs before making its request. Preserve
+      # the supplied name across both the lookup and the eventual edit.
+      def chat_update(options = {})
+        with_named_channel_logging('chat.update', options) { super }
+      end
+
+      # Other SDK endpoints also use this resolver. It raises a generic
+      # SlackError when every conversations.list page succeeds but no name matches.
+      def conversations_id(options = {})
+        with_named_channel_logging('conversations_id', options) { super }
+      end
+
       private
+
+      def with_named_channel_logging(operation, options)
+        channel = options[:channel]
+        return yield unless channel.to_s.start_with?('#')
+        return yield if Thread.current[:slack_channel_error_alerts_suppressed]
+
+        log_channel_errors(operation, { 'channel' => channel }) do
+          Service::SlackConnector.without_channel_error_alerts { yield }
+        end
+      end
 
       def request(method, path, options)
         channels = options.stringify_keys.slice('channel', 'channel_id', 'channels', 'channel_ids')
-        super
-      rescue Slack::Web::Api::Errors::ChannelNotFound => error
-        Service::SlackConnector.log_channel_not_found(error, operation: path, channels: channels)
+        log_channel_errors(path, channels) { super }
+      end
+
+      def log_channel_errors(operation, channels)
+        yield
+      rescue Slack::Web::Api::Errors::SlackError => error
+        raise unless Service::SlackConnector.channel_not_found?(error)
+
+        Service::SlackConnector.log_channel_not_found(error, operation: operation, channels: channels)
         raise
       end
     end
@@ -78,44 +106,18 @@ module Service
       nil
     end
     def self.post_slack_message(message, channel, **options)
-      send_as_msg = message.kind_of?(String)
+      payload = { channel: safe_channel(channel) }
+      payload[message.is_a?(String) ? :text : :blocks] = message
+      payload.merge!(options)
+      without_channel_error_alerts do
+        client.chat_postMessage(as_user: false, username: 'MemberPortalBot', icon_emoji: ':ghost:', **payload)
+      end
+    rescue Slack::Web::Api::Errors::SlackError
       begin
-        if send_as_msg
-          client.chat_postMessage(
-            channel: safe_channel(channel),
-            text: message,
-            as_user: false,
-            username: 'MemberPortalBot',
-            icon_emoji: ':ghost:', **options
-          )
-        else
-          client.chat_postMessage(
-            channel: safe_channel(channel),
-            blocks: message,
-            as_user: false,
-            username: 'MemberPortalBot',
-            icon_emoji: ':ghost:', **options
-          )
-        end
-      rescue Slack::Web::Api::Errors::SlackError
-        begin
-          if send_as_msg
-            client.chat_postMessage(
-              channel: safe_channel(channel),
-              text: message, **options
-            )
-          else
-            client.chat_postMessage(
-              channel: safe_channel(channel),
-              blocks: message, **options
-            )
-          end
-        rescue Slack::Web::Api::Errors::SlackError => e
-          if e.is_a?(Slack::Web::Api::Errors::MissingScope)
-            $stderr.puts("[SlackMissingScope] #{format_api_error(e)}")
-          end
-          raise
-        end
+        client.chat_postMessage(**payload)
+      rescue Slack::Web::Api::Errors::MissingScope => error
+        $stderr.puts("[SlackMissingScope] #{format_api_error(error)}")
+        raise
       end
     end
     # Reconcile an interrupted post against the channel (or thread) where it was attempted.
@@ -191,6 +193,19 @@ module Service
       cached = Service::SlackChannelCache.fetch(requested)
       return cached[:id] if cached&.dig(:id).present?
 
+      without_channel_error_alerts { lookup_channel_id(requested) }
+    rescue Slack::Web::Api::Errors::SlackError => error
+      raise unless channel_not_found?(error)
+
+      if on_channel_not_found
+        on_channel_not_found.call(error)
+      else
+        report_channel_not_found(requested, error, operation: operation)
+      end
+      nil
+    end
+
+    def self.lookup_channel_id(requested)
       if Service::SlackChannelCache.channel_id?(requested)
         response = with_rate_limit_retry("conversations.info") do
           client.conversations_info(channel: requested)
@@ -219,14 +234,8 @@ module Service
         break if cursor.blank?
       end
       nil
-    rescue Slack::Web::Api::Errors::ChannelNotFound => error
-      if on_channel_not_found
-        on_channel_not_found.call(error)
-      else
-        report_channel_not_found(requested, error, operation: operation)
-      end
-      nil
     end
+    private_class_method :lookup_channel_id
 
     def self.create_canvas(title, channel_id: nil)
       with_rate_limit_retry("canvases.create") do
@@ -371,8 +380,21 @@ module Service
     end
     private_class_method :redact_secret_strings
 
-    # Local logging only: reporting this through Slack would risk recursion when
-    # the logs channel is itself inaccessible. Never replace the provider error.
+    def self.channel_not_found?(error)
+      error.is_a?(Slack::Web::Api::Errors::ChannelNotFound) ||
+        (error.is_a?(Slack::Web::Api::Errors::SlackError) && error.message == 'channel_not_found')
+    end
+
+    # Retries, channel lookups with a fallback, and diagnostic posts own their
+    # Slack notification. Keep the per-request local log inside these blocks.
+    def self.without_channel_error_alerts
+      previous = Thread.current[:slack_channel_error_alerts_suppressed]
+      Thread.current[:slack_channel_error_alerts_suppressed] = true
+      yield
+    ensure
+      Thread.current[:slack_channel_error_alerts_suppressed] = previous
+    end
+
     def self.log_channel_not_found(error, operation:, channels:)
       context = filter_log_data({ 'channel' => nil }.merge(channels).merge(
         'operation' => operation, 'mode' => message_destination_mode,
@@ -381,12 +403,22 @@ module Service
       message = "[SlackChannelNotFound] #{JSON.generate(context)}"
       $stderr.puts(message)
       Rails.logger.error(message)
+      return if Thread.current[:slack_channel_error_alerts_suppressed]
+
+      destination = logs_channel
+      return if operation == 'chat.postMessage' && channels['channel'] == safe_channel(destination)
+
+      alert = "[SlackChannelNotFound] channel_not_found #{JSON.generate(context.except('error'))}"
+      without_channel_error_alerts { send_slack_message(alert, destination) }
     rescue StandardError
       nil
     end
 
     def self.report_channel_not_found(channel, error, operation:)
       response = error.respond_to?(:response) ? error.response : nil
+      if response.is_a?(Faraday::Response)
+        response = { status: response.status, body: response.body, headers: response.headers }
+      end
       context = {
         operation: operation,
         channel: channel,
@@ -410,7 +442,8 @@ module Service
 
     def self.invite_to_channel(channel, slack_id)
       return true if Rails.env.test?
-      client.conversations_invite(channel: resolved_channel_id(channel), users: slack_id)
+      channel_id = resolved_channel_id(channel)
+      without_channel_error_alerts { client.conversations_invite(channel: channel_id, users: slack_id) }
       true
     rescue Slack::Web::Api::Errors::AlreadyInChannel
       true

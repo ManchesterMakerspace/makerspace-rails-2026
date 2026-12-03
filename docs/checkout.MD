@@ -575,7 +575,9 @@ member or tool the roster keeps a pair adjacent, replacement first.
 - If tool announcements are enabled, success is posted to the tool's
   `announce_channel`, falling back to the shop's `slack_channel`. When the
   approval closes an announced request, the existing request message is
-  updated where possible.
+  updated where possible. If Slack rejects the edit with `channel_not_found`,
+  the configured Slack Logs Channel receives a `[SlackChannelNotFound]` alert
+  naming the destination used for `chat.update`.
 - If the tool has a `users_channel`, success is also posted there and the
   member is invited to that channel. A failed automatic invitation is called
   out in the success message so it can be completed manually.

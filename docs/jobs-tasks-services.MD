@@ -2,6 +2,18 @@
 
 ## WelcomePi entrance display
 
+The `welcomepi.service` process also listens on all IPv4 interfaces on TCP port 8080.
+LAN clients can read `/index.html`, the cached PNG at `/index.image`, and daemon
+statistics at `/stats.html` without signing in. **Main script last updated**
+shows the installed `welcomepi/__main__.py` file's modification time. The public board refreshes its
+data once a minute even without HDMI, during sleep, and during personal or
+information-card sessions. A background worker encodes the current public page
+at full brightness after HDMI presentation when a monitor is showing the board.
+An encoding failure keeps the last complete image available and retries after
+five seconds. If the port is occupied, the display continues operating and the
+listener retries after 30 seconds. Restarting the service clears the image and
+receipt statistics. [LAN viewer and statistics](../tools/WelcomePi/README.md#view-the-board-and-daemon-statistics-on-the-lan)
+
 The standalone [WelcomePi systemd service](../tools/WelcomePi/welcomepi.service)
 runs `python -m welcomepi` on the entrance Pi. Install, start, stop, and inspect
 it on that host with `systemctl`. Follow local application logs with
@@ -893,18 +905,26 @@ dry run. Run production commands only when the task's effect is wanted.
 
 ## Supporting services
 
-`Service::SlackConnector::ChannelErrorLogging` wraps the shared request boundary
-of every client returned by `SlackConnector.client` and `admin_client`, including
-direct SDK calls. Each `ChannelNotFound` response writes a `[SlackChannelNotFound]`
+`Service::SlackConnector::ChannelErrorLogging` covers the Slack SDK's HTTP
+requests and channel-name lookup for both `SlackConnector.client` and
+`admin_client`, including direct SDK calls. Each `channel_not_found` error,
+including a generic `SlackError` with that code, writes a `[SlackChannelNotFound]`
 JSON diagnostic to stderr and Rails logs with the API operation, destination mode,
 and actual channel arguments (`channel`, `channel_id`, `channels`, `channel_ids`).
-The `channel` field is explicitly null when absent or nil; names and IDs remain
+The `channel` field is explicitly null when absent or nil. Names and IDs appear
 as submitted after any test-mode redirection. Other request fields are omitted
-and provider error details are filtered for credentials. This local handler makes
-no Slack or Honeybadger call and re-raises the original exception even if logging
-fails. Existing caller-specific fallback, notification and retry behavior remains;
-each rejected request is logged even if a later fallback succeeds. This is
-request/job-time diagnostics only, with no schedule or persisted state.
+and provider error details are filtered for credentials.
+
+The connector also alerts the configured Slack Logs Channel (default
+`interface-logs`) with the error code, operation, mode and channel arguments.
+For example, a rejected checkout announcement edit identifies both `chat.update`
+and the original name or ID passed to the SDK, even when name lookup fails
+before Slack receives an edit request. Message text and provider response bodies
+are omitted from this alert. Posting retries and bot/admin channel lookups
+finish their fallback before alerting. Channel lookups and invitations use
+their existing, more specific failure notices. If the logs channel is
+unreachable, the original failure remains in stderr and Rails logs. Diagnostic
+posts cannot trigger another alert.
 
 Repair ticket delivery jobs accept integer sequence IDs (including their string
 form in queued arguments) and legacy ObjectId ticket IDs. Their persisted queue

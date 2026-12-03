@@ -4,6 +4,7 @@ from datetime import datetime
 from functools import lru_cache
 from itertools import zip_longest
 from math import ceil
+from threading import get_ident
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import qrcode
@@ -33,8 +34,13 @@ DIM_LIGHT = Palette("#91968B", "#101E1C", "#192B24", "#153027", "#14211E", "#A0A
 DIM_DARK = Palette("#0A1015", "#9BA9AB", "#829296", "#82A1A2", "#111D25", "#A9A69A", "#94A2A4", "#3A4B53")
 
 
-@lru_cache(maxsize=48)
 def font(size, bold=False):
+    # FreeType faces have mutable glyph slots. The HDMI and web renderers run concurrently.
+    return _font(get_ident(), size, bold)
+
+
+@lru_cache(maxsize=48)
+def _font(_thread, size, bold):
     weight = "Bold" if bold else "Regular"
     for filename in (f"/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-{weight}.ttf",
                      f"Roboto-{weight}.ttf", "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
