@@ -39,7 +39,7 @@ job to check the release bytes a second time. Both are workflow-local.
 | `WELCOMEPI_I2C_BUS` | No | Linux I²C adapter to probe for a PN532 when present. Defaults to `/dev/i2c-1`. |
 | `WELCOMEPI_I2C_ADDRESSES` | No | Comma-separated 7-bit addresses in probe order. Defaults to the standard `0x24`. Set additional addresses only for a known mapping. |
 | `WELCOMEPI_NFC_PORT` | No | PN532 UART device path, tried after I²C. The application default is `/dev/serial0`. A fresh Pi 5 install sets `/dev/ttyAMA0` for the 40-pin header. |
-| `WELCOMEPI_SYSLOG_HOST`, `WELCOMEPI_SYSLOG_PORT` | No | Leave both unset for local syslog. Set both to a collector IPv4 or IPv6 address and UDP port 1–65535 for direct remote application logs. HDMI cable loss and recovery also appear on stderr in either mode. |
+| `WELCOMEPI_SYSLOG_HOST`, `WELCOMEPI_SYSLOG_PORT` | No | Leave both unset for local syslog. Set both to a collector IPv4 or IPv6 address and UDP port 1–65535 for direct remote application logs. HDMI cable loss, recovery and floorplan subscription errors also appear on stderr in either mode. Rejected floorplan messages go to stderr only. |
 | `WELCOMEPI_HDMI_PORT` | No | Defaults to `auto`, the first connected HDMI output. On Pi 4B and Pi 5, `0` selects the socket marked HDMI0 (HDMI-A-1) and `1` selects HDMI1 (HDMI-A-2). A fixed setting waits for that socket if its monitor disconnects. Restart the kiosk service after editing. |
 | `WELCOMEPI_ROTATION` | No | Defaults to `auto`. Accepted overrides are `left`, `right`, and `normal`. |
 | `WELCOMEPI_INSET` | No | Margin in whole pixels on all four edges of the upright picture. Defaults to 0. Use nonnegative values that leave room for content. |

@@ -18,6 +18,7 @@ from pymongo.monitoring import CommandFailedEvent
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.logs import HDMI_CABLE_LOG, MongoFailures, driver_detail, kiosk_logging
+from welcomepi.occupancy import Occupancy
 
 
 def settings(**extra):
@@ -166,6 +167,59 @@ class MqttErrors(unittest.TestCase):
         start_mqtt(settings(), self.emit)
         self.topics = subscriptions(settings())
 
+    def test_floorplan_failures_reach_the_requested_log_destinations(self):
+        for destination in ("local syslog", "remote syslog", "stderr fallback"):
+            remote = {"WELCOMEPI_SYSLOG_HOST": "192.0.2.1", "WELCOMEPI_SYSLOG_PORT": "514"}
+            config = settings(FLOORPLAN_TOPICS="lab,lab/+/motion",
+                              **(remote if destination == "remote syslog" else {}))
+            state = Occupancy()
+            state.install(SimpleNamespace(tiles=[SimpleNamespace(names=("metal", "weld"))]))
+
+            def handle(kind, *args):
+                if kind == "floorplan":
+                    state.receive(*args)
+
+            stderr = StringIO()
+            with self.subTest(destination=destination), redirect_stderr(stderr), \
+                    patch("welcomepi.logs.LOCAL_SYSLOG") as local, patch("welcomepi.logs.SysLogHandler") as syslog:
+                local.is_socket.return_value = destination == "local syslog"
+                with kiosk_logging(config):
+                    client = start_mqtt(config, handle)
+                    client.on_connect(client, None, {}, 0)
+                    grants = [128 if t in ("/lab/#", "tools/update") else 2 for t, _ in subscriptions(config)]
+                    client.on_subscribe(client, None, 7, grants)
+                    for topic, payload in (("lab/WELD/motion", b"lime"), ("lab/unknown", b"100"),
+                                           ("/lab/WELD/motion", b"\xff\nbad"), ("other/unknown", b"unrelated")):
+                        client.on_message(client, None, SimpleNamespace(topic=topic, payload=payload, retain=False))
+
+                lines = stderr.getvalue().splitlines()
+                subscription = "MQTT subscription failed for '/lab/#': subscription refused (128)"
+                self.assertEqual(sum(subscription in line for line in lines), 1)
+                self.assertEqual(sum("no matching shop name or alias" in line and
+                                     "topic='lab/unknown' payload=b'100'" in line for line in lines), 1)
+                self.assertEqual(sum("unparsable payload" in line and
+                                     r"topic='/lab/WELD/motion' payload=b'\xff\nbad'" in line for line in lines), 1)
+                self.assertNotIn("unrelated", stderr.getvalue())
+                self.assertNotIn("lime", stderr.getvalue())
+                self.assertEqual((state.lamps["metal"].color, state.lamps["metal"].opacity), ("lime", 100))
+                if destination == "stderr fallback":
+                    syslog.assert_not_called()
+                else:
+                    self.assertNotIn("tools/update", stderr.getvalue())
+                    records = [call.args[0].getMessage() for call in syslog.return_value.handle.call_args_list]
+                    self.assertEqual(records.count(subscription), 1)
+                    self.assertTrue(any("tools/update" in record for record in records))
+                    self.assertFalse(any("payload=" in record for record in records))
+
+    def test_short_suback_identifies_refused_and_missing_floorplan_filters(self):
+        self.client.on_connect(self.client, None, {}, 0)
+        grants = [128 if topic == "floorplan/#" else 2 for topic, _ in self.topics[:-1]]
+        with self.assertLogs("welcomepi.inputs.floorplan_subscription", "ERROR") as log:
+            self.client.on_subscribe(self.client, None, 7, grants)
+        self.assertIn("'floorplan/#': subscription refused", log.output[0])
+        self.assertIn("'/floorplan/#': missing grant", log.output[1])
+        self.emit.assert_called_once_with("disconnected")
+
     def test_connack_subscription_rejection_and_keepalive_driver_reasons(self):
         with self.assertLogs("welcomepi.inputs", level="ERROR") as log:
             self.client.on_connect(self.client, None, {}, 5)
@@ -214,6 +268,7 @@ class MqttErrors(unittest.TestCase):
         with self.assertLogs("welcomepi.inputs", level="ERROR") as log:
             timeout()
         self.assertIn("ACK timed out", log.output[0])
+        self.assertIn("requested floorplan filters: floorplan/#, /floorplan/#", log.output[0])
         self.client.on_subscribe(self.client, None, 7, [2] * len(self.topics))
         self.emit.assert_not_called()
         self.client.on_subscribe(self.client, None, 8, [2] * len(self.topics))
@@ -227,7 +282,16 @@ class MqttErrors(unittest.TestCase):
             with self.assertRaises(OSError):
                 start_mqtt(settings(MQTT_TLS="true"), self.emit)
         self.assertIn(mqtt.error_string(mqtt.MQTT_ERR_NO_CONN), log.output[0])
+        self.assertIn("requested floorplan filters: floorplan/#, /floorplan/#", log.output[0])
         self.assertIn("certificate verify failed", log.output[1])
+
+    def test_subscribe_exception_reports_attempted_filters(self):
+        self.client.subscribe.side_effect = ValueError("Invalid subscription filter")
+        with self.assertLogs("welcomepi.inputs.floorplan_subscription", "ERROR") as log:
+            self.client.on_connect(self.client, None, {}, 0)
+        self.assertIn("Invalid subscription filter", log.output[0])
+        self.assertIn("requested floorplan filters: floorplan/#, /floorplan/#", log.output[0])
+        self.emit.assert_called_once_with("disconnected")
 
 
 class MqttSocketError(unittest.TestCase):

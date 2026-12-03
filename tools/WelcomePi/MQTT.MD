@@ -41,8 +41,18 @@ Surrounding whitespace and letter case are ignored. An unrecognized payload
 updates last seen for the matched workshop and preserves its appearance.
 Each stale check subtracts 30 percentage points after 60 seconds of silence.
 The check interval is configured with `FLOORPLAN_DECAY_INTERVAL_SECONDS` (default 60).
-Refused lamp filters appear in commissioning diagnostics. Granted door and
-directory subscriptions can still support member welcomes.
+
+If a lamp stays monochrome, follow `sudo journalctl -b -u welcomepi.service -f`
+on the Pi. A subscription error names each refused or missing floorplan filter
+on stderr and in the configured syslog. If the request fails or times out before
+the broker returns individual grants, the error lists the requested floorplan
+filters. Refused filters also appear in commissioning diagnostics. Granted door
+and directory subscriptions can still support member welcomes.
+
+For a rejected floorplan message, stderr shows the original topic, the payload
+with binary bytes and line breaks escaped, and the reason. For **no matching
+shop name or alias**, check the topic against the SVG workshop names. For
+**unparsable payload**, check the sensor value against the table above.
 
 | Publisher | Topic or subscription filter | What WelcomePi does |
 | --- | --- | --- |

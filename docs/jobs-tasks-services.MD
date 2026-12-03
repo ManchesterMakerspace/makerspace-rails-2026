@@ -11,6 +11,9 @@ on `/stats.html`. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
 state. An initial artwork failure leaves the other kiosk functions available.
 The service logs reload errors and retains the last working strip.
+Floorplan subscription failures identify the affected MQTT filters on stderr
+and in syslog. For messages with an unknown shop or an unparsable payload,
+stderr includes the reason, topic and payload.
 [Workshop occupancy lamps](../tools/WelcomePi/README.md#workshop-occupancy-lamps)
 
 The `welcomepi.service` process also listens on all IPv4 interfaces on TCP port 8080.

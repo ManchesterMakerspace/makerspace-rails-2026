@@ -12,8 +12,7 @@ from bson.errors import BSONError
 import paho.mqtt.client as mqtt
 
 from .checkin_payload import CheckinFormatError, parse_checkin
-from .logs import driver_detail
-from .occupancy import appearance
+from .logs import FLOORPLAN_SUBSCRIPTION_LOG, driver_detail
 from .recent import COPY_INTERVAL, Checkin, compatible_names
 from .state import CARD_FIELDS, MEMBER_FIELDS, PERSONAL_SECONDS, UTC, uid_key
 
@@ -196,13 +195,26 @@ def start_mqtt(settings, emit, stats=None):
                 timer.cancel()
             pending = timer = None
 
+    def log_batch_failure(message):
+        # A failed request or absent ACK has no per-filter broker result.
+        if settings.floorplan_topics:
+            FLOORPLAN_SUBSCRIPTION_LOG.error("%s (requested floorplan filters: %s)",
+                                            message, ", ".join(settings.floorplan_topics))
+        else:
+            LOG.error("%s", message)
+
     def request_subscriptions(client):
         nonlocal pending, timer
         with subscription_lock:
             clear_subscription()
-            rc, mid = client.subscribe(topics)
+            try:
+                rc, mid = client.subscribe(topics)
+            except (OSError, ValueError) as error:
+                log_batch_failure(f"MQTT subscribe failed: {driver_detail(error)}")
+                emit("disconnected")
+                return
             if rc != mqtt.MQTT_ERR_SUCCESS:
-                LOG.error("MQTT subscribe failed: %s", reason_text(rc, mqtt.error_string))
+                log_batch_failure(f"MQTT subscribe failed: {reason_text(rc, mqtt.error_string)}")
                 emit("disconnected")
                 return
             pending = mid
@@ -210,7 +222,7 @@ def start_mqtt(settings, emit, stats=None):
             def timed_out():
                 with subscription_lock:
                     if timer is deadline:
-                        LOG.error("MQTT subscription ACK timed out after 20 seconds (packet %s). Retrying.", mid)
+                        log_batch_failure(f"MQTT subscription ACK timed out after 20 seconds (packet {mid}). Retrying.")
                         request_subscriptions(client)
 
             deadline = Timer(20, timed_out)
@@ -236,19 +248,20 @@ def start_mqtt(settings, emit, stats=None):
             if mid != pending:
                 return
             clear_subscription()
-        if len(grants) != len(topics):
-            LOG.error("MQTT subscription failed: received %d of %d grants", len(grants), len(topics))
-            emit("disconnected")
-            return
         refused = {topic: reason_text(qos, lambda _: "subscription refused", properties)
                    for (topic, _), qos in zip(topics, grants) if getattr(qos, "value", qos) not in (0, 1, 2)}
-        if refused:
-            LOG.error("MQTT subscription failed: %s", ", ".join(f"{topic}: {why}" for topic, why in refused.items()))
-            if any(topic in refused for topic, _ in CORE_TOPICS):
-                emit("disconnected")
-            else:
-                # A Pi with the original ACL can still trust its identity subscriptions.
-                emit("subscribed", tuple(refused))
+        for topic, _ in topics[len(grants):]:
+            refused[topic] = f"missing grant (received {len(grants)} of {len(topics)} grants)"
+        for topic, why in refused.items():
+            logger = FLOORPLAN_SUBSCRIPTION_LOG if topic in settings.floorplan_topics else LOG
+            logger.error("MQTT subscription failed for %r: %s", topic, why)
+        if len(grants) > len(topics):
+            log_batch_failure(f"MQTT subscription failed: received {len(grants)} grants for {len(topics)} filters")
+        if len(grants) != len(topics) or any(topic in refused for topic, _ in CORE_TOPICS):
+            emit("disconnected")
+        elif refused:
+            # A Pi with the original ACL can still trust its identity subscriptions.
+            emit("subscribed", tuple(refused))
         else:
             emit("subscribed")
 
@@ -264,7 +277,7 @@ def start_mqtt(settings, emit, stats=None):
         if stats is not None:
             stats.received(msg.topic, now, at)
         if any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
-            emit("floorplan", msg.topic, appearance(msg.payload), now, at)
+            emit("floorplan", msg.topic, msg.payload, now, at)
         try:
             event = feed.message(msg.topic, msg.payload, msg.retain, now, at)
         except (BSONError, ValueError, KeyError, TypeError, OverflowError, AttributeError, OSError, RecursionError) as error:

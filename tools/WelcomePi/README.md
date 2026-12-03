@@ -135,6 +135,7 @@ For check-in topics, the payload starts with `welcome`, `processed` or `insert`,
 - **WARNING** gives the reason a check-in was skipped for a welcome, including malformed data, retained or duplicate delivery, timestamps outside the freshness window, a location filter, ineligibility, or a newer arrival. History can still use a valid record. An unverified local tap or unavailable PN532 also produces a warning.
 - **ERROR** reports when an MQTT welcome cannot identify a member through the card and member directory, including a failed database lookup. A name-only greeting can still appear on the public display. An error for the missing UID explains why it could not open a personal agenda.
 - **ERROR** records MQTT socket/TLS, connection, subscription and keepalive failures, and MongoDB query, server-selection and heartbeat failures with their driver messages. Credentials and echoed MongoDB commands are filtered from application logs.
+- A floorplan subscription **ERROR** names the affected filters on stderr and in syslog. A rejected floorplan message produces a **WARNING** on stderr with the reason, topic and payload. [Troubleshoot occupancy lamps](MQTT.MD#what-crosses-the-broker)
 
 ## View the board and daemon statistics on the LAN
 
