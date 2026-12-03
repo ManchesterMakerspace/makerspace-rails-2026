@@ -109,7 +109,7 @@ Anyone with network access to that port can use them without credentials or para
 | Method and path | Response |
 | --- | --- |
 | `GET /index.html` | HTML signage viewer with a 180-second refresh interval. |
-| `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM, including current workshop occupancy lamps. Returns 503 with `Retry-After: 5` until the first image is ready. |
+| `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM. The board and workshop occupancy lamps fit inside the configured pixel insets. Returns 503 with `Retry-After: 5` until the first image is ready. |
 | `GET /stats.html` | HTML daemon statistics, main script modification time, scan times, MQTT and floorplan receipts, and each workshop's main name, background color, opacity, and last-seen time in Eastern time. |
 
 All three endpoints send `Cache-Control: no-store`. The image includes the names

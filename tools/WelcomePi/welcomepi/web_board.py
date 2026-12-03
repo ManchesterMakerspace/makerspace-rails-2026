@@ -57,12 +57,11 @@ class WebBoard:
                 self.selection, self.retry_at = None, at + 5
             self.future = None
 
-        insets = (0, 0, 0, 0)
+        insets = self.settings.insets
         image, page_count = None, 1
         if visible is not None:
             self.page, self.variant = visible.page, visible.variant
             if visible.size == FULL_HD:
-                insets = self.settings.insets
                 image, page_count = visible.reusable_image, visible.page_count
             self.next_page = at + 8
             self.next_layout = at + self.settings.layout_interval_minutes * 60

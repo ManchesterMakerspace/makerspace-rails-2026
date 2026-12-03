@@ -177,9 +177,9 @@ class WorkshopStrip(unittest.TestCase):
             screen.page = page
             self.assertIsNone(lamp_strip(FULL_HD, screen, 0, False, (0, 0, 0, 0), snap))
         screen.page = "board"
-        band, (x, _) = lamp_strip((1600, 240), screen, 0, False, (0, 0, 0, 0), snap)
-        self.assertLess(band.width, 1600)
-        self.assertEqual(x, (1600 - band.width)//2)
+        band, (x, y) = lamp_strip((1600, 270), screen, 0, False, (19, 7, 31, 23), snap)
+        self.assertLess(band.width, 1550)
+        self.assertEqual((x, y), (19 + (1550 - band.width) // 2, 270 - 23 - band.height))
         self.assertAlmostEqual(band.width / self.art.ratio, band.height, delta=1)
         self.state.receive("weld", b"purple", NOW, 0)
         snap = self.state.snapshot()
