@@ -3,7 +3,7 @@ FROM ruby:3.4-bullseye
 WORKDIR /app
 
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - &&\
-    apt-get install -y nodejs
+    apt-get install -y nodejs librsvg2-bin
 
 EXPOSE 3000
 
