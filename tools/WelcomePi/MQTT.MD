@@ -35,7 +35,7 @@ For example, `/floorplan/woodshop3/mmwave` selects **wood**, and
 | `0`, `off`, `snow` | Monochrome |
 | `1`–`100` | Original artwork over green at the given opacity percentage |
 | `on` | Original artwork over 100% green |
-| Other CSS named color | Original artwork over that color at 100% opacity |
+| Other CSS named colors, including `lightgreen`, `lime`, `lawngreen`, `forestgreen`, and `darkgreen` | Original artwork over that color at 100% opacity |
 
 Surrounding whitespace and letter case are ignored. An unrecognized payload
 updates last seen for the matched workshop and preserves its appearance.

@@ -98,6 +98,34 @@ class WorkshopStrip(unittest.TestCase):
         self.state = Occupancy()
         self.state.install(self.art)
 
+    def test_sensor_green_backgrounds_and_snow_reset(self):
+        topic = "/floorplan/woodshop3/mmwave"
+        wood = next(tile for tile in self.art.tiles if tile.names[0] == "wood")
+        # Sample a fully exposed part of the wood shop's background in the SVG.
+        y, x = divmod(wood.plate.tobytes().index(255), wood.plate.width)
+        background_pixel = (wood.x + x, y)
+
+        def render():
+            return self.art.draw(self.art.size, LIGHT.paper, LIGHT.ink, self.state.snapshot()[1])
+
+        monochrome = render()
+        lamp = self.state.lamps["wood"]
+        for payload, rgb in (
+            (b"lightgreen", (144, 238, 144)),
+            (b"lime", (0, 255, 0)),
+            (b"lawngreen", (124, 252, 0)),
+            (b"forestgreen", (34, 139, 34)),
+            (b"darkgreen", (0, 100, 0)),
+        ):
+            with self.subTest(payload=payload):
+                self.assertTrue(self.state.receive(topic, appearance(payload), NOW, 0))
+                self.assertEqual((lamp.color, lamp.opacity), (payload.decode("ascii"), 100))
+                self.assertEqual(render().getpixel(background_pixel), rgb)
+
+                self.assertTrue(self.state.receive(topic, appearance(b"snow"), NOW, 0))
+                self.assertEqual((lamp.color, lamp.opacity), (None, 0))
+                self.assertIsNone(ImageChops.difference(render(), monochrome).getbbox())
+
     def test_alias_precedence_and_decay(self):
         s = self.state
         self.assertEqual(len(s.rows()), 13)
