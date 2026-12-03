@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 from queue import Empty, Queue
+from subprocess import SubprocessError
 from threading import Event, Thread
 import time
+from xml.etree.ElementTree import ParseError
 
 from PIL import Image
 from pymongo.errors import PyMongoError
@@ -16,9 +18,10 @@ from .impact import WeeklyImpact, read_impact
 from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
 from .ledger import Details, LedgerData
 from .logs import driver_detail
+from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
-from .render import VARIANT_COUNT, agenda_ready, information_pages, render
+from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render
 from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
 from .web import WebState, serve
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
@@ -84,6 +87,26 @@ class Kiosk:
         self.retry_paint_at = 0
         self.greeting_started = None
         self.uids_after_paint = set()
+        self.occupancy = Occupancy()
+        self.lamps = None
+        self.strip_dirty = False
+        self.next_decay = clock() + settings.floorplan_decay_interval_seconds
+        try:
+            self.install_art(Artwork.load(settings.floorplan_svg_path))
+        except (OSError, ValueError, LookupError, ParseError, SubprocessError) as error:
+            LOG.warning("Occupancy strip unavailable: %s", error)
+
+    def install_art(self, art):
+        self.occupancy.install(art)
+        self.update_lamps(True)
+        if self.screen.page == "board" or self.screen.page in INFORMATION_TITLES:
+            self.dirty = True  # A new viewBox can change the page layout.
+
+    def update_lamps(self, changed):
+        self.stats.occupancy(self.occupancy.last_receipt, self.occupancy.rows())
+        if changed:
+            self.lamps = self.occupancy.snapshot()
+            self.strip_dirty = True
 
     def emit(self, *event):
         self.events.put(event)
@@ -216,6 +239,12 @@ class Kiosk:
         if self.jobs.pop((name, tag), None) is not future or future.cancelled():
             return
         error = future.exception()
+        if name == "floorplan_art":
+            if error:
+                LOG.warning("Occupancy strip reload failed: %s", error)
+            else:
+                self.install_art(future.result())
+            return
         if error:
             if name in ("information", "information_layout") and not isinstance(error, PyMongoError):
                 LOG.warning("Information screen unavailable (%s)", type(error).__name__)
@@ -404,6 +433,8 @@ class Kiosk:
             self.card_command(*args)
         elif kind == "checkin":
             self.checkin(*args)
+        elif kind == "floorplan":
+            self.update_lamps(self.occupancy.receive(*args))
         elif kind == "change":
             self.change(*args)
         elif kind == "information_change":
@@ -414,6 +445,19 @@ class Kiosk:
             self.reset_directory(self.connected if kind == "resync" else kind == "subscribed")
         elif kind == "result":
             self.result(*args)
+
+    def handle_ready(self, event):
+        self.handle(event)
+        # Paint immediately when the queue is empty. Combine already-delivered
+        # sensor updates in one flip, and let a waiting tap take the next frame.
+        for _ in range(63):
+            if event[0] != "floorplan":
+                break
+            try:
+                event = self.events.get_nowait()
+            except Empty:
+                break
+            self.handle(event)
 
     def load_agenda(self, tag, member, now):
         self.submit("reservations", tag, self.rails.reservations, member, now)
@@ -497,7 +541,13 @@ class Kiosk:
                         self.screen.greeting = False
                         self.dirty = True
                 self.update_appearance(at)
-            if not output or not self.dirty:
+            if not output or not (self.dirty or self.strip_dirty):
+                return
+            strip = lamp_strip(output.size, self.screen, self.variant, self.dimmed, self.settings.insets, self.lamps)
+            if not self.dirty:
+                if strip:
+                    output.present_strip(*strip)
+                self.strip_dirty = False
                 return
             if standby:
                 output.standby()
@@ -510,7 +560,7 @@ class Kiosk:
                 image, self.page_count = render(output.size, self.screen, now, data, self.page,
                                                 variant=self.variant, dimmed=self.dimmed,
                                                 insets=self.settings.insets, stroke=self.settings.font_stroke,
-                                                information_layout=self.information_layout)
+                                                information_layout=self.information_layout, strip=strip)
                 output.present(image)
                 if board and not self.dimmed and output.size == FULL_HD:
                     reusable_board = image
@@ -524,6 +574,7 @@ class Kiosk:
                 if self.greeting_started is not None and self.screen.page in ("agenda", "welcome"):
                     LOG.info("Welcome frame submitted in %.0f ms", (self.clock() - self.greeting_started) * 1000)
             self.dirty = False
+            self.strip_dirty = False
             self.retry_paint_at = 0
             self.greeting_started = None
             return reusable_board
@@ -536,6 +587,10 @@ class Kiosk:
 
     def tick(self):
         at, now = self.clock(), self.wall()
+        if at >= self.next_decay:
+            self.next_decay = at + self.settings.floorplan_decay_interval_seconds
+            if self.occupancy.decay(at):
+                self.update_lamps(True)
         self.screen.tick(at, now)
         day = now.astimezone(EASTERN).date()
         if day != self.day:
@@ -547,7 +602,8 @@ class Kiosk:
                 self.screen.generation += 1
         if self.drawn_generation != self.screen.generation:
             for (name, tag), task in list(self.jobs.items()):
-                if name not in ("snapshot", "lookup", "recent") and tag[:2] not in (self.screen_tag(), ("board", day)):
+                if (name not in ("snapshot", "lookup", "recent", "floorplan_art")
+                        and tag[:2] not in (self.screen_tag(), ("board", day))):
                     task.cancel()
             self.drawn_generation = self.screen.generation
             self.data = {}
@@ -566,7 +622,7 @@ class Kiosk:
         visible = None
         if self.screen.page == "board" and self.display.output and not self.dirty and not self.display.lost_signal:
             visible = DisplayedBoard(self.page, self.variant, self.display.output.size, self.page_count, image)
-        self.web_board.update(at, now, self.board_data, visible)
+        self.web_board.update(at, now, self.board_data, visible, self.lamps)
         for uid in self.uids_after_paint:
             if uid in self.waiting:
                 self.resolve(uid)
@@ -606,7 +662,7 @@ class Kiosk:
         self.display.close()
 
 
-def run(settings, display, stop):
+def run(settings, display, stop, art_revision=lambda: 0):
     rails = RailsData(database_provider(settings.rails_uri), settings.organizations)
     ledger = LedgerData(database_provider(settings.ledger_uri), rails, settings.excluded, settings.slack_token)
     kiosk = Kiosk(settings, rails, ledger, display)
@@ -618,13 +674,18 @@ def run(settings, display, stop):
         kiosk.tick()
         reader.start()
         broker.start()
+        loaded_revision = 0
         while not stop.is_set():
+            requested_revision = art_revision()
+            if requested_revision != loaded_revision and ("floorplan_art", ()) not in kiosk.jobs:
+                loaded_revision = requested_revision
+                kiosk.submit("floorplan_art", (), Artwork.load, settings.floorplan_svg_path)
             try:
                 event = kiosk.events.get(timeout=0.2)
             except Empty:
                 event = None
             if event:
-                kiosk.handle(event)
+                kiosk.handle_ready(event)
             kiosk.tick()
     finally:
         stop.set()

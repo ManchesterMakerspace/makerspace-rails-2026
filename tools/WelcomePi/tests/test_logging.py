@@ -16,7 +16,7 @@ from pymongo.errors import NetworkTimeout, OperationFailure, ServerSelectionTime
 from pymongo.monitoring import CommandFailedEvent
 
 from welcomepi.config import Settings
-from welcomepi.inputs import TOPICS, start_mqtt
+from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.logs import HDMI_CABLE_LOG, MongoFailures, driver_detail, kiosk_logging
 
 
@@ -164,12 +164,13 @@ class MqttErrors(unittest.TestCase):
         self.timer = self.enterContext(patch("welcomepi.inputs.Timer"))
         self.emit = Mock()
         start_mqtt(settings(), self.emit)
+        self.topics = subscriptions(settings())
 
     def test_connack_subscription_rejection_and_keepalive_driver_reasons(self):
         with self.assertLogs("welcomepi.inputs", level="ERROR") as log:
             self.client.on_connect(self.client, None, {}, 5)
             self.client.on_connect(self.client, None, {}, 0)
-            self.client.on_subscribe(self.client, None, 7, [128] + [2] * (len(TOPICS) - 1))
+            self.client.on_subscribe(self.client, None, 7, [128] + [2] * (len(self.topics) - 1))
             self.client.on_disconnect(self.client, None, mqtt.MQTT_ERR_KEEPALIVE)
             self.client.on_log(self.client, None, mqtt.MQTT_LOG_ERR, "detailed Paho error")
         self.assertIn(mqtt.connack_string(5), log.output[0])
@@ -181,7 +182,7 @@ class MqttErrors(unittest.TestCase):
 
     def test_information_acl_refusal_preserves_door_and_directory_subscriptions(self):
         topic = "volunteer_tasks/update"
-        grants = [128 if name == topic else 2 for name, _ in TOPICS]
+        grants = [128 if name == topic else 2 for name, _ in self.topics]
         self.client.on_connect(self.client, None, {}, 0)
         with self.assertLogs("welcomepi.inputs", level="ERROR") as logs:
             self.client.on_subscribe(self.client, None, 7, grants)
@@ -213,9 +214,9 @@ class MqttErrors(unittest.TestCase):
         with self.assertLogs("welcomepi.inputs", level="ERROR") as log:
             timeout()
         self.assertIn("ACK timed out", log.output[0])
-        self.client.on_subscribe(self.client, None, 7, [2] * len(TOPICS))
+        self.client.on_subscribe(self.client, None, 7, [2] * len(self.topics))
         self.emit.assert_not_called()
-        self.client.on_subscribe(self.client, None, 8, [2] * len(TOPICS))
+        self.client.on_subscribe(self.client, None, 8, [2] * len(self.topics))
         self.emit.assert_called_once_with("subscribed")
 
     def test_failed_submit_and_startup_report_driver_detail(self):

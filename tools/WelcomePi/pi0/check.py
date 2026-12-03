@@ -12,7 +12,7 @@ from pymongo.errors import PyMongoError
 from welcomepi.config import Settings
 from welcomepi.data import database_provider
 from welcomepi.display import connected_hdmi
-from welcomepi.inputs import TOPICS, start_mqtt
+from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.logs import MongoFailures, driver_detail, kiosk_logging
 from welcomepi.reader import discover_reader
 
@@ -77,12 +77,12 @@ def probe_mqtt(settings, watch):
     try:
         refused = wait_for("subscribed", 20, "No subscription acknowledgment in 20 seconds. Check the broker and its ACLs.")
         if refused:
-            message = "Allow MQTT reads for information-screen updates on " + ", ".join(refused)
+            message = "Allow MQTT reads for display updates on " + ", ".join(refused)
             if not watch:
                 raise CheckFailed(message)
             print(message, flush=True)
         else:
-            print(f"MQTT acknowledged all {len(TOPICS)} kiosk subscriptions.", flush=True)
+            print(f"MQTT acknowledged all {len(subscriptions(settings))} kiosk subscriptions.", flush=True)
         if watch:
             print("Listening. Check in at a door that matches this kiosk's location settings within 90 seconds.",
                   flush=True)

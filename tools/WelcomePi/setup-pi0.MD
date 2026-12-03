@@ -64,6 +64,8 @@ The installer installs the full KMS bindings and `kmsprint`, Pillow, PyMongo and
 
 These are the virtual environment and dependency installation commands the installer runs from the staged source directory.
 
+The installer also provisions `rsvg-convert` from `librsvg2-bin` and the service's artwork reload command. For an enrolled Pi, transfer the updated installer and run `sudo bash setup.sh install` during host maintenance before rolling out the occupancy lamps. Allow read access to both floorplan topic spellings. During commissioning, check a sensor reading on the board and in `/stats.html`, then tap a fob while readings are arriving and check the welcome frame timing in the log. [Workshop lamps](README.md#workshop-occupancy-lamps)
+
 ```sh
 sudo /usr/bin/python3 -m venv --system-site-packages /opt/welcomepi/.venv
 sudo /opt/welcomepi/.venv/bin/python -m pip install -r requirements.txt

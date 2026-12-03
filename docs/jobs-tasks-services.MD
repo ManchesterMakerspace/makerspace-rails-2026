@@ -2,6 +2,17 @@
 
 ## WelcomePi entrance display
 
+The kiosk tracks workshop occupancy in RAM from its configured floorplan MQTT
+subscriptions. It updates the strip on the public board and all public information
+cards, and the independently cached LAN board. Decay continues during member visits
+and sleep. The default check subtracts 30 percentage points each minute from shops
+quiet for at least 60 seconds. Floorplan traffic also updates the per-shop statistics
+on `/stats.html`. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
+reload replaces the artwork after successful rendering and retains matching shops'
+state. An initial artwork failure leaves the other kiosk functions available.
+The service logs reload errors and retains the last working strip.
+[Workshop occupancy lamps](../tools/WelcomePi/README.md#workshop-occupancy-lamps)
+
 The `welcomepi.service` process also listens on all IPv4 interfaces on TCP port 8080.
 LAN clients can read `/index.html`, the cached PNG at `/index.image`, and daemon
 statistics at `/stats.html` without signing in. **Main script last updated**

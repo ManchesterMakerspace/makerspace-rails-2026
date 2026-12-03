@@ -6,7 +6,7 @@ import logging
 
 from PIL import Image
 
-from .render import VARIANT_COUNT, render
+from .render import VARIANT_COUNT, lamp_strip, render
 from .state import EASTERN, Screen
 
 
@@ -23,11 +23,13 @@ class DisplayedBoard:
     reusable_image: Image.Image | None
 
 
-def encode_board(now, rows, page, variant, insets, stroke, image, page_count):
+def encode_board(now, rows, page, variant, insets, stroke, image, page_count, lamps=None):
     if image is None:
         # A fresh board-only screen is independent of the live member/card session.
-        image, page_count = render(FULL_HD, Screen(0), now, rows, page, variant=variant,
-                                   insets=insets, stroke=stroke)
+        board = Screen(0)
+        strip = lamp_strip(FULL_HD, board, variant, False, insets, lamps)
+        image, page_count = render(FULL_HD, board, now, rows, page, variant=variant,
+                                   insets=insets, stroke=stroke, strip=strip)
     with BytesIO() as stream:
         image.save(stream, "PNG", compress_level=1)
         return stream.getvalue(), page_count
@@ -45,7 +47,7 @@ class WebBoard:
         self.next_layout = state.started + settings.layout_interval_minutes * 60
         self.retry_at = 0
 
-    def update(self, at, now, rows, visible=None):
+    def update(self, at, now, rows, visible=None, lamps=None):
         if self.future is not None and self.future.done():
             try:
                 png, self.page_count = self.future.result()
@@ -74,11 +76,11 @@ class WebBoard:
 
         # rows is replaced, never mutated, when public data changes. Physical
         # dimming and transient HDMI failures do not invalidate a good PNG.
-        selection = (now.astimezone(EASTERN).date(), rows, self.page, self.variant, insets)
+        selection = (now.astimezone(EASTERN).date(), rows, self.page, self.variant, insets, lamps)
         if selection != self.selection:
             self.selection = selection
             self.pending = (now, rows, self.page, self.variant, insets, self.settings.font_stroke,
-                            image, page_count)
+                            image, page_count, lamps)
         if self.pending is not None and self.future is None and at >= self.retry_at:
             self.future = self.worker.submit(encode_board, *self.pending)
             self.pending = None

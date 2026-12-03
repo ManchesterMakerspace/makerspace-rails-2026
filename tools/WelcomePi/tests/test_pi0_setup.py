@@ -139,7 +139,7 @@ class Commissioning(unittest.TestCase):
         output = StringIO()
         with patch.object(check, "start_mqtt", side_effect=subscribe), redirect_stdout(output):
             check.probe_mqtt(self.settings, watch=True)
-        self.assertIn(f"all {len(check.TOPICS)} kiosk subscriptions", output.getvalue())
+        self.assertIn(f"all {len(check.subscriptions(self.settings))} kiosk subscriptions", output.getvalue())
         self.assertIn("Received a fresh door check-in from a matching location", output.getvalue())
         self.assertIn("activity/checkins/activeMember/Reader01", output.getvalue())
         self.assertIn("eligible member's agenda", output.getvalue())

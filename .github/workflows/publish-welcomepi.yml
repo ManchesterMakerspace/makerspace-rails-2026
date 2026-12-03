@@ -46,6 +46,8 @@ jobs:
           bash -n setup.sh
           bash -n workstation/setup.sh
           systemd-analyze verify deploy/welcomepi-update.service deploy/welcomepi-update.timer
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin
           python -m pip install -r requirements-test.txt
           python -B -m unittest discover -v -s tests
 

@@ -22,6 +22,28 @@ For a broker signed by a private CA, copy the CA's public certificate to the Pi,
 
 ## What crosses the broker
 
+Occupancy sensors publish plain text under the comma-separated roots in
+`FLOORPLAN_TOPICS` (default `floorplan/#`). WelcomePi subscribes to each
+root and its descendants, with and without a leading slash. Subscription filters
+follow MQTT case rules. Within those filters, the first workshop name or alias
+in SVG group order that occurs anywhere in the topic wins, ignoring case.
+For example, `/floorplan/woodshop3/mmwave` selects **wood**, and
+`floorplan/welding/motion` selects **metal**. Retained messages count on receipt.
+
+| Sensor payload | Appearance |
+| --- | --- |
+| `0`, `off`, `snow` | Monochrome |
+| `1`–`100` | Original artwork over green at the given opacity percentage |
+| `on` | Original artwork over 100% green |
+| Other CSS named color | Original artwork over that color at 100% opacity |
+
+Surrounding whitespace and letter case are ignored. An unrecognized payload
+updates last seen for the matched workshop and preserves its appearance.
+Each stale check subtracts 30 percentage points after 60 seconds of silence.
+The check interval is configured with `FLOORPLAN_DECAY_INTERVAL_SECONDS` (default 60).
+Refused lamp filters appear in commissioning diagnostics. Granted door and
+directory subscriptions can still support member welcomes.
+
 | Publisher | Topic or subscription filter | What WelcomePi does |
 | --- | --- | --- |
 | Door activity publisher | `activity/checkins/#` | Receives activity such as `welcome` and `processed`. The last topic segment identifies the sending reader. A fresh name-only arrival can show a first-name greeting. A card UID lets the kiosk look up the assigned member and check eligibility for the agenda. |
@@ -66,6 +88,7 @@ collection_grants() {
 }
 
 printf '%s\n' 'user welcomepi' 'topic read activity/checkins/#'
+printf '%s\n' 'topic read floorplan/#' 'topic read /floorplan/#'
 collection_grants read
 printf '\n%s\n' 'user changestream2mqtt'
 collection_grants write
@@ -82,5 +105,5 @@ Configure the bridge credentials on the **ChangeStream2MQTT host** using `MQTT_U
 
 At the kiosk's configured syslog destination, **DEBUG** marks receipt on either check-in feed before parsing. **INFO** marks a greeting or accepted scan. **WARNING** explains skipped welcomes. **ERROR** marks a failed member identification. A name-only public greeting may produce both a greeting entry and an identification error. [Kiosk logging](README.md)
 
-1. On the Pi, from the transferred WelcomePi directory, run `sudo bash setup.sh check`. With all grants in place, look for **MQTT acknowledged all 53 kiosk subscriptions.** If the check reports missing information-screen topics, grant the listed reads and rerun it.
+1. On the Pi, run `sudo bash setup.sh check` from the transferred WelcomePi directory. The check prints the number of acknowledged subscriptions for the configured roots. Grant any listed missing reads for both spellings of your floorplan roots and rerun the check.
 2. Run `sudo bash setup.sh watch-door`, wait for **Listening**, then use a working fob at a matching door. The observer reports any missing information-screen grants and continues listening for a door check-in for up to 90 seconds. It reports the received topic and whether the record included a UID. [Door commissioning procedure](setup-pi0.MD)

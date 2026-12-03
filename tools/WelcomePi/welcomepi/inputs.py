@@ -13,6 +13,7 @@ import paho.mqtt.client as mqtt
 
 from .checkin_payload import CheckinFormatError, parse_checkin
 from .logs import driver_detail
+from .occupancy import appearance
 from .recent import COPY_INTERVAL, Checkin, compatible_names
 from .state import CARD_FIELDS, MEMBER_FIELDS, PERSONAL_SECONDS, UTC, uid_key
 
@@ -175,7 +176,13 @@ def reason_text(reason, legacy, properties=None):
     return f"{description} ({code})" + (f" — {message}" if message else "")
 
 
+def subscriptions(settings):
+    floorplan = [(topic, 2) for topic in settings.floorplan_topics]
+    return list(dict.fromkeys(TOPICS + floorplan))
+
+
 def start_mqtt(settings, emit, stats=None):
+    topics = subscriptions(settings)
     feed = DoorFeed(on_persisted_checkin=lambda at: emit("information_change", "checkins", at),
                     on_checkin_time=stats.checkin if stats is not None else None)
     pending = None
@@ -193,7 +200,7 @@ def start_mqtt(settings, emit, stats=None):
         nonlocal pending, timer
         with subscription_lock:
             clear_subscription()
-            rc, mid = client.subscribe(TOPICS)
+            rc, mid = client.subscribe(topics)
             if rc != mqtt.MQTT_ERR_SUCCESS:
                 LOG.error("MQTT subscribe failed: %s", reason_text(rc, mqtt.error_string))
                 emit("disconnected")
@@ -229,12 +236,12 @@ def start_mqtt(settings, emit, stats=None):
             if mid != pending:
                 return
             clear_subscription()
-        if len(grants) != len(TOPICS):
-            LOG.error("MQTT subscription failed: received %d of %d grants", len(grants), len(TOPICS))
+        if len(grants) != len(topics):
+            LOG.error("MQTT subscription failed: received %d of %d grants", len(grants), len(topics))
             emit("disconnected")
             return
         refused = {topic: reason_text(qos, lambda _: "subscription refused", properties)
-                   for (topic, _), qos in zip(TOPICS, grants) if getattr(qos, "value", qos) not in (0, 1, 2)}
+                   for (topic, _), qos in zip(topics, grants) if getattr(qos, "value", qos) not in (0, 1, 2)}
         if refused:
             LOG.error("MQTT subscription failed: %s", ", ".join(f"{topic}: {why}" for topic, why in refused.items()))
             if any(topic in refused for topic, _ in CORE_TOPICS):
@@ -256,6 +263,8 @@ def start_mqtt(settings, emit, stats=None):
         now, at = datetime.now(UTC), time.monotonic()
         if stats is not None:
             stats.received(msg.topic, now, at)
+        if any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
+            emit("floorplan", msg.topic, appearance(msg.payload), now, at)
         try:
             event = feed.message(msg.topic, msg.payload, msg.retain, now, at)
         except (BSONError, ValueError, KeyError, TypeError, OverflowError, AttributeError, OSError, RecursionError) as error:

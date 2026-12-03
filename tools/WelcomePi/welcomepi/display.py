@@ -100,6 +100,36 @@ class Output:
             image = image.transpose(TRANSPOSE[self.angle])
         fb = self.frames[self.back]
         self.maps[self.back][:] = image.tobytes("raw", "BGRX", fb.stride(0), 1)
+        self.flip()
+        self.patch_ready = False
+
+    def present_strip(self, image, position):
+        x, y = position
+        w, h = self.size
+        if self.angle == 90:
+            x, y = y, w - x - image.width
+        elif self.angle == 180:
+            x, y = w - x - image.width, h - y - image.height
+        elif self.angle == 270:
+            x, y = h - y - image.height, x
+        if self.angle:
+            image = image.transpose(TRANSPOSE[self.angle])
+        dest = self.maps[self.back]
+        if not self.patch_ready:
+            # The back buffer may still contain a different page. Seed it once
+            # after each full paint, then each flip replaces the entire strip.
+            dest[:] = memoryview(self.maps[1 - self.back])
+        stride = self.frames[self.back].stride(0)
+        row_bytes = image.width * 4
+        pixels = memoryview(image.tobytes("raw", "BGRX"))
+        for row in range(image.height):
+            start = (y + row) * stride + x * 4
+            dest[start:start + row_bytes] = pixels[row * row_bytes:(row + 1) * row_bytes]
+        self.flip()
+        self.patch_ready = True
+
+    def flip(self):
+        fb = self.frames[self.back]
         req = self.kms.AtomicReq(self.card)
         if not self.active:
             req.add(self.conn, "CRTC_ID", self.crtc.id)

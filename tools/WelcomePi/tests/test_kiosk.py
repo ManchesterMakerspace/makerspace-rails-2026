@@ -12,7 +12,7 @@ from welcomepi.app import Kiosk
 from welcomepi.config import Settings
 from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
-from welcomepi.inputs import DoorFeed, TOPICS, start_mqtt
+from welcomepi.inputs import DoorFeed, start_mqtt, subscriptions
 from welcomepi.ledger import Avatar, Details
 from welcomepi.reader import CardPresence
 from welcomepi.recent import Checkin
@@ -154,9 +154,10 @@ class Inputs(unittest.TestCase):
             client = start_mqtt(settings, emit)
         self.assertIs(client, factory.return_value)
         client.on_connect(client, None, None, 0)
-        client.subscribe.assert_called_once_with(TOPICS)
+        topics = subscriptions(settings)
+        client.subscribe.assert_called_once_with(topics)
         emit.assert_not_called()
-        client.on_subscribe(client, None, 1, [2] * len(TOPICS))
+        client.on_subscribe(client, None, 1, [2] * len(topics))
         emit.assert_called_once_with("subscribed")
         with self.assertLogs("welcomepi.inputs"):
             client.on_message(client, None, SimpleNamespace(topic="members/update", retain=False,
@@ -208,7 +209,7 @@ class Controller(unittest.TestCase):
         self.k.web_board.worker = ManualExecutor()
         self.k.tick()
 
-    def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout):
+    def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout, strip):
         self.frames.append(SimpleNamespace(page=screen.page, member=screen.member, greeting=screen.greeting,
                                            record_first=screen.record_first, data=dict(data), jobs=list(self.k.jobs),
                                            number=page, variant=variant, dimmed=dimmed))
@@ -795,7 +796,7 @@ class Controller(unittest.TestCase):
             self.finish("leaders", [("New volunteer", "5 points")])
 
         for call in publish.call_args_list:
-            _, _, rows, displayed_board = call.args
+            _, _, rows, displayed_board, _ = call.args
             self.assertIsNone(displayed_board)
             self.assertLessEqual(rows.keys(), {"recent", "leaders", "opportunities"})
             self.assertIn(rows.get("opportunities"), (None, [("Public task", "")]))

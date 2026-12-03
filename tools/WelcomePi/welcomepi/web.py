@@ -63,6 +63,7 @@ class WebState:
         self.started = clock()
         self.lock = Lock()
         self.last_message = None
+        self.floorplan = (None, ())
         self.mongo_topics = {}
         self.subscription = "Awaiting subscriptions"
         self.checkins = {}
@@ -101,6 +102,10 @@ class WebState:
         with self.lock:
             self.png, self.published_at = png, self.clock()
 
+    def occupancy(self, received, lamps):
+        with self.lock:
+            self.floorplan = received, lamps
+
     def image(self):
         with self.lock:
             return self.png
@@ -110,6 +115,7 @@ class WebState:
             topics = dict(self.mongo_topics)
             checkins = dict(self.checkins)
             mqtt, subscription = self.last_message, self.subscription
+            floorplan, lamps = self.floorplan
             history_status = self.history_status
             image_at, size = self.published_at, len(self.png or b"")
         at, now = self.clock(), self.wall()
@@ -125,6 +131,7 @@ class WebState:
             ("Last recorded door check-in", event("recorded", history_status)),
             ("Last door activity announcement", event("activity", "None observed since startup")),
             ("MQTT subscriptions", subscription),
+            ("Last floorplan message received", timestamp(floorplan) if floorplan else "Never"),
             ("Last MQTT message received", mqtt.describe(at) if mqtt else "None received"),
             ("Last Mongo change-topic message received", last_mongo.describe(at) if last_mongo else "None received"),
             ("Public board image", f"{size:,} bytes, cached {elapsed(at - image_at)} ago"
@@ -135,6 +142,10 @@ class WebState:
             return f'<tr><th scope="row">{escape(label)}</th><td>{escape(value)}</td></tr>'
 
         details = "".join(row(label, value) for label, value in rows)
+        workshops = "".join(
+            f'<tr><th scope="row">{escape(name)}</th><td>{escape(color or "None")}</td>'
+            f'<td>{opacity:g}%</td><td>{timestamp(seen) if seen else "Never"}</td></tr>'
+            for name, color, opacity, seen in lamps)
         receipts = "".join(row(topic, receipt.describe(at)) for topic, receipt in sorted(topics.items()))
         return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -142,7 +153,8 @@ class WebState:
 body {{ font: 1rem system-ui, sans-serif; margin: 1rem; }} table {{ border-collapse: collapse; }}
 th, td {{ text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #ccc; overflow-wrap: anywhere; }}
 </style></head><body><h1>WelcomePi statistics</h1><table>{details}</table>
-<h2>Mongo topics received</h2><table><tr><th>Topic</th><th>Last received</th></tr>
+<h2>Workshop occupancy</h2><table><tr><th>Shop</th><th>Background color</th><th>Opacity</th><th>Last seen</th></tr>
+{workshops}</table><h2>Mongo topics received</h2><table><tr><th>Topic</th><th>Last received</th></tr>
 {receipts or '<tr><td colspan="2">None received since startup</td></tr>'}</table></body></html>""".encode("utf-8")
 
 

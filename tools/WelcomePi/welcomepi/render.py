@@ -190,6 +190,41 @@ def information_pages(rows, size, width, capacity):
     return pages
 
 
+def body_size(w, h):
+    return max(14, min(44, w // 36, h // 32))
+
+
+def palette_for(variant, dimmed):
+    return ((DIM_LIGHT, DIM_DARK) if dimmed else (LIGHT, DARK))[variant % 2]
+
+
+def lamp_strip(size, screen, variant, dimmed, insets, snapshot):
+    """Return an upright strip image and its position in full display coordinates."""
+    if not snapshot or (screen.page != "board" and screen.page not in INFORMATION_TITLES):
+        return None
+    left, top, right, bottom = insets
+    w, h = size[0] - left - right, size[1] - top - bottom
+    art, states = snapshot
+    face = body_size(w, h)
+    small = max(12, face * 4 // 5)
+    line = round(face * 1.55)
+    header = min(5 * face + small, max(80, h // 3))
+    if screen.page == "board":
+        header = max(header, qr_modules(dimmed).width * 3 + face)
+    elif screen.page == "impact":
+        header = 3 * face + max(face * 2, h // 8) + 3 * line
+    # Preserve room for a heading, a populated row, padding and the page counter.
+    available = h - header - 2 * face - 2 * line - 2 * small
+    if w <= 0 or available < 1:
+        return None
+    width = w if w / art.ratio <= available else max(1, int(available * art.ratio))
+    height = min(available, max(1, round(width / art.ratio)))
+    palette = palette_for(variant, dimmed)
+    image = art.draw((width, height), palette.paper, palette.ink, states)
+    above = variant % 2 == 1 and screen.page != "impact"
+    return image, (left + (w - width) // 2, top if above else top + h - height)
+
+
 class Canvas:
     def __init__(self, size, *, variant=0, dimmed=False, stroke=0):
         self.w, self.h = size
@@ -198,11 +233,10 @@ class Canvas:
         self.lower_header = variant % 2 == 1
         self.media_left = variant % VARIANT_COUNT in (1, 2)
         self.dimmed = dimmed
-        palettes = (DIM_LIGHT, DIM_DARK) if dimmed else (LIGHT, DARK)
-        self.palette = palettes[variant % 2]
+        self.palette = palette_for(variant, dimmed)
         self.image = Image.new("RGB", size, self.palette.paper)
         self.draw = ImageDraw.Draw(self.image)
-        size = max(14, min(44, self.w // 36, self.h // 32))
+        size = body_size(self.w, self.h)
         self.body = font(size)
         self.bold = font(size, True)
         self.small = font(max(12, size * 4 // 5))
@@ -612,14 +646,22 @@ class Canvas:
 
 
 def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(0, 0, 0, 0), stroke=0,
-           information_layout=information_pages):
+           information_layout=information_pages, strip=None):
     left, top, right, bottom = insets
     viewport = (size[0] - left - right, size[1] - top - bottom)
     if min(viewport) <= 0:
         raise ValueError(f"WelcomePi insets {insets} leave no visible area on a {size[0]}x{size[1]} display")
-    canvas = Canvas(viewport, variant=variant, dimmed=dimmed, stroke=stroke)
+    strip_height = strip[0].height if strip else 0
+    canvas = Canvas((viewport[0], viewport[1] - strip_height), variant=variant, dimmed=dimmed, stroke=stroke)
     count = draw_page(canvas, screen, now, data, page, information_layout)
-    image = ImageOps.expand(canvas.image, border=insets, fill="black") if any(insets) else canvas.image
+    image = canvas.image
+    if strip:
+        band, (x, y) = strip
+        image = Image.new("RGB", viewport, canvas.palette.paper)
+        image.paste(canvas.image, (0, strip_height if y == top else 0))
+        image.paste(band, (x - left, y - top))
+    if any(insets):
+        image = ImageOps.expand(image, border=insets, fill="black")
     return image, count
 
 
