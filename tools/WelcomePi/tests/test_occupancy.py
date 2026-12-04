@@ -39,10 +39,31 @@ class FilterAndPayload(unittest.TestCase):
                 patch.object(entry, "Display"), patch.object(entry, "kiosk_logging"), patch.object(entry, "run", run):
             entry.main()
 
-    def test_missing_art_at_startup_keeps_kiosk_and_floorplan_receipt_stats_available(self):
+    def test_artwork_paths_and_missing_override_at_startup(self):
+        for value in ({}, {"FLOORPLAN_SVG_PATH": ""}):
+            self.assertEqual(Settings.load(dict(ENV, **value)).floorplan_svg_path, DEFAULT_SVG)
+        with TemporaryDirectory() as folder:
+            default = Path(folder, DEFAULT_SVG.name)
+            alternate = default.with_name("North Wing.svg")
+            alternate.write_bytes(DEFAULT_SVG.read_bytes().replace(b'lobby|library', b'north|library'))
+            with patch("welcomepi.config.DEFAULT_SVG", default):
+                cfg = Settings.load(dict(ENV, FLOORPLAN_SVG_PATH=alternate.name))
+            self.assertEqual(cfg.floorplan_svg_path, alternate)
+            self.assertEqual(Settings.load(dict(ENV, FLOORPLAN_SVG_PATH=str(alternate))).floorplan_svg_path, alternate)
+            self.assertIn("north", [tile.names[0] for tile in Artwork.load(cfg.floorplan_svg_path).tiles])
+            alternate.unlink()
+            with self.assertLogs("welcomepi.occupancy.artwork", "ERROR") as errors:
+                kiosk = Kiosk(cfg, Mock(), Mock(), Mock(output=None))
+            self.addCleanup(kiosk.close)
+            self.assertIn(str(alternate), errors.output[0])
+            self.assertIn(str(DEFAULT_SVG), errors.output[0])
+            self.assertIn("lobby", kiosk.occupancy.lamps)
+
+    def test_missing_override_and_default_keep_kiosk_and_receipt_stats_available(self):
         with TemporaryDirectory() as folder:
             cfg = Settings.load(dict(ENV, FLOORPLAN_SVG_PATH=str(Path(folder, "missing.svg"))))
-            with self.assertLogs("welcomepi.app", "WARNING"):
+            with patch("welcomepi.occupancy.DEFAULT_SVG", Path(folder, DEFAULT_SVG.name)), \
+                    self.assertLogs("welcomepi", "WARNING"):
                 kiosk = Kiosk(cfg, Mock(), Mock(), Mock(output=None))
             self.addCleanup(kiosk.close)
             with self.assertLogs("welcomepi.occupancy", "WARNING") as log:
@@ -225,6 +246,11 @@ class WorkshopStrip(unittest.TestCase):
             with self.assertLogs("welcomepi.app", "WARNING"):
                 reload()
             self.assertIs(k.lamps, previous)
+            path.unlink()
+            with self.assertLogs("welcomepi.occupancy.artwork", "ERROR"):
+                reload()
+            self.assertIsNot(k.lamps, previous)
+            self.assertEqual(k.occupancy.lamps["lobby"].opacity, 40)
             path.write_bytes(DEFAULT_SVG.read_bytes().replace(b'lobby|library', b'Lobby|books'))
             reload()
             self.assertEqual(k.occupancy.lamps["lobby"].opacity, 40)

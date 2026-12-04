@@ -155,6 +155,8 @@ class Settings:
         stroke = pixels(env, "WELCOMEPI_FONT_STROKE")
         if stroke > 3:
             raise ValueError("WELCOMEPI_FONT_STROKE must be between 0 and 3 pixels")
+        artwork = env.get("FLOORPLAN_SVG_PATH") or DEFAULT_SVG.name
+        artwork_path = DEFAULT_SVG.parent / artwork if os.path.basename(artwork) == artwork else Path(artwork)
         return cls(required("MLAB_URI"), required("LEDGER_URI"), required("MQTT_HOST"),
                    int(env.get("MQTT_PORT", "8883" if tls == "true" else "1883")), tls == "true",
                    env.get("MQTT_USERNAME"), env.get("MQTT_PASSWORD"),
@@ -168,7 +170,7 @@ class Settings:
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    opportunity_min_points=minimum, idle_display=idle_display,
                    floorplan_topics=floorplan_filters(env.get("FLOORPLAN_TOPICS", "floorplan/#")),
-                   floorplan_svg_path=Path(env.get("FLOORPLAN_SVG_PATH") or DEFAULT_SVG),
+                   floorplan_svg_path=artwork_path,
                    floorplan_decay_interval_seconds=positive_interval(env, "FLOORPLAN_DECAY_INTERVAL_SECONDS",
                                                                     60, "seconds"),
                    information_refresh_seconds=positive_interval(env, "WELCOMEPI_INFORMATION_REFRESH_SECONDS",

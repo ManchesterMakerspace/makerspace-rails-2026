@@ -178,7 +178,7 @@ Enrollment saves the installed code as the first rollback copy, adopts the exist
 | --- | --- |
 | Rails-only edit | The push skips the WelcomePi workflow. |
 | Kiosk guide, tests, installer or unit only | The workflow compares runtime files and leaves the published release alone. Apply host provisioning changes during maintenance. |
-| Kiosk Python package or `pi0/check.py` | GitHub tests the runtime and publishes a new checksum. The Pi verifies the archive, reuses its venv, and restarts the display once. The generic board returns on startup. |
+| Kiosk Python package (including new SVGs) or `pi0/check.py` | GitHub tests the runtime and publishes a new checksum. The Pi installs the files under their Git names, reuses its venv, and restarts the display once. Before publishing SVG filenames with spaces, refresh older host updaters once using the maintenance procedure below. |
 | `requirements.txt` | The Pi builds a separate native venv as the unprivileged `welcomepi-build` account. The working venv stays available during the build. After activation, repeat the local tap and door check. |
 
 GitHub publishes only the runtime ZIP and manifest, together in one commit. A daily comparison at 05:17 UTC also picks up changes from very large merges that can exceed GitHub's path-filter limits. The Pi fetches both files by that immutable commit. Normal polls keep their HTTP cache in `/run`. The archive is verified in memory, unchanged files are hard-linked, and the Pi retains the current and previous managed releases. The original installer venv remains at its commissioning path. The updater holds a lock shared with the installer and leaves a deliberately stopped display in maintenance.

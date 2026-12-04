@@ -9,7 +9,9 @@ and sleep. The default check subtracts 30 percentage points each minute from sho
 quiet for at least 60 seconds. Floorplan traffic also updates the per-shop statistics
 on `/stats.html`. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
-state. An initial artwork failure leaves the other kiosk functions available.
+state. Each load retries the configured artwork. If it is missing, the service logs
+an error to the configured log and stderr and tries the bundled default. An initial
+artwork failure leaves the other kiosk functions available.
 The service logs reload errors and retains the last working strip.
 Floorplan subscription failures identify the affected MQTT filters on stderr
 and in syslog. For messages with an unknown shop or an unparsable payload,
@@ -164,7 +166,10 @@ and exit unsuccessfully on a failed check.
 The [Publish WelcomePi workflow](../.github/workflows/publish-welcomepi.yml)
 runs on GitHub for changes under `tools/WelcomePi/**` on `master`, on manual
 dispatch for `master`, and daily at 05:17 UTC. It compares committed runtime
-bytes with the published checksum and tests changed releases. The publisher
+bytes with the published checksum and tests changed releases. An SVG-only change
+under `tools/WelcomePi/welcomepi/` also publishes a release. Enrolled kiosks
+install the new artwork on their next successful update. Refresh older host
+updaters once before publishing artwork with spaces in its filename. The publisher
 rechecks the runtime on `master` before advancing `welcomepi-deploy` with an
 archive and manifest in one commit. Pull requests touching the kiosk or its
 workflow run the same Linux tests with read-only permissions. The GitHub Actions

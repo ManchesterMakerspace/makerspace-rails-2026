@@ -18,7 +18,7 @@ from pymongo.monitoring import CommandFailedEvent
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.logs import HDMI_CABLE_LOG, MongoFailures, driver_detail, kiosk_logging
-from welcomepi.occupancy import Occupancy
+from welcomepi.occupancy import Artwork, DEFAULT_SVG, Occupancy
 
 
 def settings(**extra):
@@ -184,6 +184,9 @@ class MqttErrors(unittest.TestCase):
                     patch("welcomepi.logs.LOCAL_SYSLOG") as local, patch("welcomepi.logs.SysLogHandler") as syslog:
                 local.is_socket.return_value = destination == "local syslog"
                 with kiosk_logging(config):
+                    with TemporaryDirectory() as folder:
+                        missing = Path(folder, "absent.svg")
+                        Artwork.load(missing)
                     client = start_mqtt(config, handle)
                     client.on_connect(client, None, {}, 0)
                     grants = [128 if t in ("/lab/#", "tools/update") else 2 for t, _ in subscriptions(config)]
@@ -193,6 +196,8 @@ class MqttErrors(unittest.TestCase):
                         client.on_message(client, None, SimpleNamespace(topic=topic, payload=payload, retain=False))
 
                 lines = stderr.getvalue().splitlines()
+                artwork_error = f"Floorplan SVG missing: {missing}. Falling back to {DEFAULT_SVG}"
+                self.assertEqual(sum("ERROR " + artwork_error in line for line in lines), 1)
                 subscription = "MQTT subscription failed for '/lab/#': subscription refused (128)"
                 self.assertEqual(sum(subscription in line for line in lines), 1)
                 self.assertEqual(sum("no matching shop name or alias" in line and
@@ -207,6 +212,7 @@ class MqttErrors(unittest.TestCase):
                 else:
                     self.assertNotIn("tools/update", stderr.getvalue())
                     records = [call.args[0].getMessage() for call in syslog.return_value.handle.call_args_list]
+                    self.assertEqual(records.count(artwork_error), 1)
                     self.assertEqual(records.count(subscription), 1)
                     self.assertTrue(any("tools/update" in record for record in records))
                     self.assertFalse(any("payload=" in record for record in records))

@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageChops, ImageColor, ImageOps
 
-from .logs import FLOORPLAN_MESSAGE_LOG
+from .logs import FLOORPLAN_ART_LOG, FLOORPLAN_MESSAGE_LOG
 
 
 DEFAULT_SVG = Path(__file__).with_name("shop_indicators_strip_named.svg")
@@ -62,7 +62,16 @@ class Artwork:
 
     @classmethod
     def load(cls, path):
-        root = ET.fromstring(Path(path).read_bytes())
+        path = Path(path)
+        try:
+            data = path.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            if path == DEFAULT_SVG:
+                FLOORPLAN_ART_LOG.error("Default floorplan SVG missing: %s", path)
+                raise
+            FLOORPLAN_ART_LOG.error("Floorplan SVG missing: %s. Falling back to %s", path, DEFAULT_SVG)
+            data = DEFAULT_SVG.read_bytes()
+        root = ET.fromstring(data)
         _, _, width, height = map(float, root.attrib.get("viewBox", "").replace(",", " ").split())
         if not (width >= height > 0 and math.isfinite(width / height)):
             raise ValueError("Expected a horizontal SVG viewBox")
