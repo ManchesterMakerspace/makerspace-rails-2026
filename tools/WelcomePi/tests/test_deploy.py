@@ -25,6 +25,25 @@ def write_tree(root, entries):
         path.write_bytes(data)
 
 
+def installation_root(test):
+    if sys.platform == "win32":
+        # Windows kiosk developers can exercise POSIX directory links without administrator privileges.
+        from pyfakefs.fake_filesystem import OSType
+        from pyfakefs.fake_filesystem_unittest import Patcher
+        patcher = Patcher()
+        patcher.setUp()
+        test.addCleanup(patcher.tearDown)
+        patcher.fs.os = OSType.LINUX
+        # Windows shutil probes NTFS reparse attributes even on the simulated Linux filesystem.
+        test.enterContext(patch.object(update.shutil, "rmtree", patcher.fs.remove_object))
+        root = Path("/kiosk-tests")
+    else:
+        temp = TemporaryDirectory()
+        test.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+    return root
+
+
 class Publication(unittest.TestCase):
     """Use real Git pushes against a disposable local origin, including the first orphan commit."""
 
@@ -67,6 +86,37 @@ class Publication(unittest.TestCase):
 
     def remote(self, *args):
         return self.git("--git-dir", str(self.origin), *args)
+
+    def test_svg_only_publication_reaches_an_enrolled_pi(self):
+        original = self.inspect()["sha256"]
+        self.publisher("publish", original)
+        added = {"welcomepi/North Wing.svg": b"<svg id='north'/>",
+                 "welcomepi/upper.SVG": b"<svg id='upper'/>"}
+        write_tree(self.tool, added)
+        revision = self.commit()
+        changed = self.inspect()
+        self.assertEqual(changed["changed"], "true")
+        self.assertNotEqual(changed["sha256"], original)
+        self.publisher("publish", changed["sha256"])
+        ref = "welcomepi-deploy"
+        manifest = self.remote("show", ref + ":manifest.json")
+        archive = self.remote("show", ref + ":welcomepi.zip")
+        self.assertEqual(release.read_manifest(manifest)["source"], revision)
+        channel = Mock(spec=update.Channel)
+        channel.head.return_value = (self.remote("rev-parse", ref).decode().strip(), '"new"')
+        channel.file.side_effect = [manifest, archive]
+        root = installation_root(self)
+        write_tree(root, {**BASE, ".venv/bin/python": b"interpreter"})
+        ram = root / "run"
+        ram.mkdir()
+        host = Mock(spec=update.Host)
+        host.active.return_value = True
+        pi = update.Installation(root, ram, host, channel)
+        pi.enroll()
+        pi.poll()
+        host.restart.assert_called_once_with()
+        for name, data in added.items():
+            self.assertEqual((pi.current / name).read_bytes(), data)
 
     def test_subdirectory_filter_and_atomic_reproducible_publication(self):
         original = self.inspect()
@@ -114,7 +164,8 @@ class ReleaseFormat(unittest.TestCase):
             release.unpack(archive, "a" * 64)
 
     def test_only_bounded_regular_runtime_files_are_accepted(self):
-        for name in ("README.md", ".venv/config", "welcomepi/../config", "welcomepi/.env"):
+        for name in ("README.md", ".venv/config", "welcomepi/../config", "welcomepi/.env",
+                     "welcomepi/../North Wing.svg", "welcomepi/sub dir/art.svg", "welcomepi/foo\\bar.svg"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 release.pack({**BASE, name: b"x"})
         stream = io.BytesIO(release.pack(BASE))
@@ -180,21 +231,7 @@ class StartupCheck(unittest.TestCase):
 
 class PiUpdates(unittest.TestCase):
     def setUp(self):
-        if sys.platform == "win32":
-            # Windows kiosk developers can exercise POSIX directory links without administrator privileges.
-            from pyfakefs.fake_filesystem import OSType
-            from pyfakefs.fake_filesystem_unittest import Patcher
-            patcher = Patcher()
-            patcher.setUp()
-            self.addCleanup(patcher.tearDown)
-            patcher.fs.os = OSType.LINUX
-            # Windows shutil probes NTFS reparse attributes even on the simulated Linux filesystem.
-            self.enterContext(patch.object(update.shutil, "rmtree", patcher.fs.remove_object))
-            root = Path("/kiosk-tests")
-        else:
-            temp = TemporaryDirectory()
-            self.addCleanup(temp.cleanup)
-            root = Path(temp.name)
+        root = installation_root(self)
         self.app = root / "app"
         ram = root / "run"
         ram.mkdir(parents=True)
@@ -220,11 +257,13 @@ class PiUpdates(unittest.TestCase):
 
     def test_enrollment_includes_installed_svg_in_the_baseline(self):
         app = self.app.parent / "kiosk-with-lamps"
-        artwork = "welcomepi/shop_indicators_strip_named.svg"
-        write_tree(app, {**BASE, artwork: b"<svg/>", ".venv/bin/python": b"interpreter"})
+        artwork = {"welcomepi/shop_indicators_strip_named.svg": b"<svg/>",
+                   "welcomepi/North Wing.svg": b"<svg id='north'/>"}
+        write_tree(app, {**BASE, **artwork, ".venv/bin/python": b"interpreter"})
         install = update.Installation(app, self.app.parent / "run", self.host, self.feed)
         install.enroll()
-        self.assertEqual((install.active_release(install.current) / artwork).read_bytes(), b"<svg/>")
+        for name, data in artwork.items():
+            self.assertEqual((install.current / name).read_bytes(), data)
 
     def test_app_only_restarts_once_reuses_venv_and_removes_old_modules(self):
         first = {**BASE, "welcomepi/temporary.py": b"# extra"}

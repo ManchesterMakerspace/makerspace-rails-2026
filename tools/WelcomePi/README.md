@@ -161,7 +161,14 @@ The strip opposite the title bar shows current sensor readings on the public boa
 
 On `/stats.html`, **Workshop occupancy** shows the background color, opacity and last receipt in Eastern time for each shop. **Never** means the kiosk has received no matching message since startup or since the shop was added. Compare **Last floorplan message received** with the shop's timestamp to check the subscription and name match. [Topics, aliases and payloads](MQTT.MD#what-crosses-the-broker)
 
-The bundled artwork is `welcomepi/shop_indicators_strip_named.svg`. For local edits, copy it to a persistent file readable by the service account and set `FLOORPLAN_SVG_PATH` in `/etc/welcomepi.env`. Restart once after changing settings. Keep one labeled child group per tile inside the main group. Each label begins with the main name, followed by any aliases separated by `|`. Each tile has a white rounded background rectangle. After editing the SVG, run `sudo systemctl reload welcomepi`. If a reload fails, the previous drawing stays visible. Read `journalctl -t welcomepi` for the cause.
+An unset or empty `FLOORPLAN_SVG_PATH` selects `shop_indicators_strip_named.svg` in the active `welcomepi/` package. To select other artwork, set one of these in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi`.
+
+- `FLOORPLAN_SVG_PATH="North Wing.svg"` selects a file beside the bundled default.
+- `FLOORPLAN_SVG_PATH="/etc/welcomepi/North Wing.svg"` selects a persistent local file readable by the service account.
+
+Both setup scripts include all SVGs directly inside `welcomepi/`. Adding artwork there on GitHub's `master` branch triggers publication even when only SVGs change. Enrolled Pis install the new files under their original names on their next successful update. Before publishing a filename containing spaces, refresh older enrolled Pis once by transferring the updated scripts and running `sudo bash setup.sh install`. [Update maintenance](setup-pi0.MD#recovery-and-maintenance)
+
+Keep one labeled child group per tile inside the main group. Each label begins with the main name, followed by any aliases separated by `|`. Each tile has a white rounded background rectangle. After editing or restoring the SVG, run `sudo systemctl reload welcomepi`. At startup and on reload, a missing configured file produces an **ERROR** in the configured log and on stderr, and the kiosk tries the bundled default. If loading fails, a running kiosk keeps the previous drawing. Follow stderr with `sudo journalctl -b -u welcomepi.service -f`.
 
 ## Operation
 

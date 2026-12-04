@@ -27,8 +27,11 @@ def check_paths(names):
         raise ValueError("Incomplete or oversized WelcomePi release")
     for name in names:
         parts = PurePosixPath(name).parts
+        # Artwork keeps its Git filename, including spaces, in the installed package.
+        artwork = (len(parts) == 2 and parts[0] == "welcomepi" and parts[1].lower().endswith(".svg")
+                   and parts[1].isprintable() and not any(c in parts[1] for c in "\\:"))
         if (not parts or "/".join(parts) != name or
-                not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", p) for p in parts) or
+                not (artwork or all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", p) for p in parts)) or
                 "__pycache__" in parts or name.endswith(".pyc") or
                 not (name in REQUIRED or (len(parts) > 1 and parts[0] == "welcomepi"))):
             raise ValueError(f"Unexpected release path {name!r}")

@@ -187,9 +187,8 @@ class Installation:
         if not (self.root / ".venv/bin/python").is_file():
             raise ValueError("Install WelcomePi and check the working kiosk before enabling updates")
         paths = list((self.root / "welcomepi").glob("*.py"))
-        art = self.root / "welcomepi/shop_indicators_strip_named.svg"
-        if art.is_file():  # Installations predating the lamps can still enroll.
-            paths.append(art)
+        paths.extend(path for path in (self.root / "welcomepi").iterdir()
+                     if path.name.lower().endswith(".svg") and not path.is_symlink() and path.is_file())
         paths.extend((self.root / "pi0/check.py", self.root / "requirements.txt"))
         files = {p.relative_to(self.root).as_posix(): p.read_bytes() for p in paths}
         checksum = release.digest(release.pack(files))

@@ -2,6 +2,8 @@
 Application to handle member management at the Manchester Makerspace.  Connects with
 key fob system for facility entry and Braintree API for payment processing.
 
+The WelcomePi entrance display can use a bundled floorplan SVG by filename or local artwork by full path. See [Workshop occupancy lamps](tools/WelcomePi/README.md#workshop-occupancy-lamps) for configuration and automatic delivery of new artwork.
+
 # Development
 
 Use Ruby 3.4 and the Bundler version under `BUNDLED WITH` in
