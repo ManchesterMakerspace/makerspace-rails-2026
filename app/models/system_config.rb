@@ -48,6 +48,7 @@ class SystemConfig
   GARBAGE_COLLECT_DAY = "garbage_collect_day"
 
   JOB_KEYS = {
+    'google_events_sync' => 'google_events:sync',
     "checkout_expiration_notice" => "checkout_expiration_notice",
     "slack_sync"      => "slack:sync_users",
     "slack_profile_sync" => "slack:sync_profiles",

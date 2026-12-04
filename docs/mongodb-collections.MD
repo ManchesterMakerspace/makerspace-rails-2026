@@ -1,5 +1,20 @@
 # MongoDB Collections
 
+## Staff calendar occurrences
+
+`GoogleEvent` owns the top-level `google_events` collection. Each record represents one
+Google occurrence, uniquely indexed by calendar ID and Google event ID. Additional indexes
+cover calendar/start/end, the saved Eventbrite MongoDB ID, and portal lifecycle/creation
+time. Date-only values retain the exclusive end and calendar timezone. Full refreshes mark
+absent occurrences removed, retaining their identity and links. Creator ID, selected shop,
+portal state, provider ETag and privacy retry state survive refreshes. Draft expiration has
+a lookup index because cleanup must confirm the remote deletion before deleting locally.
+Install the indexes with `bundle exec rake data:ensure_unique_indexes` before enabling writes.
+
+`system_configs` stores the last complete snapshot time and refresh error per calendar.
+`eventbrite_slack_deliveries` also stores Google-only daily reminder receipts, grouped by
+calendar and series or occurrence. Portal mutations write actor and occurrence ID to `audit_logs`.
+
 ## Daily reservation Slack announcements
 
 `reservation_slack_announcements` is a new top-level durable delivery collection

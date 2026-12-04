@@ -683,6 +683,7 @@ job wrapper records `job_status_<admin key>` with a completion time and
 
 | Admin key | Task displayed by API | Manual command | Purpose and effect |
 | --- | --- | --- | --- |
+| `google_events_sync` | `google_events:sync` | `bundle exec rake google_events:sync` | **Sync Google Calendar** runs `GoogleEventsSyncJob`, expires old holds and imports the configured calendar. Records success/failure, snapshot time and refresh errors. See [staff events](eventbrite.md#staff-events-calendar). |
 | `reservation_slack_announcements` | `reservations:announce_today` | `RAILS_ENV=production bundle exec rake reservations:announce_today` | Synchronously runs `ReservationSlackAnnouncementJob`, recording status; maintains each channel's dated reservation summary after 7 AM Eastern, updates saved Slack receipts, and recovers current-day changes. Optional empty invitations follow each shop's setting. Requires an external ten-minute schedule; see [delivery and recovery](#daily-reservation-channel-announcements). |
 | `slack_sync` | `slack:sync_users` | `RAILS_ENV=production bundle exec rake slack:sync_users` | Reads the Slack workspace user list and creates or updates local `SlackUser` identities by matching email addresses to members. It reports created, updated, and unmatched counts to the logs channel. When `slack_sync_enabled` is true, both the task and job wrapper record status. When it is false, the direct task skips and leaves the previous admin-visible status untouched; the job wrapper records the skipped invocation as a success. |
 | `slack_profile_sync` | `slack:sync_profiles` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'SlackProfileSyncJob.perform_now'`. | Performs an expiration-only incremental sync. It selects members whose `expirationTime` is after the saved `slack_profile_sync_last_run_at` checkpoint and at or before the run time, randomizes that materialized list to distribute calls across members, then attempts to write `Expired` to their Slack custom-profile field. A Slack 429 response pauses the affected update for its `Retry-After` duration and is retried up to five times. On the first run, the lower bound is the Unix epoch. It does **not** reconcile active members or unrelated member-status changes. `slack_profile_sync_enabled` can skip the work. The API-displayed `slack:sync_profiles` task does not exist. See the partial-success warning below before relying on its count or status. |
@@ -1804,6 +1805,26 @@ refund timestamp and can fill a missing one without recording import time as a r
 Backfills do not send the rejected `status=both` argument. A query-version marker resets
 legacy order continuation tokens on resume while preserving event-page progress
 and filters. See the operator guide for live historical-completeness checks.
+
+## Staff calendar services
+
+`EventsCalendar::Provider` uses the Workspace calendar OAuth client. `Sync` stages expanded
+pages in memory and commits the complete occurrence window and snapshot timestamp in a MongoDB
+transaction. `Matching` runs on refresh and Eventbrite changes. A saved link survives title
+or time edits. An unavailable linked event triggers an occurrence-specific privacy update.
+Failed updates remain pending for subsequent syncs.
+
+`Admin::StaffEventsController` uses `Browser` for stored staff views, `Timing` for Eastern
+wall times and `Advisories` for shop-scoped conflicts. `Drafts` serializes creation, updates,
+publication, deletion and expiry with sync using a per-calendar Redis lease. It verifies
+private portal markers and sends Google ETags on mutations. Cleanup runs before a configured
+manual sync or upcoming announcer run and retains failed deletions for retry.
+
+`eventbrite:announce_upcoming[days]` refreshes Google before reading Eventbrite. On Google
+refresh failure it reports the age and timestamp of the last complete snapshot. `Reminders`
+uses that snapshot for confirmed public/default unlinked occurrences. The existing delivery
+worker rechecks eligibility and uses the saved Slack receipt to withdraw private or superseded
+Google content. No successful Google snapshot means Eventbrite-only reminders.
 
 ## Eventbrite Slack announcements
 

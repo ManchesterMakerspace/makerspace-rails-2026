@@ -8,6 +8,7 @@ class EventbriteSlackDelivery
   field :day, type: String, default: ''
   field :mode, type: String
   field :event_ids, type: Array, default: []
+  field :calendar_message_digest, type: String
   field :revision, type: Integer, default: 0
   field :delivered_revision, type: Integer, default: -1
   field :channel, type: String

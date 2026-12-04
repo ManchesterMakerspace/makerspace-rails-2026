@@ -144,6 +144,10 @@ RSpec.describe 'Checkout expiration API', type: :request do
           before { allow(CheckoutExpirationNoticeJob).to receive(:perform_later) }
           run_test! { expect(CheckoutExpirationNoticeJob).to have_received(:perform_later).once }
         end
+        context 'staff calendar sync' do
+          let(:body) { { key: 'google_events_sync' } }
+          run_test! { expect(GoogleEventsSyncJob).to have_been_enqueued }
+        end
         context 'reservation announcements run by an Admin' do
           let(:body) { { key: 'reservation_slack_announcements' } }
           run_test! { expect(ReservationSlackAnnouncementJob).to have_been_enqueued }

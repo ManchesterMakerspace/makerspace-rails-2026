@@ -43,6 +43,18 @@ RSpec.describe 'eventbrite announcement tasks' do
     end.to output(a_string_including('"mode":"test","configured_channel":"general","effective_channel":"test_channel"')).to_stderr
   end
 
+  it 'keeps both delivery sources on a failed Google refresh and reports the snapshot' do
+    allow(GoogleEvent).to receive(:calendar_id).and_return('staff@test')
+    allow(EventsCalendar::Sync).to receive(:run).and_raise('Google refresh failed. Last snapshot: yesterday')
+    google = EventbriteSlackDelivery.create!(organization_id: 'google:test', scope_id: 'two', kind: 'reminder', mode: delivery.mode)
+    allow(EventsCalendar::Reminders).to receive(:upcoming).with(1).and_return([google])
+    allow(EventbriteSlackDeliveryJob).to receive(:perform_now) { |id| EventbriteSlackDelivery.find(id).set(due_at: nil) }
+    allow_any_instance_of(EventbriteIntegration::EventListReconciliation).to receive(:finish!)
+    expect { task.invoke }.to output(/Last snapshot: yesterday/).to_stderr
+    expect(EventbriteSlackDeliveryJob).to have_received(:perform_now).with(delivery.id.to_s)
+    expect(EventbriteSlackDeliveryJob).to have_received(:perform_now).with(google.id.to_s)
+  end
+
   it 'resets only known Slack failures and preserves ambiguous sends' do
     delivery.set(failed_at: Time.current, last_error: 'not_in_channel', attempts: 1)
     ambiguous = EventbriteSlackDelivery.create!(organization_id: 'org', scope_id: 'two', kind: 'reminder', mode: delivery.mode,

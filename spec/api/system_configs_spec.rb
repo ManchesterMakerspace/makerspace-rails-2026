@@ -20,7 +20,7 @@ RSpec.describe 'System configuration', type: :request do
       response '200', 'Configuration including the effective open-ticket limit' do
         schema type: :object, required: %w[flags jobs slack volunteer totp security reservation job_schedule], properties: {
           checkout: { type: :object, properties: { checkout_expiration_notice_days: { type: :integer, minimum: 4, default: 14 }, can_manage: { type: :boolean } } },
-          flags: { type: :object }, jobs: { type: :array, items: { type: :object } },
+          flags: { type: :object }, jobs: { type: :array, items: { type: :object, properties: { snapshot_at: { type: :string, nullable: true }, refresh_error: { type: :string, nullable: true } } } },
           slack: { type: :object, required: %w[slack_channel_rm slack_channel_admin slack_channel_tickets], properties: {
             slack_channel_upcoming_events: { type: :string, default: 'upcoming-events', description: 'Eventbrite announcement channel. Unset or blank uses upcoming-events. Existing messages retain their saved channel.' },
             slack_channel_membership: { type: :string, default: 'membership', description: 'Open channel for the weekly renewal list (names and dates only). Unset or blank uses membership.' },

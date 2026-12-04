@@ -25,6 +25,8 @@ class EventbriteEvent
   index({ organization_id: 1, series_id: 1 })
   index({ inventory_refresh_at: 1 })
 
+  after_save :sync_calendar_match, if: -> { GoogleEvent.calendar_id && (previous_changes.keys & %w[_id name starts_at ends_at status]).any? }
+  after_destroy -> { EventsCalendar::Matching.changed(self, destroyed: true) }, if: -> { GoogleEvent.calendar_id }
   after_save :invalidate_changed_display_cache
   after_destroy :invalidate_display_cache
   around_save :publish_event_list_change, if: -> { new_record? || (changed & EventbriteIntegration::EventListIndex::FIELDS).any? }
@@ -48,6 +50,8 @@ class EventbriteEvent
   end
 
   private
+
+  def sync_calendar_match = EventsCalendar::Matching.changed(self)
 
   def publish_event_list_change(&write)
     EventbriteIntegration::EventListCache.with_change(id, &write)

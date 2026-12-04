@@ -9485,6 +9485,7 @@
                   "key": {
                     "type": "string",
                     "enum": [
+                      "google_events_sync",
                       "checkout_expiration_notice",
                       "slack_sync",
                       "slack_profile_sync",
@@ -18270,6 +18271,1000 @@
         }
       }
     },
+    "/admin/staff_events": {
+      "get": {
+        "summary": "Browse stored staff occurrences, combining linked records before pagination",
+        "tags": [
+          "Staff events"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "google",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "eventbrite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "exclude_open_house",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pageNum",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chronological 50-row page, inclusive Eastern date filters",
+            "headers": {
+              "total-items": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "source",
+                      "sources"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string",
+                        "enum": [
+                          "Google",
+                          "Eventbrite"
+                        ]
+                      },
+                      "sources": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "name": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "summary": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "venueLabel": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "publicUrl": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "startsAt": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "endsAt": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "timezone": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "dateStart": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "dateEnd": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "status": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "visibility": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "editId": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "creatorId": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "creatorName": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "etag": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "shopId": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "portalState": {
+                        "type": "string",
+                        "nullable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid date range"
+          },
+          "403": {
+            "description": "Staff role required"
+          },
+          "401": {
+            "description": "Sign in required"
+          }
+        }
+      }
+    },
+    "/admin/staff_events/{source}/{id}": {
+      "get": {
+        "summary": "Read source-specific staff event details",
+        "tags": [
+          "Staff events"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "Google",
+                "Eventbrite"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "combined",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event and available creator or ticket details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "source",
+                    "sources"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "Google",
+                        "Eventbrite"
+                      ]
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "name": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "summary": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "venueLabel": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "publicUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "startsAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "endsAt": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "dateStart": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "dateEnd": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "status": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "editId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "creatorId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "creatorName": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "etag": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "shopId": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "portalState": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown occurrence"
+          }
+        }
+      }
+    },
+    "/admin/staff_events/drafts": {
+      "get": {
+        "summary": "List own resumable holds and available shops",
+        "tags": [
+          "Staff events"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Draft editor options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "drafts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "source",
+                          "sources"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "Google",
+                              "Eventbrite"
+                            ]
+                          },
+                          "sources": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "summary": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "venueLabel": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "publicUrl": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "startsAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "endsAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "timezone": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "dateStart": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "dateEnd": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "status": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "visibility": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "editId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "creatorId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "creatorName": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "etag": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "shopId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "portalState": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    },
+                    "shops": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a private busy hold using a stable requestId",
+        "tags": [
+          "Staff events"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Creator-owned draft and advisory overlaps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "event",
+                    "conflicts"
+                  ],
+                  "properties": {
+                    "event": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "source",
+                        "sources"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "Google",
+                            "Eventbrite"
+                          ]
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "name": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "summary": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "venueLabel": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "publicUrl": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "startsAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "endsAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "timezone": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "dateStart": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "dateEnd": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "status": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "visibility": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "editId": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "creatorId": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "creatorName": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "etag": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "shopId": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "portalState": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "conflicts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "startsAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "endsAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "location": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Staff role required"
+          },
+          "422": {
+            "description": "Invalid time, duration, request ID or configuration"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestId",
+                  "localStart",
+                  "duration"
+                ],
+                "properties": {
+                  "localStart": {
+                    "type": "string",
+                    "description": "Eastern YYYY-MM-DDTHH:mm"
+                  },
+                  "duration": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 24
+                  },
+                  "utcOffset": {
+                    "type": "integer",
+                    "description": "Seconds east of UTC for ambiguous Eastern wall times"
+                  },
+                  "requestId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "venueLabel": {
+                    "type": "string"
+                  },
+                  "shopId": {
+                    "type": "string"
+                  },
+                  "visibility": {
+                    "type": "string"
+                  },
+                  "etag": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/staff_events/{id}/{operation}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "patch": {
+        "summary": "Move a hold, publish it or edit a portal-created event",
+        "tags": [
+          "Staff events"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hold",
+                "publish",
+                "edit"
+              ]
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated Google event and scheduling advisories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "event",
+                    "conflicts"
+                  ],
+                  "properties": {
+                    "event": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "source",
+                        "sources"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "Google",
+                            "Eventbrite"
+                          ]
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "name": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "summary": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "venueLabel": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "publicUrl": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "startsAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "endsAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "timezone": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "dateStart": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "dateEnd": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "status": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "visibility": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "editId": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "creatorId": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "creatorName": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "etag": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "shopId": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "portalState": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "conflicts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "startsAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "endsAt": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "location": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only draft creator, or creator/admin for a published edit"
+          },
+          "409": {
+            "description": "Event identity or version changed"
+          },
+          "503": {
+            "description": "Local storage unavailable; retry the operation"
+          },
+          "502": {
+            "description": "Google request failed"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "localStart",
+                  "duration"
+                ],
+                "properties": {
+                  "localStart": {
+                    "type": "string",
+                    "description": "Eastern YYYY-MM-DDTHH:mm"
+                  },
+                  "duration": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 24
+                  },
+                  "utcOffset": {
+                    "type": "integer",
+                    "description": "Seconds east of UTC for ambiguous Eastern wall times"
+                  },
+                  "requestId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "venueLabel": {
+                    "type": "string"
+                  },
+                  "shopId": {
+                    "type": "string"
+                  },
+                  "visibility": {
+                    "type": "string"
+                  },
+                  "etag": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "description": "Publish and edit require name, summary and venueLabel. Editing also requires etag and visibility."
+        }
+      },
+      "delete": {
+        "summary": "Cancel a private draft or delete a portal-created event",
+        "tags": [
+          "Staff events"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operation",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cancel",
+                "delete"
+              ]
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Google deletion or absence confirmed"
+          },
+          "403": {
+            "description": "Ownership required"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "etag": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/system_configs": {
       "get": {
         "summary": "Read portal configuration (admin or board)",
@@ -18318,7 +19313,17 @@
                     "jobs": {
                       "type": "array",
                       "items": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "snapshot_at": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "refresh_error": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
                       }
                     },
                     "slack": {

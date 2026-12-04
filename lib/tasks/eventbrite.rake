@@ -3,16 +3,30 @@ namespace :eventbrite do
   task :announce_upcoming, [:days] => :environment do |_, args|
     days = args[:days].presence || '1'
     raise ArgumentError, 'days must be a positive whole number' unless days.match?(/\A[1-9][0-9]*\z/)
+    if GoogleEvent.calendar_id
+      begin
+        EventsCalendar::Sync.run
+      rescue StandardError => error
+        warn error.message
+      end
+    end
     configured_channel = SystemConfig.get('slack_channel_upcoming_events').presence || 'upcoming-events'
     warn "Eventbrite Slack routing: #{JSON.generate(
       mode: Service::SlackConnector.message_destination_mode,
       configured_channel: configured_channel,
       effective_channel: Service::SlackConnector.safe_channel(configured_channel)
     )} (new posts; existing messages retain their saved channel)"
-    client = EventbriteIntegration::Backfill::WaitingClient.new
-    reconciliation = EventbriteIntegration::EventListReconciliation.new(client)
     refreshed_ids = []
-    deliveries = EventbriteIntegration::Announcements.new(client).upcoming(days) { |ids| refreshed_ids = ids }
+    begin
+      client = EventbriteIntegration::Backfill::WaitingClient.new
+      reconciliation = EventbriteIntegration::EventListReconciliation.new(client)
+      deliveries = EventbriteIntegration::Announcements.new(client).upcoming(days) { |ids| refreshed_ids = ids }
+    rescue StandardError => error
+      raise unless GoogleEvent.calendar_id
+      eventbrite_error = error
+      deliveries = []
+    end
+    deliveries = EventsCalendar::Reminders.upcoming(days.to_i) + deliveries if GoogleEvent.calendar_id
     counts = Hash.new(0)
     deliveries.each do |delivery|
       previously_posted = delivery.ts.present?
@@ -40,6 +54,7 @@ namespace :eventbrite do
       warn 'Failed records are not retried by announce_upcoming. Correct the reported cause, then run bundle exec rake eventbrite:retry_failed for known failures.'
       warn 'AMBIGUOUS_SEND or sending_at without ts requires checking Slack and reconciling the receipt before retrying; see docs/eventbrite.md.'
     end
+    raise eventbrite_error if eventbrite_error
     reconciliation.finish!(refreshed_ids)
     raise 'Eventbrite announcements incomplete; see delivery details above and docs/eventbrite.md' if counts[:failed] + counts[:deferred] > 0
   rescue StandardError

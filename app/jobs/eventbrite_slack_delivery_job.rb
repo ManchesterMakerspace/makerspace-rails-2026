@@ -3,28 +3,45 @@ class EventbriteSlackDeliveryJob < ApplicationJob
     EventbriteIntegration::Lease.with("slack-delivery:#{id}") do |check|
       delivery = EventbriteSlackDelivery.find(id)
       return if delivery.failed_at || delivery.expired || delivery.due_at.nil? || delivery.due_at > Time.current
-      return unless delivery.mode == Service::SlackConnector.message_destination_mode && EventbriteIntegration::Configuration.organization_allowed?(delivery.organization_id)
+      return unless delivery.mode == Service::SlackConnector.message_destination_mode
+      google = delivery.organization_id.start_with?('google:')
+      if google
+        return unless GoogleEvent.calendar_id && delivery.organization_id == EventsCalendar::Reminders.organization
+      else
+        return unless EventbriteIntegration::Configuration.organization_allowed?(delivery.organization_id)
+      end
       if delivery.sending_at && delivery.ts.blank?
         delivery.set(failed_at: Time.current, last_error: 'AMBIGUOUS_SEND: reconcile Slack receipt before retrying')
         return
       end
       version = delivery.revision
-      events = EventbriteEvent.where(organization_id: delivery.organization_id, :eventbrite_id.in => delivery.event_ids).to_a
-      parent = EventbriteEvent.where(organization_id: delivery.organization_id, eventbrite_id: delivery.scope_id, series_parent: true).first
-      if parent && !parent.announcement_public?
-        events.each { |event| event.invalidated_at = parent.invalidated_at || Time.current }
-      end
-      if delivery.ts.blank?
-        events = events.select(&:announcement_upcoming?)
-        stale = delivery.kind == 'reminder' && delivery.day != Time.current.in_time_zone('America/New_York').to_date.iso8601
-        if events.empty? || stale
+      if google
+        payload = EventsCalendar::Reminders.payload(delivery)
+        unless payload
           delivery.set(expired: true, due_at: nil)
           return
         end
+        events = []
+        parent = nil
+      else
+        events = EventbriteEvent.where(organization_id: delivery.organization_id, :eventbrite_id.in => delivery.event_ids).to_a
+        parent = EventbriteEvent.where(organization_id: delivery.organization_id, eventbrite_id: delivery.scope_id, series_parent: true).first
+        if parent && !parent.announcement_public?
+          events.each { |event| event.invalidated_at = parent.invalidated_at || Time.current }
+        end
+        if delivery.ts.blank?
+          events = events.select(&:announcement_upcoming?)
+          stale = delivery.kind == 'reminder' && delivery.day != Time.current.in_time_zone('America/New_York').to_date.iso8601
+          if events.empty? || stale
+            delivery.set(expired: true, due_at: nil)
+            return
+          end
+        end
+        return if events.empty?
+        payload = EventbriteIntegration::AnnouncementMessage.build(delivery, events, series_url: parent&.announcement_public? ? parent.public_url : nil)
       end
-      return if events.empty?
-      payload = EventbriteIntegration::AnnouncementMessage.build(delivery, events, series_url: parent&.announcement_public? ? parent.public_url : nil)
-      if delivery.delivered_revision != version
+      calendar_digest = Digest::SHA256.hexdigest(payload.to_json) if google
+      if delivery.delivered_revision != version && (!google || calendar_digest != delivery.calendar_message_digest)
         if delivery.ts.present?
           check.call
           Service::SlackConnector.client.chat_update(channel: delivery.channel, ts: delivery.ts, **payload, parse: 'none', link_names: false)
@@ -47,7 +64,10 @@ class EventbriteSlackDeliveryJob < ApplicationJob
           end
         end
         check.call
+        delivery.set(calendar_message_digest: calendar_digest) if google
         delivery.set(delivered_revision: version, attempts: 0, last_error: nil)
+      elsif google && delivery.delivered_revision != version
+        delivery.set(delivered_revision: version)
       end
       # A crash here is repaired without reposting or repeating the successful edit.
       (events + [parent]).compact.each do |event|

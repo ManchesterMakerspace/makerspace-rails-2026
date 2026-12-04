@@ -20,8 +20,8 @@ RSpec.describe 'data:ensure_unique_indexes' do
     task.reenable
   end
 
-  it 'creates all repair indexes and safely repeats the operation' do
-    models = [FixTicket, FixTicketEvent, FixTicketReveal]
+  it 'creates all repair and calendar indexes and safely repeats the operation' do
+    models = [FixTicket, FixTicketEvent, FixTicketReveal, GoogleEvent]
     models.each { |model| model.collection.drop }
     2.times do
       task.reenable

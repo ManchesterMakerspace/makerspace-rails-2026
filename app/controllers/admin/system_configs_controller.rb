@@ -78,7 +78,13 @@ class Admin::SystemConfigsController < AdminController
         task:            task_name,
         last_run_at:     status&.dig(:last_run_at),
         last_run_status: status&.dig(:last_run_status)
-      }
+      }.tap do |job|
+        if job_key == 'google_events_sync' && GoogleEvent.calendar_id
+          key = EventsCalendar::Sync.snapshot_key(GoogleEvent.calendar_id)
+          job[:snapshot_at] = SystemConfig.get(key)
+          job[:refresh_error] = SystemConfig.get("#{key}_error").presence
+        end
+      end
     end
 
     slack = {
@@ -230,6 +236,7 @@ class Admin::SystemConfigsController < AdminController
 
     raise Error::Forbidden.new('Only admins may run checkout expiration notices') if job_key == 'checkout_expiration_notice' && !is_admin?
     case job_key
+    when 'google_events_sync' then GoogleEventsSyncJob.perform_later
     when 'checkout_expiration_notice' then CheckoutExpirationNoticeJob.perform_later
     when 'slack_sync'      then SlackSyncJob.perform_later
     when 'slack_profile_sync' then SlackProfileSyncJob.perform_later
