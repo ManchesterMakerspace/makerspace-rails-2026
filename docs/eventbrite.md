@@ -4,6 +4,32 @@ The Rails receiver imports organization-owned Events, Orders, Attendees and Tick
 Classes into MongoDB. React uses these records for optional signup attribution and
 staff history. Deploy this feature before publishing its wiki instructions.
 
+## Staff Events calendar
+
+Deploy Rails, then install indexes with `bundle exec rake data:ensure_unique_indexes`.
+Set `GOOGLE_EVENTS_CALENDAR_ID` to the literal calendar ID and grant the existing Workspace
+OAuth account writer access. An empty ID disables the integration. After restarting the
+application, run `bundle exec rake google_events:sync` or use **Portal Settings → Jobs →
+Sync Google Calendar → Run Now**. Check the last complete snapshot before deploying the
+React bundle and releasing the wiki draft. The UI uses local API wrappers.
+
+The sync reads the previous 90 days through the next 12 months, including recurring
+exceptions and private entries. A failed page or transaction leaves the previous window
+available to staff and Slack. Jobs shows the last snapshot and any refresh error.
+Match identity uses both instants and whole title words. A saved match takes precedence
+after ordinary edits. An Eventbrite cancellation, unpublication or deletion suppresses a
+Google reminder and attempts to make the linked occurrence private. Inspect `privacy_error`
+on pending records, restore writer access and rerun sync.
+
+Staff open **Events** at `/admin/eventbrite`. Select both sources for combined rows or
+one source to see its own details. Orders, Attendees and signup attribution use Eventbrite.
+**Create New** places a private, tentative busy hold. A repeated Eastern wall time requires
+an explicit offset. Review conflicts and fill in title, description and location; publishing
+confirms the same occurrence and explicitly makes it public. Staff may publish despite
+overlaps. An unpublished hold expires 24 hours after creation on the next cleanup run.
+The creator or an admin can edit or delete published portal events. Retry failed operations
+from the same form. Reopen details to resolve a stale event version.
+
 ## Configuration and receiver
 
 Set `EVENTBRITE_API_KEY` to an Eventbrite **private OAuth token**, not the public
@@ -205,7 +231,7 @@ returns no orders. The global unlinked filter lists orders with no linked attend
 
 Resource Managers, Board and Admins can view imported organizations permitted by
 the optional allowlist (all imported organizations when blank) in the
-Eventbrite menu and member-profile Eventbrite tab. Ordinary members cannot read
+Events menu and member-profile Eventbrite tab. Ordinary members cannot read
 their own imported history. The public signup listing and Member serializers
 never include attendee/order data. Staff APIs use zero-based `pageNum`, 50 rows,
 and `total-items`, with organization/event/status/link/name/email filters.

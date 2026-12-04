@@ -274,6 +274,15 @@ reviewed on another day through their existing authorized flows. Single-use
 tasks and existing child claims are not restricted by stored weekday metadata. No member
 status or permission record is added or changed by this option.
 
+## Staff Events
+
+Resource Managers, Board members and Admins can browse Google and Eventbrite occurrences at
+`/admin/eventbrite`, including confidential and private calendar entries. All three roles can
+create an event. Only the draft creator can resume, move, publish or cancel their hold.
+Other staff see an anonymous hold when checking conflicts. Published portal events show the
+creator to staff. The creator or an Admin can edit visibility, change details or delete the event.
+Rails checks the current member and stored creator for each mutation. Successful writes and provider-rejected mutation attempts are audited.
+
 ## Eventbrite history
 
 Resource Managers, Board and Admins can read imported Eventbrite events, orders,

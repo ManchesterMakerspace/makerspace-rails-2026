@@ -1,0 +1,92 @@
+diff --git a/digital-makerspace/admin/portal-settings.md b/digital-makerspace/admin/portal-settings.md
+index 1f686ee..ad05067 100644
+--- a/digital-makerspace/admin/portal-settings.md
++++ b/digital-makerspace/admin/portal-settings.md
+@@ -44,6 +44,8 @@ Some labels here still say "credit". Read it as volunteer points.
+
+ ## Jobs
+
++Use **Sync Google Calendar → Run Now** to refresh the [staff Events browser](/digital-makerspace/resource-managers/events). Check the last complete snapshot and any refresh error. Verify calendar configuration and writer access before retrying.
++
+ Heroku Scheduler cannot run monthly, so a few jobs run every day and only do their work on the day of the month set here: **Slack Channel Cache refresh day**, **Card Expiration Check day** and **Garbage Collector day** (1 to 31).
+
+ **Member Reminder Emails** has two switches, both off until you turn them on:
+diff --git a/digital-makerspace/members/home-and-navigation.md b/digital-makerspace/members/home-and-navigation.md
+index 8b8a2a1..0bdee6f 100644
+--- a/digital-makerspace/members/home-and-navigation.md
++++ b/digital-makerspace/members/home-and-navigation.md
+@@ -71,6 +71,8 @@ Some items may not appear, depending on how the makerspace has set up the portal
+
+ ## Staff menus
+
++Resource Managers, Board members and admins can browse and create [Events](/digital-makerspace/resource-managers/events) from the menu.
++
+ Board members, Resource Managers and admins see more menu items than members do, depending on their role. Those are covered in the admin and resource manager sections of this wiki. If you expect a menu item and do not see it, ask a board member to check your role.
+
+ ## If something looks wrong
+diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
+index 6bbd6bb..d9ca499 100644
+--- a/digital-makerspace/troubleshooting.md
++++ b/digital-makerspace/troubleshooting.md
+@@ -12,6 +12,15 @@ dateCreated: 2020-01-22T13:33:00.704Z
+
+ Something did not happen the way you expected? Find your situation below. If you cannot fix it yourself, ask in **#discuss-talk-to-the-board** on Slack, or come to an open house.
+
++## Staff events
++
++If an event is missing, select its source, try **Show all dates** and **Show Open House**,
++then ask an administrator to check the last Google snapshot under Portal Settings → Jobs.
++If the editor rejects an Eastern time, choose a valid time or select which occurrence
++you mean during the fall clock change. A stale version requires reopening the event details.
++For a Google permission error, ask an administrator to restore writer access and retry.
++See [Browse and create Events](/digital-makerspace/resource-managers/events).
++
+ ## Signing in
+
+ ### I cannot sign in, or I forgot my password
+diff --git a/digital-makerspace/resource-managers/events.md b/digital-makerspace/resource-managers/events.md
+new file mode 100644
+index 0000000..abb5b97
+--- /dev/null
++++ b/digital-makerspace/resource-managers/events.md
+@@ -0,0 +1,40 @@
++---
++title: Browse and create Events
++description: Browse Google and Eventbrite occurrences, review scheduling conflicts and publish portal events.
++published: true
++date: 2026-12-04T12:00:00.000Z
++tags: portal, events, resource-managers
++editor: markdown
++dateCreated: 2026-12-04T12:00:00.000Z
++---
++
++# Browse and create Events
++
++Open **Events** in the portal menu as a Resource Manager, Board member or Admin.
++**From** and **To** filter by Eastern start date. **Show all dates** and **Show Open House**
++broaden the list. Google and Eventbrite are both selected initially. A matched event shows
++both badges and the Eventbrite registration details. Select a single source to read that
++provider's details. Clearing both sources empties the list. Orders and Attendees show
++Eventbrite records. Google dates for all-day events include the last day shown.
++
++## Create an event
++
++1. Open **Create New**, choose the **Eastern start** and **Duration (hours)**, and check the
++   calculated end. Use 1–24 whole hours. When clocks fall back, choose the first or second
++   occurrence. A time skipped when clocks spring forward must be changed.
++2. Choose **Next** to place a private, tentative hold. Select a **Shop**, or keep **All**.
++   Enter **Summary (title)**, **Description** and **Location**.
++3. Review any overlapping events, reservations and shop blackouts. Changing the timing or
++   shop updates the advisories. **Publish** is available even when another booking overlaps.
++   Other staff see a private hold in conflict checks while you work.
++4. Choose **Publish** to confirm the event and make it public, or **Cancel draft** to
++   remove the hold. Return to **Create New** to resume your own draft. A sync or reminder
++   run cleans up holds older than 24 hours from creation.
++
++Staff can see who created a portal event. Its creator or an Admin can select **View details →
++Edit** to change its fields or visibility. **Delete event** asks for confirmation. If Google
++rejects a change, review the displayed error. Reopen details when another edit changed the
++event. Ask an administrator to check calendar writer access if an error persists.
++
++Daily Slack reminders include confirmed public or default-visibility Google events. A linked
++Eventbrite event supplies the registration and ticket details for its reminder.

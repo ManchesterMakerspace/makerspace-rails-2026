@@ -94,6 +94,12 @@ Rails.application.routes.draw do
     authenticate :member do
       put '/signup_source', to: 'signup_sources#update'
       namespace :admin do
+        get 'staff_events', to: 'staff_events#index'
+        get 'staff_events/drafts', to: 'staff_events#drafts'
+        post 'staff_events/drafts', to: 'staff_events#create'
+        get 'staff_events/:source/:id', to: 'staff_events#show', constraints: { source: /Google|Eventbrite/ }
+        patch 'staff_events/:id/:operation', to: 'staff_events#change', constraints: { operation: /hold|publish|edit/ }
+        delete 'staff_events/:id/:operation', to: 'staff_events#change', constraints: { operation: /cancel|delete/ }
         get 'eventbrite/:kind', to: 'eventbrite#index', constraints: { kind: /events|orders|attendees/ }
         get 'eventbrite/:kind/:id', to: 'eventbrite#show', constraints: { kind: /events|orders|attendees/ }
         get 'members/:member_id/eventbrite/:kind', to: 'eventbrite#index', constraints: { kind: /orders|attendees/ }

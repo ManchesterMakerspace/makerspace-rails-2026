@@ -297,7 +297,21 @@ Order `refundedAt` is the provider refund timestamp or its changed timestamp,
 never the import time. It remains null when that date is unknown, while refund
 invalidation and provider status remain visible. Existing known refund dates are
 preserved on replay. The EventbriteRecord schema retains its nullable string shape.
-The React `/admin/eventbrite` browser and member Eventbrite tab use these routes.
+The React Orders, Attendees and member history tabs use these provider-specific routes.
+The staff **Events** menu retains the `/admin/eventbrite` deep link. Its Events tab uses
+`GET /api/admin/staff_events` with `google` and `eventbrite` source selectors, search,
+organization, status, Eastern date bounds, Open House exclusion and zero-based pageNum.
+The response has up to 50 chronological rows and a pre-pagination `total-items` header.
+`GET /api/admin/staff_events/:source/:id` returns Google or Eventbrite details, with
+`combined=true` for the paired display. All require a Resource Manager, Board or Admin session.
+
+Under `/api/admin/staff_events`, `GET drafts` returns the caller's drafts and shop choices.
+`POST drafts` takes a request ID, Eastern time, disambiguating offset when needed, and
+duration. `PATCH :id/hold` revises a hold and returns advisory overlaps. The creator uses
+`PATCH :id/publish` or `DELETE :id/cancel`. Published portal events support
+`PATCH :id/edit` and `DELETE :id/delete` for the creator or an Admin, with the displayed ETag.
+See the [staff event contracts](../spec/api/staff_events_spec.rb) for JSON fields and errors.
+
 Global list requests also accept `from_date`, `to_date` and `exclude_open_house=true`.
 Global orders sort by Eastern event day, earliest first, then buyer email. Undated orders come last.
 Global attendees sort by email. Both email sorts are case-insensitive and apply before pagination.

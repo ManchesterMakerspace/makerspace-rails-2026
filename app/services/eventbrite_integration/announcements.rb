@@ -144,8 +144,11 @@ module EventbriteIntegration
     end
 
     def request(event, kind, ids, day: '')
-      key = { organization_id: event.organization_id, scope_id: event.announcement_scope,
-        kind: kind, day: day, mode: Service::SlackConnector.message_destination_mode }
+      self.class.request_delivery(event.organization_id, event.announcement_scope, kind, ids, day: day)
+    end
+
+    def self.request_delivery(org, scope, kind, ids, day:)
+      key = { organization_id: org, scope_id: scope, kind: kind, day: day, mode: Service::SlackConnector.message_destination_mode }
       Lease.with("announcement:#{key.values.join(':')}") do |check|
         delivery = EventbriteSlackDelivery.where(key).first || EventbriteSlackDelivery.new(key)
         # Use the sender's lease as well: its persisted receipt determines whether
@@ -223,7 +226,7 @@ module EventbriteIntegration
       now = Time.current
       scope.where(failed_at: nil).where('$or' => [{ due_at: nil }, { due_at: { '$lte' => now } }]).update_all(due_at: now)
     end
-    def dirty(delivery)
+    def self.dirty(delivery)
       delivery.inc(revision: 1)
       # New data must not bypass a Slack Retry-After/backoff already in progress.
       EventbriteSlackDelivery.where(id: delivery.id, failed_at: nil)

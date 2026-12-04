@@ -8,7 +8,12 @@ class EventbriteRecoveryJob < ApplicationJob
     end
     pending_slack = EventbriteSlackDelivery.where(failed_at: nil, expired: false, :due_at.lte => Time.current,
       mode: Service::SlackConnector.message_destination_mode)
-    EventbriteIntegration::Configuration.scope_organizations(pending_slack).limit(100).pluck(:id).each do |id|
+    organizations = EventbriteIntegration::Configuration.organization_ids
+    if organizations.any?
+      organizations += [EventsCalendar::Reminders.organization] if GoogleEvent.calendar_id
+      pending_slack = pending_slack.in(organization_id: organizations)
+    end
+    pending_slack.limit(100).pluck(:id).each do |id|
       EventbriteSlackDeliveryJob.perform_now(id.to_s)
     end
     Member.unscoped.where(:eventbrite_link_pending_at.ne => nil).limit(100)
