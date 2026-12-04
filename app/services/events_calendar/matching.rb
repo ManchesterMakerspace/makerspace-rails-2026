@@ -25,7 +25,7 @@ module EventsCalendar
         GoogleEvent.current.where(eventbrite_event_id: nil, starts_at: event.starts_at, ends_at: event.ends_at).each { |row| link(row) }
       end
       return unless destroyed || unavailable?(event)
-      GoogleEvent.current.where(eventbrite_event_id: event.id).each do |row|
+      GoogleEvent.where(calendar_id: GoogleEvent.calendar_id, eventbrite_event_id: event.id, :status.ne => 'cancelled').each do |row|
         row.set(privacy_pending: true)
         begin
           EventbriteIntegration::Lease.with("events-calendar:#{row.calendar_id}") { protect(row.reload) }
@@ -45,7 +45,7 @@ module EventsCalendar
         provider.patch(remote, Provider::V3::Event.new(visibility: 'private')) unless remote.visibility == 'private'
         row.set(visibility: 'private', privacy_pending: false, privacy_error: nil)
       else
-        row.set(removed: true, privacy_pending: false, privacy_error: nil)
+        row.set(removed: true, status: 'cancelled', privacy_pending: false, privacy_error: nil)
       end
     rescue Google::Apis::Error, Signet::AuthorizationError, Conflict => error
       row.set(privacy_error: error.message)

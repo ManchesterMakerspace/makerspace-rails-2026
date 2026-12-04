@@ -70,6 +70,7 @@ RSpec.describe EventsCalendar::Sync do
     expect(saved.original_start).to eq(instance.original_start_time.date_time.to_s)
     expect(GoogleEvent.count).to eq(1)
     # Direct deletion bypasses Eventbrite model callbacks. Full sync still repairs privacy.
+    allow(client).to receive(:list_events).and_return(page)
     EventbriteEvent.collection.find(_id: parent.id).delete_one
     expect(client).to receive(:get_event).with(calendar, instance.id).and_return(instance)
     expect(client).to receive(:patch_event).with(calendar, instance.id, anything, send_updates: 'none', options: { header: { 'If-Match' => 'v1' } })

@@ -40,7 +40,8 @@ module EventsCalendar
     end
 
     def self.retry_privacy
-      GoogleEvent.current.where(:eventbrite_event_id.ne => nil).each_slice(100) do |rows|
+      # Missing from a bounded list can also mean the event moved outside the window.
+      GoogleEvent.where(calendar_id: GoogleEvent.calendar_id, :status.ne => 'cancelled', :eventbrite_event_id.ne => nil).each_slice(100) do |rows|
         parents = EventbriteEvent.in(id: rows.map(&:eventbrite_event_id)).only(:status).index_by(&:id)
         rows.each do |row|
           Matching.protect(row) if row.privacy_pending || Matching.unavailable?(parents[row.eventbrite_event_id])

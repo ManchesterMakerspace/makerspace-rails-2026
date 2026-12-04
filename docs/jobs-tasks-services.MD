@@ -1812,7 +1812,8 @@ and filters. See the operator guide for live historical-completeness checks.
 pages in memory and commits the complete occurrence window and snapshot timestamp in a MongoDB
 transaction. `Matching` runs on refresh and Eventbrite changes. A saved link survives title
 or time edits. An unavailable linked event triggers an occurrence-specific privacy update.
-Failed updates remain pending for subsequent syncs.
+Failed updates remain pending for subsequent syncs. A linked occurrence that moved outside
+the sync window still gets an identity-specific privacy check when its Eventbrite record disappears.
 
 `Admin::StaffEventsController` uses `Browser` for stored staff views, `Timing` for Eastern
 wall times and `Advisories` for shop-scoped conflicts. `Drafts` serializes creation, updates,
