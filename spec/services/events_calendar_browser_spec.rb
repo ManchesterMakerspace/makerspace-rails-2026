@@ -49,6 +49,36 @@ RSpec.describe EventsCalendar::Browser do
     expect(conflicts.to_json).not_to include('Hidden title', 'Wood Shop')
   end
 
+  it 'updates an earlier Slack receipt for content edits and a move beyond the reminder window' do
+    reminders = EventsCalendar::Reminders
+    slack = double(chat_postMessage: { 'ts' => '1.2', 'channel' => 'CTEST' }, chat_update: { 'ok' => true })
+    allow(Service::SlackConnector).to receive(:client).and_return(slack)
+    allow(Service::SlackConnector).to receive(:resolved_channel_id).and_return('CTEST')
+    event = google('studio', timezone: 'America/New_York')
+    SystemConfig.set(EventsCalendar::Sync.snapshot_key(calendar), start.iso8601)
+    posted = travel_to(start - 2.days) do
+      reminders.upcoming(3).sole.tap { |receipt| EventbriteSlackDeliveryJob.perform_now(receipt.id) }
+    end
+
+    travel_to(start - 1.day) do
+      event.update!(name: 'Turning class', venue_label: 'Wood shop')
+      expect(reminders.upcoming(3)).to include(posted)
+      expect(slack).to receive(:chat_update).with(hash_including(ts: '1.2', channel: 'CTEST', text: /Turning class/)) do |message|
+        expect(message[:blocks].first.dig(:text, :text)).to include('Wood shop')
+      end
+      EventbriteSlackDeliveryJob.perform_now(posted.id)
+
+      event.update!(starts_at: start + 7.days, ends_at: start + 7.days + 1.hour)
+      expect(reminders.upcoming(3)).to contain_exactly(posted)
+      expect(slack).to receive(:chat_update).with(hash_including(ts: '1.2', channel: 'CTEST')) do |message|
+        expect(message[:blocks].first.dig(:text, :text)).to include('Apr 20')
+      end
+      EventbriteSlackDeliveryJob.perform_now(posted.id)
+      expect(reminders.upcoming(3)).to be_empty
+      expect(slack).to have_received(:chat_postMessage).once
+    end
+  end
+
   it 'uses the last complete snapshot, groups dates, and retires a delivered reminder after a late link' do
     travel_to(start - 1.hour) do
       first = google('first', series_id: 'series')

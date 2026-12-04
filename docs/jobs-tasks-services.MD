@@ -1823,9 +1823,11 @@ manual sync or upcoming announcer run and retains failed deletions for retry.
 
 `eventbrite:announce_upcoming[days]` refreshes Google before reading Eventbrite. On Google
 refresh failure it reports the age and timestamp of the last complete snapshot. `Reminders`
-uses that snapshot for confirmed public/default unlinked occurrences. The existing delivery
-worker rechecks eligibility and uses the saved Slack receipt to withdraw private or superseded
-Google content. No successful Google snapshot means Eventbrite-only reminders.
+uses that snapshot for confirmed public/default unlinked occurrences. On each run it compares
+posted reminders, including earlier days, with the current Slack message for their original
+occurrences. The worker edits the saved message when the title, date, location or link changes,
+even when an occurrence moves outside the new reminder window. It removes ineligible occurrences
+and withdraws the message when none remain. No successful Google snapshot means Eventbrite-only reminders.
 
 ## Eventbrite Slack announcements
 

@@ -13,11 +13,12 @@ module EventsCalendar
       deliveries = groups.map do |scope, rows|
         dispatcher.request_delivery(organization, scope, 'reminder', rows.map(&:google_event_id), day: day)
       end
-      # Older posted receipts may still expose a newly private or linked occurrence.
+      # Posted messages keep their original occurrences, even outside today's window.
+      requested = deliveries.map(&:id).to_set
       EventbriteSlackDelivery.where(organization_id: organization, mode: Service::SlackConnector.message_destination_mode,
         :ts.ne => nil, expired: false).each do |receipt|
-        next if deliveries.any? { |d| d.id == receipt.id }
-        next if records(receipt).size == receipt.event_ids.size
+        next if requested.include?(receipt.id)
+        next if message_digest(payload(receipt)) == receipt.calendar_message_digest
         deliveries << dispatcher.request_delivery(organization, receipt.scope_id, 'reminder', [], day: receipt.day)
       end
       deliveries
@@ -25,8 +26,10 @@ module EventsCalendar
 
     def self.records(delivery)
       return [] unless GoogleEvent.calendar_id && delivery.organization_id == organization
-      GoogleEvent.current.in(google_event_id: delivery.event_ids).order_by(starts_at: 1).select(&:announceable?)
+      GoogleEvent.current.in(google_event_id: delivery.event_ids).order_by(starts_at: 1, google_event_id: 1).select(&:announceable?)
     end
+
+    def self.message_digest(payload) = Digest::SHA256.hexdigest(payload.to_json)
 
     def self.payload(delivery)
       rows = records(delivery)

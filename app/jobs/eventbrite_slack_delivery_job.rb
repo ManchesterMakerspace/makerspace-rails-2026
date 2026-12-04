@@ -40,7 +40,7 @@ class EventbriteSlackDeliveryJob < ApplicationJob
         return if events.empty?
         payload = EventbriteIntegration::AnnouncementMessage.build(delivery, events, series_url: parent&.announcement_public? ? parent.public_url : nil)
       end
-      calendar_digest = Digest::SHA256.hexdigest(payload.to_json) if google
+      calendar_digest = EventsCalendar::Reminders.message_digest(payload) if google
       if delivery.delivered_revision != version && (!google || calendar_digest != delivery.calendar_message_digest)
         if delivery.ts.present?
           check.call
