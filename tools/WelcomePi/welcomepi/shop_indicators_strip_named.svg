@@ -62,7 +62,7 @@
        id="g3"
        transform="matrix(0.33336,0,0,-0.33336,0,40.703256)"
        style="fill:#0000ff"
-       inkscape:label="front"><circle
+       inkscape:label="front|hamshack"><circle
          cx="48.799999"
          cy="58.5"
          r="1.2"
@@ -125,7 +125,7 @@
          transform="matrix(2.9997601,0,0,-2.9997601,0,122.1)" /></g><g
        transform="matrix(0.33336,0,0,0.33336,38.892,0)"
        id="g9"
-       inkscape:label="lobby|library"><rect
+       inkscape:label="lobby|kitchen|library"><rect
          x="2.5"
          y="2.5"
          width="95"
