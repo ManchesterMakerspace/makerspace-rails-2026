@@ -1,6 +1,5 @@
 """Workshop artwork and receipt state. MQTT and the web worker never mutate the same snapshot."""
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
 from functools import lru_cache
 from io import BytesIO
 import math
@@ -11,6 +10,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageChops, ImageColor, ImageOps
 
 from .logs import FLOORPLAN_ART_LOG, FLOORPLAN_MESSAGE_LOG
+from .mqtt_receipt import MessagePreview
 
 
 DEFAULT_SVG = Path(__file__).with_name("shop_indicators_strip_named.svg")
@@ -154,12 +154,33 @@ def appearance(payload):
     return ("green", value) if 1 <= value <= 100 else None
 
 
+RED_SHADES = frozenset(("red", "darkred", "firebrick", "crimson", "indianred", "lightcoral",
+                        "salmon", "darksalmon", "lightsalmon", "tomato", "orangered", "maroon"))
+
+
+@dataclass
+class Reading:
+    color: str
+    opacity: float
+    tick: float
+    order: int
+
+    def color_priority(self):
+        return self.color in RED_SHADES, self.opacity, self.order
+
+
 @dataclass
 class Lamp:
+    latest: MessagePreview | None = None
+    readings: dict[str, Reading] = field(default_factory=dict)
     color: str | None = None
     opacity: float = 0
-    seen: datetime | None = None
-    tick: float = 0
+
+    def update_appearance(self):
+        readings = self.readings.values()
+        strongest = max(readings, key=Reading.color_priority, default=None)
+        self.color = strongest.color if strongest else None
+        self.opacity = max((reading.opacity for reading in readings), default=0)
 
 
 class Occupancy:
@@ -173,16 +194,22 @@ class Occupancy:
                       for tile in art.tiles}
         self.art = art
 
-    def receive(self, topic, payload, when, at):
-        self.last_receipt = when
+    def receive(self, message, payload):
+        self.last_receipt = message.when
+        topic = message.topic
         folded_topic = topic.casefold()
         for tile in self.art.tiles if self.art else ():
             if any(name.casefold() in folded_topic for name in tile.names):
                 lamp = self.lamps[tile.names[0].casefold()]
-                lamp.seen, lamp.tick = when, at
+                lamp.latest = message
                 value = appearance(payload)
                 if value is not None:
-                    lamp.color, lamp.opacity = value
+                    color, opacity = value
+                    if opacity:
+                        lamp.readings[topic] = Reading(color, opacity, message.tick, message.order)
+                    else:
+                        lamp.readings.pop(topic, None)
+                    lamp.update_appearance()
                     return True
                 reason = "unparsable payload"
                 break
@@ -194,11 +221,16 @@ class Occupancy:
     def decay(self, at):
         changed = False
         for lamp in self.lamps.values():
-            if lamp.opacity and at - lamp.tick >= 60:
-                lamp.opacity = max(0, lamp.opacity - 30)
-                if not lamp.opacity:
-                    lamp.color = None
-                changed = True
+            previous = lamp.color, lamp.opacity
+            stale = [topic for topic, reading in lamp.readings.items() if at - reading.tick >= 60]
+            for topic in stale:
+                reading = lamp.readings[topic]
+                reading.opacity -= 30
+                if reading.opacity <= 0:
+                    del lamp.readings[topic]
+            if stale:
+                lamp.update_appearance()
+                changed |= previous != (lamp.color, lamp.opacity)
         return changed
 
     def snapshot(self):
@@ -208,5 +240,5 @@ class Occupancy:
     def rows(self):
         if not self.art:
             return ()
-        return tuple((tile.names[0], lamp.color, lamp.opacity, lamp.seen)
+        return tuple((tile.names[0], lamp.color, lamp.opacity, lamp.latest)
                      for tile, lamp in zip(self.art.tiles, self.lamps.values()))

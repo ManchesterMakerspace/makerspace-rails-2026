@@ -13,6 +13,7 @@ from welcomepi import __main__ as entry
 from welcomepi.config import Settings
 from welcomepi.display import Output, TRANSPOSE
 from welcomepi.inputs import start_mqtt, subscriptions
+from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.occupancy import Artwork, DEFAULT_SVG, Occupancy, appearance
 from welcomepi.render import DARK, LIGHT, lamp_strip
 from welcomepi.state import INFORMATION_TITLES, Screen, UTC
@@ -21,6 +22,11 @@ from welcomepi.web_board import FULL_HD, encode_board
 
 NOW = datetime(2026, 12, 3, 15, tzinfo=UTC)
 ENV = {"MLAB_URI": "test", "LEDGER_URI": "test", "MQTT_HOST": "test"}
+
+
+def floorplan(topic, payload, tick):
+    message = MessagePreview.from_payload(topic, payload, NOW + timedelta(seconds=tick), tick)
+    return "floorplan", message, payload
 
 
 class FilterAndPayload(unittest.TestCase):
@@ -67,10 +73,12 @@ class FilterAndPayload(unittest.TestCase):
                 kiosk = Kiosk(cfg, Mock(), Mock(), Mock(output=None))
             self.addCleanup(kiosk.close)
             with self.assertLogs("welcomepi.occupancy", "WARNING") as log:
-                kiosk.handle(("floorplan", "floorplan/wood", b"30", NOW, 1))
+                kiosk.handle(floorplan("floorplan/wood", b"30", 1))
             self.assertIn("no workshop artwork loaded", log.output[0])
             self.assertIsNone(kiosk.lamps)
-            self.assertIn(b"Last floorplan message received</th><td>2026-12-03 10:00:00 EST", kiosk.stats.stats_html())
+            html = kiosk.stats.stats_html()
+            self.assertIn(b"Last floorplan message received</th><td>2026-12-03 10:00:01 EST", html)
+            self.assertIn(b'floorplan/wood</th><td>2026-12-03 10:00:01 EST</td><td>30</td>', html)
 
     def test_payloads(self):
         for payload, expected in [(b" 0 ", (None, 0)), (b"OFF", (None, 0)), (b"Snow", (None, 0)),
@@ -100,7 +108,8 @@ class FilterAndPayload(unittest.TestCase):
             for topic in ("floorplan", "/floorplan/woodshop3/mmwave", "lab/a/motion/wood"):
                 emit.reset_mock()
                 client.on_message(client, None, SimpleNamespace(topic=topic, retain=True, payload=b"ON"))
-                self.assertEqual(emit.call_args.args[:3], ("floorplan", topic, b"ON"))
+                kind, message, payload = emit.call_args.args
+                self.assertEqual((kind, message.topic, payload), ("floorplan", topic, b"ON"))
             emit.reset_mock()
             client.on_message(client, None, SimpleNamespace(topic="floorplan2/wood", retain=False, payload=b"on"))
             emit.assert_not_called()
@@ -120,6 +129,10 @@ class WorkshopStrip(unittest.TestCase):
     def setUp(self):
         self.state = Occupancy()
         self.state.install(self.art)
+
+    def receive(self, topic, payload, tick):
+        _, message, payload = floorplan(topic, payload, tick)
+        return self.state.receive(message, payload)
 
     def test_sensor_green_backgrounds_and_snow_reset(self):
         topic = "/floorplan/woodshop3/mmwave"
@@ -141,38 +154,37 @@ class WorkshopStrip(unittest.TestCase):
             (b"darkgreen", (0, 100, 0)),
         ):
             with self.subTest(payload=payload):
-                self.assertTrue(self.state.receive(topic, payload, NOW, 0))
+                self.assertTrue(self.receive(topic, payload, 0))
                 self.assertEqual((lamp.color, lamp.opacity), (payload.decode("ascii"), 100))
                 self.assertEqual(render().getpixel(background_pixel), rgb)
 
-                self.assertTrue(self.state.receive(topic, b"snow", NOW, 0))
+                self.assertTrue(self.receive(topic, b"snow", 0))
                 self.assertEqual((lamp.color, lamp.opacity), (None, 0))
                 self.assertIsNone(ImageChops.difference(render(), monochrome).getbbox())
 
     def test_alias_precedence_and_decay(self):
         s = self.state
         self.assertEqual(len(s.rows()), 13)
-        self.assertTrue(s.receive("floorplan/WELD/WOOD", b"purple", NOW, 0))
-        self.assertIsNone(s.lamps["wood"].seen)
+        self.assertTrue(self.receive("floorplan/WELD/WOOD", b"purple", 0))
+        self.assertIsNone(s.lamps["wood"].latest)
         with self.assertLogs("welcomepi.occupancy", "WARNING"):
-            self.assertFalse(s.receive("floorplan/unknown", b"on", NOW, 1))
+            self.assertFalse(self.receive("floorplan/unknown", b"on", 1))
         self.assertFalse(s.decay(59.9))
         self.assertTrue(s.decay(60))
         with self.assertLogs("welcomepi.occupancy", "WARNING"):
-            self.assertFalse(s.receive("/floorplan/METAL2", b"invalid", NOW + timedelta(seconds=61), 61))
-        self.assertFalse(s.decay(120))
-        for at, expected in [(180, 40), (240, 10), (300, 0)]:
+            self.assertFalse(self.receive("/floorplan/METAL2", b"invalid", 61))
+        for at, expected in [(120, 40), (180, 10), (240, 0)]:
             self.assertTrue(s.decay(at))
             self.assertEqual(s.lamps["metal"].opacity, expected)
         self.assertFalse(s.decay(360))
-        self.assertEqual((s.lamps["metal"].color, s.lamps["metal"].seen), (None, NOW + timedelta(seconds=61)))
+        self.assertEqual((s.lamps["metal"].color, s.lamps["metal"].latest.when), (None, NOW + timedelta(seconds=61)))
 
     def test_real_tile_ink_plate_and_adjacent_tiles(self):
         art = self.art
         for palette in (LIGHT, DARK):
-            self.state.receive("wood", b"off", NOW, 0)
+            self.receive("/floorplan/Woodshop3/mmwave", b"off", 0)
             quiet = art.draw(art.size, palette.paper, palette.ink, self.state.snapshot()[1])
-            self.state.receive("/floorplan/Woodshop3/mmwave", b"50", NOW, 1)
+            self.receive("/floorplan/Woodshop3/mmwave", b"50", 1)
             active = art.draw(art.size, palette.paper, palette.ink, self.state.snapshot()[1])
             wood = next(t for t in art.tiles if t.names == ("wood",))
             left, _, right, _ = ImageChops.difference(quiet, active).getbbox()
@@ -184,6 +196,46 @@ class WorkshopStrip(unittest.TestCase):
             self.assertIn(tuple(round((a + b)/2) for a, b in zip(ImageColor.getrgb(palette.paper),
                                                                   (0, 128, 0))), colors)
             self.assertIn(ImageColor.getrgb(palette.ink), {rgb for _, rgb in quiet.getcolors(quiet.width * quiet.height)})
+
+    def test_topics_decay_independently_and_are_forgotten_at_zero(self):
+        lamp = self.state.lamps["wood"]
+        first, second = "floorplan/Wood", "/floorplan/Wood"
+        self.receive(first, b"95", 0)
+        self.receive(second, b"80", 59)
+        self.assertEqual(lamp.opacity, 95)
+        with self.assertLogs("welcomepi.occupancy", "WARNING"):
+            self.receive(first, b"bad reading", 60)
+        self.state.decay(60)
+        self.assertEqual((lamp.opacity, lamp.readings[first].opacity), (80, 65))
+        self.receive(second, b"0", 61)
+        self.assertEqual(lamp.opacity, 65)
+        self.assertNotIn(second, lamp.readings)
+        for tick in (120, 180, 240):
+            self.state.decay(tick)
+        self.assertFalse(lamp.readings)
+        self.assertEqual((lamp.color, lamp.opacity, lamp.latest.topic), (None, 0, second))
+        self.receive(first, b"on", 241)
+        self.assertEqual((lamp.color, lamp.opacity), ("green", 100))
+
+    def test_red_priority_uses_maximum_opacity_and_latest_valid_tiebreaker(self):
+        lamp = self.state.lamps["wood"]
+        self.receive("wood/a", b"red", 0)
+        self.receive("wood/b", b"maroon", 0)
+        self.assertEqual(lamp.color, "maroon")
+        self.receive("wood/a", b"crimson", 0)
+        self.receive("wood/b", b"snow", 1)
+        self.state.decay(60)
+        self.receive("wood/c", b"90", 119)
+        self.state.decay(120)
+        self.assertEqual((lamp.color, lamp.opacity), ("crimson", 90))
+        self.state.install(self.art)
+        self.assertEqual(self.state.lamps["wood"].latest.topic, "wood/c")
+        self.receive("wood/d", b"blue", 179)
+        self.receive("wood/e", b"purple", 179)
+        for tick in (180, 240):
+            self.state.decay(tick)
+        self.assertNotIn("wood/a", lamp.readings)
+        self.assertEqual((lamp.color, lamp.opacity), ("purple", 70))
 
     def test_placement_visibility_and_lan_image(self):
         snap = self.state.snapshot()
@@ -202,7 +254,7 @@ class WorkshopStrip(unittest.TestCase):
         self.assertLess(band.width, 1550)
         self.assertEqual((x, y), (19 + (1550 - band.width) // 2, 270 - 23 - band.height))
         self.assertAlmostEqual(band.width / self.art.ratio, band.height, delta=1)
-        self.state.receive("weld", b"purple", NOW, 0)
+        self.receive("weld", b"purple", 0)
         snap = self.state.snapshot()
         png, _ = encode_board(NOW, {}, 0, 0, (0, 0, 0, 0), 0, None, 1, snap)
         band, (x, y) = lamp_strip(FULL_HD, screen, 0, False, (0, 0, 0, 0), snap)
@@ -224,7 +276,7 @@ class WorkshopStrip(unittest.TestCase):
             k.web_board.update = Mock()
             k.tick()
             path.write_text("invalid")  # Normal receipts, ticks and renders use the in-memory artwork.
-            k.handle(("floorplan", "/floorplan/library", b"on", NOW, at))
+            k.handle(floorplan("/floorplan/library", b"on", at))
             k.tick()
             display.output.present_strip.assert_called_once()
             k.screen.greet_record("Tester", at)
@@ -254,7 +306,7 @@ class WorkshopStrip(unittest.TestCase):
             path.write_bytes(DEFAULT_SVG.read_bytes().replace(b'lobby|library', b'Lobby|books'))
             reload()
             self.assertEqual(k.occupancy.lamps["lobby"].opacity, 40)
-            k.handle(("floorplan", "/floorplan/books", b"red", NOW, at))
+            k.handle(floorplan("/floorplan/books", b"red", at))
             k.tick()
             self.assertEqual(display.output.present.call_count, paints)
             k.screen.show("board", at)
@@ -267,9 +319,9 @@ class WorkshopStrip(unittest.TestCase):
 
             # A burst already in the queue and a scan are handled before the next flip.
             for value in range(1, 31):
-                k.emit("floorplan", "/floorplan/wood", str(value).encode(), NOW, at)
+                k.emit(*floorplan("/floorplan/wood", str(value).encode(), at))
             k.emit("scan", "A1", True, at, "test reader")
-            k.emit("floorplan", "/floorplan/wood", b"100", NOW, at)
+            k.emit(*floorplan("/floorplan/wood", b"100", at))
             k.handle_ready(k.events.get_nowait())
             self.assertEqual(k.occupancy.lamps["wood"].opacity, 30)
             self.assertEqual(k.last_local_scan, at)

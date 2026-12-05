@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from io import BytesIO
@@ -16,6 +17,7 @@ from PIL import Image, ImageChops
 from welcomepi.app import Kiosk, run
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt
+from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.render import DARK, LIGHT, lamp_strip, render
 from welcomepi.state import Screen, UTC
 from welcomepi.web import BoardServer, WebState, serve
@@ -60,6 +62,7 @@ class HttpViews(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"None in 16-hour startup history", html)
         self.assertIn(b"Awaiting first image", html)
+        self.assertIn(b'<td colspan="3">None received since startup</td>', html)
         png, _ = encode_board(NOW, {}, 0, 0, SETTINGS.insets, 0, None, 1)
         self.state.publish(png)
         status, headers, body = self.get("/index.image")
@@ -99,7 +102,7 @@ class HttpViews(unittest.TestCase):
         self.state.set_subscription(False)
         self.state.set_subscription(True, ("shops/delete",))
         receive(4, "checkins/insert", insert % (epoch, epoch - 3600), retained=True)
-        receive(5, "cards/update", "malformed Private payload")
+        receive(5, "cards/update", "bad " + "x" * 20 + "Private payload")
         receive(7, "activity/checkins/Reader", f'welcome {epoch} {{"_id":{epoch},"name":"Private payload"}}')
         self.at = 10
         with patch("welcomepi.web.Path.read_text", return_value="123456.78 99.00"):
@@ -117,6 +120,68 @@ class HttpViews(unittest.TestCase):
             self.assertIn(f"{label}</th><td>{value}</td>", html)
         self.assertIn("1 refused", html)
         self.assertNotIn("Private payload", html)
+
+    def test_mixed_diagnostics_use_broker_order_and_one_slot_per_delivery(self):
+        settings = replace(SETTINGS, floorplan_topics=("floorplan/#", "/floorplan/#", "cards/#"))
+        kiosk = Kiosk(settings, Mock(), Mock(), Mock(output=None))
+        self.addCleanup(kiosk.close)
+        kiosk.stats = self.state
+        with patch("welcomepi.inputs.mqtt.Client") as factory:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(settings, kiosk.emit, self.state)
+
+        def receive(topic, payload, retained=False):
+            packet = SimpleNamespace(topic=topic, payload=payload, retain=retained)
+            with patch("welcomepi.inputs.datetime") as clock, patch("welcomepi.inputs.time.monotonic", return_value=0):
+                clock.now.return_value = NOW
+                client.on_message(client, None, packet)
+
+        receive("floorplan/unknown", b"evicted")
+        receive("floorplan/WELDING", b"80")
+        receive("floorplan/wood", b"on")
+        receive("cards/update", b"overlap")  # Both the Mongo and floorplan handlers reject this.
+        receive("members/insert", b"repeat")
+        receive("members/insert", b"repeat")
+        receive("/floorplan/unknown", b"50")
+        receive("members/update", b'update 1 {"document":null}')
+        topic = "/floorplan/Wood<&>"
+        receive(topic, b"<&\x00\tok".ljust(23, b"x") + "éHIDDEN".encode())
+        receive("shops/update", b"retained-skip", retained=True)
+        receive("shops/update", b"update 1 stale-skip")
+        receive("activity/checkins/door", b"activity-skip")
+        # Drain floorplan events after Mongo processing has finished.
+        events = []
+        while not kiosk.events.empty():
+            event = kiosk.events.get_nowait()
+            events.append(event[0])
+            if event[0] == "floorplan":
+                kiosk.handle(event)
+        self.assertEqual(events.count("resync"), 4)
+        _, _, page = self.get("/stats.html")
+        workshops, rest = page.decode().split("<h2>Recent Unparsed messages</h2>")
+        failures = rest.partition("</table>")[0]
+        self.assertEqual(failures.count('scope="row"'), 6)
+        self.assertEqual(failures.count("<td>repeat</td>"), 2)
+        self.assertEqual(failures.count("<td>overlap</td>"), 1)
+        labels = ["Wood&lt;&amp;&gt;", "members/update", "/floorplan/unknown", "repeat", "overlap"]
+        self.assertEqual([failures.index(label) for label in labels], sorted(failures.index(label) for label in labels))
+        clean = "&lt;&amp; ok" + "x" * 17 + "�"
+        for table in workshops, failures:
+            self.assertIn(clean, table)
+            self.assertIn("/floorplan/Wood&lt;&amp;&gt;", table)
+            self.assertNotIn("HIDDEN", table)
+        self.assertIn("wood</th><td>green</td><td>100%</td>", workshops)
+        self.assertLess(workshops.index(">wood</th>"), workshops.index(">metal</th>"))
+        self.assertLess(workshops.index(">metal</th>"), workshops.index(">Never</td>"))
+        for ignored in ("evicted", "retained-skip", "stale-skip", "activity-skip"):
+            self.assertNotIn(ignored, failures)
+        for tick in (60, 120, 180, 240):
+            kiosk.occupancy.decay(tick)
+        kiosk.update_lamps(True)
+        _, _, page = self.get("/stats.html")
+        workshops = page.decode().split("<h2>Recent Unparsed messages</h2>")[0]
+        self.assertIn("wood</th><td>None</td><td>0%</td>", workshops)
+        self.assertIn(clean, workshops)
 
     def test_reads_during_encoding_and_coalescing(self):
         board = WebBoard(self.state, SETTINGS)
@@ -250,7 +315,8 @@ class PublicFrames(unittest.TestCase):
             expected = art.draw((width, height), palette.paper, palette.ink, states)
             self.assertEqual(image.crop((12, y, image.width, y + height)).tobytes(), expected.tobytes())
 
-        self.k.handle(("floorplan", "/floorplan/wood", b"100", NOW, self.at))
+        topic = "/floorplan/wood"
+        self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"100", NOW, self.at), b"100"))
         check_frame(self.frame(), strip_on_top=False)
         self.k.next_variant["board"] = 1
         self.display.output = Mock(size=(480, 800))
@@ -258,7 +324,7 @@ class PublicFrames(unittest.TestCase):
         physical, = self.display.output.present.call_args.args
         check_frame(physical, strip_on_top=True)
 
-        self.k.handle(("floorplan", "/floorplan/wood", b"purple", NOW, self.at))
+        self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"purple", NOW, self.at), b"purple"))
         check_frame(self.frame(), strip_on_top=True)
         self.display.output.present_strip.assert_called_once()
         band, position = self.display.output.present_strip.call_args.args
