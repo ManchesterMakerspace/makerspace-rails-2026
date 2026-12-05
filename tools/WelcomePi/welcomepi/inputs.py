@@ -13,6 +13,7 @@ import paho.mqtt.client as mqtt
 
 from .checkin_payload import CheckinFormatError, parse_checkin
 from .logs import FLOORPLAN_SUBSCRIPTION_LOG, driver_detail
+from .mqtt_receipt import MessagePreview
 from .recent import COPY_INTERVAL, Checkin, compatible_names
 from .state import CARD_FIELDS, MEMBER_FIELDS, PERSONAL_SECONDS, UTC, uid_key
 
@@ -44,6 +45,7 @@ TOPICS = CORE_TOPICS + [
     (f"{collection}/{op}", 2) for collection in INFORMATION_SCREENS_BY_COLLECTION
     for op in MUTATIONS if (f"{collection}/{op}", 2) not in CORE_TOPICS
 ]
+MONGO_TOPICS = frozenset(topic for topic, _ in TOPICS if topic != ACTIVITY)
 
 
 @dataclass
@@ -111,7 +113,7 @@ class DoorFeed:
         self.seen.append(Arrival(monotonic, record, door_time, {identifier}, {source}))
         return monotonic
 
-    def message(self, topic, payload, retained, now, monotonic):
+    def message(self, topic, payload, retained, now, monotonic, *, on_malformed=None):
         if topic == "checkins/insert" or mqtt.topic_matches_sub(ACTIVITY, topic):
             CHECKIN_LOG.debug("Received MQTT check-in on %s (%d bytes, retained=%s)", topic, len(payload), retained)
             record, operation, published, identifier, door_time = parse_checkin(payload)
@@ -152,13 +154,14 @@ class DoorFeed:
         if not directory and not -10 <= now.timestamp() - published_at < PERSONAL_SECONDS:
             return None
         document = json_util.loads(body)["document"]
+        identifier = document.get("_id") if isinstance(document, dict) else None
+        if identifier is None or (directory and not isinstance(identifier, (ObjectId, str, int))):
+            if on_malformed:
+                on_malformed()
+            return ("resync",) if directory else None
         if not directory:
             # The display worker re-reads its authoritative feed. Keep record fields off the queue.
-            if isinstance(document, dict) and document.get("_id") is not None:
-                return ("information_change", collection, monotonic)
-            return None
-        if not isinstance(document, dict) or not isinstance(document.get("_id"), (ObjectId, str, int)):
-            return ("resync",)
+            return ("information_change", collection, monotonic)
         # updateLookup can yield only documentKey when a full document
         # could not be supplied. Never install a patch as a complete record.
         if operation in ("update", "replace") and ("uid" if collection == "cards" else "status") not in document:
@@ -276,14 +279,22 @@ def start_mqtt(settings, emit, stats=None):
         now, at = datetime.now(UTC), time.monotonic()
         if stats is not None:
             stats.received(msg.topic, now, at)
+        preview = None
         if any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
-            emit("floorplan", msg.topic, msg.payload, now, at)
+            preview = MessagePreview.from_payload(msg.topic, msg.payload, now, at)
+            emit("floorplan", preview, msg.payload)
+
+        def report_malformed():
+            if stats is not None and msg.topic in MONGO_TOPICS:
+                stats.unparsed(preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at))
+
         try:
-            event = feed.message(msg.topic, msg.payload, msg.retain, now, at)
+            event = feed.message(msg.topic, msg.payload, msg.retain, now, at, on_malformed=report_malformed)
         except (BSONError, ValueError, KeyError, TypeError, OverflowError, AttributeError, OSError, RecursionError) as error:
             # BSON decode errors can quote field values. These are payload errors, not driver errors.
             reason = str(error) if isinstance(error, CheckinFormatError) else type(error).__name__
             LOG.warning("Ignored malformed MQTT message on %s (%s)", msg.topic, reason)
+            report_malformed()
             event = ("resync",) if msg.topic.split("/")[0] in DIRECTORY_COLLECTIONS else None
         if event:
             emit(*event)

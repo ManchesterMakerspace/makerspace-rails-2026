@@ -105,8 +105,10 @@ class Kiosk:
     def update_lamps(self, changed):
         self.stats.occupancy(self.occupancy.last_receipt, self.occupancy.rows())
         if changed:
-            self.lamps = self.occupancy.snapshot()
-            self.strip_dirty = True
+            snapshot = self.occupancy.snapshot()
+            if snapshot != self.lamps:
+                self.lamps = snapshot
+                self.strip_dirty = True
 
     def emit(self, *event):
         self.events.put(event)
@@ -434,7 +436,11 @@ class Kiosk:
         elif kind == "checkin":
             self.checkin(*args)
         elif kind == "floorplan":
-            self.update_lamps(self.occupancy.receive(*args))
+            message, payload = args
+            accepted = self.occupancy.receive(message, payload)
+            if not accepted:
+                self.stats.unparsed(message)
+            self.update_lamps(accepted)
         elif kind == "change":
             self.change(*args)
         elif kind == "information_change":

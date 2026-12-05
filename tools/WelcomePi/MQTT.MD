@@ -30,17 +30,24 @@ in SVG group order that occurs anywhere in the topic wins, ignoring case.
 For example, `/floorplan/woodshop3/mmwave` selects **wood**, and
 `floorplan/welding/motion` selects **metal**. Retained messages count on receipt.
 
-| Sensor payload | Appearance |
+| Sensor payload | This topic's contribution |
 | --- | --- |
-| `0`, `off`, `snow` | Monochrome |
+| `0`, `off`, `snow` | Clear this topic's reading |
 | `1`–`100` | Original artwork over green at the given opacity percentage |
 | `on` | Original artwork over 100% green |
 | Other CSS named colors, including `lightgreen`, `lime`, `lawngreen`, `forestgreen`, and `darkgreen` | Original artwork over that color at 100% opacity |
 
-Surrounding whitespace and letter case are ignored. An unrecognized payload
-updates last seen for the matched workshop and preserves its appearance.
-Each stale check subtracts 30 percentage points after 60 seconds of silence.
-The check interval is configured with `FLOORPLAN_DECAY_INTERVAL_SECONDS` (default 60).
+Each exact topic contributes independently, including topic names that differ in case or leading slash.
+The shop takes the highest current opacity. An active red shade sets the color even when a stronger
+reading sets the opacity. The priority shades are `red`, `darkred`, `firebrick`, `crimson`,
+`indianred`, `lightcoral`, `salmon`, `darksalmon`, `lightsalmon`, `tomato`, `orangered`, and `maroon`.
+Among active reds, the strongest one supplies the color. Otherwise the strongest topic supplies it.
+The latest valid reading wins a tie. For example, red at 40% and green at 90% display red at 90%.
+
+Payload parsing ignores surrounding whitespace and case. After 60 seconds without a valid reading
+on a topic, each decay check subtracts 30 percentage points from its opacity. The check interval
+is configured with `FLOORPLAN_DECAY_INTERVAL_SECONDS` (default 60). At zero the kiosk forgets that
+topic's contribution. A malformed reading updates the shop's latest message and leaves decay running.
 
 If a lamp stays monochrome, follow `sudo journalctl -b -u welcomepi.service -f`
 on the Pi. A subscription error names each refused or missing floorplan filter
@@ -53,6 +60,9 @@ For a rejected floorplan message, stderr shows the original topic, the payload
 with binary bytes and line breaks escaped, and the reason. For **no matching
 shop name or alias**, check the topic against the SVG workshop names. For
 **unparsable payload**, check the sensor value against the table above.
+On `/stats.html`, **Recent Unparsed messages** shows the six latest rejected floorplan or Mongo
+change-topic deliveries. Use the receipt time, exact topic and 24-byte payload preview to identify
+the sender. A replay skipped before body parsing receives the usual replay handling.
 
 | Publisher | Topic or subscription filter | What WelcomePi does |
 | --- | --- | --- |

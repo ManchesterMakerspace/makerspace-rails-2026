@@ -8,13 +8,12 @@ from pathlib import Path
 from threading import Lock
 import time
 
-from .inputs import ACTIVITY, TOPICS
+from .inputs import MONGO_TOPICS
 from .state import EASTERN, UTC
 
 
 LOG = logging.getLogger(__name__)
 ADDRESS = ("0.0.0.0", 8080)
-MONGO_TOPICS = frozenset(topic for topic, _ in TOPICS if topic != ACTIVITY)
 VIEWER = b"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -65,6 +64,7 @@ class WebState:
         self.last_message = None
         self.floorplan = (None, ())
         self.mongo_topics = {}
+        self.unparsed_messages = {}
         self.subscription = "Awaiting subscriptions"
         self.checkins = {}
         self.history_status = "Loading startup history"
@@ -84,6 +84,13 @@ class WebState:
                 self.subscription = f"Partially subscribed ({len(refused)} refused)"
             else:
                 self.subscription = "Subscribed" if connected else "Disconnected"
+
+    def unparsed(self, message):
+        # Mongo parsing runs on the broker thread; floorplan parsing can finish later.
+        with self.lock:
+            self.unparsed_messages[message.order] = message
+            if len(self.unparsed_messages) > 6:
+                del self.unparsed_messages[min(self.unparsed_messages)]
 
     def checkin(self, source, when):
         with self.lock:
@@ -116,6 +123,7 @@ class WebState:
             checkins = dict(self.checkins)
             mqtt, subscription = self.last_message, self.subscription
             floorplan, lamps = self.floorplan
+            failures = sorted(self.unparsed_messages.values(), key=lambda msg: msg.order, reverse=True)
             history_status = self.history_status
             image_at, size = self.published_at, len(self.png or b"")
         at, now = self.clock(), self.wall()
@@ -142,10 +150,14 @@ class WebState:
             return f'<tr><th scope="row">{escape(label)}</th><td>{escape(value)}</td></tr>'
 
         details = "".join(row(label, value) for label, value in rows)
+        lamps = sorted(lamps, key=lambda row: row[3].order if row[3] else 0, reverse=True)
         workshops = "".join(
             f'<tr><th scope="row">{escape(name)}</th><td>{escape(color or "None")}</td>'
-            f'<td>{opacity:g}%</td><td>{timestamp(seen) if seen else "Never"}</td></tr>'
-            for name, color, opacity, seen in lamps)
+            f'<td>{opacity:g}%</td><td>{timestamp(latest.when) if latest else "Never"}</td>'
+            f'<td>{escape(latest.payload) if latest else ""}</td><td>{escape(latest.topic) if latest else ""}</td></tr>'
+            for name, color, opacity, latest in lamps)
+        unparsed = "".join(f'<tr><th scope="row">{escape(msg.topic)}</th><td>{timestamp(msg.when)}</td>'
+                           f'<td>{escape(msg.payload)}</td></tr>' for msg in failures)
         receipts = "".join(row(topic, receipt.describe(at)) for topic, receipt in sorted(topics.items()))
         return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -153,8 +165,11 @@ class WebState:
 body {{ font: 1rem system-ui, sans-serif; margin: 1rem; }} table {{ border-collapse: collapse; }}
 th, td {{ text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #ccc; overflow-wrap: anywhere; }}
 </style></head><body><h1>WelcomePi statistics</h1><table>{details}</table>
-<h2>Workshop occupancy</h2><table><tr><th>Shop</th><th>Background color</th><th>Opacity</th><th>Last seen</th></tr>
-{workshops}</table><h2>Mongo topics received</h2><table><tr><th>Topic</th><th>Last received</th></tr>
+<h2>Workshop occupancy</h2><table><tr><th>Shop</th><th>Background color</th><th>Opacity</th><th>Last seen</th>
+<th>Most recent payload</th><th>Most recent topic</th></tr>{workshops}</table>
+<h2>Recent Unparsed messages</h2><table><tr><th>Topic</th><th>Received</th><th>Payload</th></tr>
+{unparsed or '<tr><td colspan="3">None received since startup</td></tr>'}</table>
+<h2>Mongo topics received</h2><table><tr><th>Topic</th><th>Last received</th></tr>
 {receipts or '<tr><td colspan="2">None received since startup</td></tr>'}</table></body></html>""".encode("utf-8")
 
 

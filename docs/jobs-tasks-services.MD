@@ -5,9 +5,12 @@
 The kiosk tracks workshop occupancy in RAM from its configured floorplan MQTT
 subscriptions. It updates the strip on the public board and all public information
 cards, and the independently cached LAN board. Decay continues during member visits
-and sleep. The default check subtracts 30 percentage points each minute from shops
-quiet for at least 60 seconds. Floorplan traffic also updates the per-shop statistics
-on `/stats.html`. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
+and sleep. The default check subtracts 30 percentage points each minute from each
+topic with no valid reading for at least 60 seconds and drops readings at zero. The
+highest remaining value sets opacity, and active reds take color priority. On
+`/stats.html` each shop retains its latest topic and 24-byte payload preview, even
+after decay. The kiosk also keeps the six most recent malformed Mongo change messages
+or rejected floorplan messages, including unmatched topics. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
 state. Each load retries the configured artwork. If it is missing, the service logs
 an error to the configured log and stderr and tries the bundled default. An initial
