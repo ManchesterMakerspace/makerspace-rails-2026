@@ -66,7 +66,7 @@ index 6bbd6bb..9c87243 100644
  ### My payment failed
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..0866a3f
+index 0000000..ffef204
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
 @@ -0,0 +1,67 @@
@@ -86,7 +86,7 @@ index 0000000..0866a3f
 +
 +The occupancy lamps sit opposite the title bar inside the configured `WELCOMEPI_INSET` margins. Each edge override applies to the upright HDMI picture and the 1920 × 1080 LAN image, including when the monitor is disconnected.
 +
-+The strongest sensor value sets shop opacity. Any active red shade takes color priority. Each topic fades independently after 60 seconds without a valid reading. **Workshop occupancy** lists shops newest first with **Most recent payload** and **Most recent topic**, even after a sensor clears. **Recent Unparsed messages** shows the six latest rejected Mongo or floorplan messages in receipt order, newest first, with Eastern timestamps, exact topics and cleaned previews of the first 24 payload bytes.
++The strongest sensor value sets shop opacity. Any active red shade takes color priority. Each topic fades independently after 60 seconds without a valid reading. **Workshop occupancy** lists shops newest first with **Most recent payload** and **Most recent topic**, even after a sensor clears. **Recent Unparsed messages** shows the six latest rejected Mongo or floorplan messages in receipt order, newest first, with Eastern timestamps, exact topics and cleaned previews of the first 24 payload bytes. WelcomePi ignores messages with zero-byte payloads.
 +
 +The public board image includes the current workshop occupancy lamps. In `/stats.html`, **Workshop occupancy** lists each shop's background color, opacity and last receipt, including readings received during a member visit. Configure sensor roots using `FLOORPLAN_TOPICS` in `/etc/welcomepi.env` and grant MQTT reads for each root with and without the leading slash. Restart the service after editing the environment. Set `FLOORPLAN_SVG_PATH` to a bundled filename or the full path to a persistent file. A missing file produces an error in the configured log and on stderr, and the kiosk tries the bundled `shop_indicators_strip_named.svg`. Automatic updates deliver new SVGs committed to the package on master. Refresh older enrolled Pis once with the updated installer before publishing filenames containing spaces. After subsequent edits to that file, run `sudo systemctl reload welcomepi`. Existing kiosks need the updated service unit and the `librsvg2-bin` package from the installer. [Workshop lamp configuration](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#workshop-occupancy-lamps)
 +

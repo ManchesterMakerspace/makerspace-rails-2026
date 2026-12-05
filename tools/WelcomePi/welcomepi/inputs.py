@@ -276,6 +276,8 @@ def start_mqtt(settings, emit, stats=None):
         emit("disconnected")
 
     def received(_client, _data, msg):
+        if not msg.payload:
+            return
         now, at = datetime.now(UTC), time.monotonic()
         if stats is not None:
             stats.received(msg.topic, now, at)

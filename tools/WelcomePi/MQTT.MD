@@ -28,7 +28,8 @@ root and its descendants, with and without a leading slash. Subscription filters
 follow MQTT case rules. Within those filters, the first workshop name or alias
 in SVG group order that occurs anywhere in the topic wins, ignoring case.
 For example, `/floorplan/woodshop3/mmwave` selects **wood**, and
-`floorplan/welding/motion` selects **metal**. Retained messages count on receipt.
+`floorplan/welding/motion` selects **metal**. WelcomePi ignores zero-byte payloads on every
+subscription, including retained deliveries. Other retained floorplan messages count on receipt.
 
 | Sensor payload | This topic's contribution |
 | --- | --- |
