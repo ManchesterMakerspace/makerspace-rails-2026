@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageChops, ImageColor
 
@@ -14,7 +15,7 @@ from welcomepi.config import Settings
 from welcomepi.display import Output, TRANSPOSE
 from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.mqtt_receipt import MessagePreview
-from welcomepi.occupancy import Artwork, DEFAULT_SVG, Occupancy, appearance
+from welcomepi.occupancy import Artwork, DEFAULT_SVG, LABEL, SVG, Occupancy, appearance
 from welcomepi.render import DARK, LIGHT, lamp_strip
 from welcomepi.state import INFORMATION_TITLES, Screen, UTC
 from welcomepi.web_board import FULL_HD, encode_board
@@ -27,6 +28,13 @@ ENV = {"MLAB_URI": "test", "LEDGER_URI": "test", "MQTT_HOST": "test"}
 def floorplan(topic, payload, tick):
     message = MessagePreview.from_payload(topic, payload, NOW + timedelta(seconds=tick), tick)
     return "floorplan", message, payload
+
+
+def write_lobby_variant(path, label):
+    tree = ET.parse(DEFAULT_SVG)
+    lobby, = (group for group in tree.iter(SVG + "g") if group.get(LABEL, "").partition("|")[0] == "lobby")
+    lobby.set(LABEL, label)
+    tree.write(path, encoding="utf-8")
 
 
 class FilterAndPayload(unittest.TestCase):
@@ -51,7 +59,7 @@ class FilterAndPayload(unittest.TestCase):
         with TemporaryDirectory() as folder:
             default = Path(folder, DEFAULT_SVG.name)
             alternate = default.with_name("North Wing.svg")
-            alternate.write_bytes(DEFAULT_SVG.read_bytes().replace(b'lobby|library', b'north|library'))
+            write_lobby_variant(alternate, "north|library")
             with patch("welcomepi.config.DEFAULT_SVG", default):
                 cfg = Settings.load(dict(ENV, FLOORPLAN_SVG_PATH=alternate.name))
             self.assertEqual(cfg.floorplan_svg_path, alternate)
@@ -316,7 +324,7 @@ class WorkshopStrip(unittest.TestCase):
                 reload()
             self.assertIsNot(k.lamps, previous)
             self.assertEqual(k.occupancy.lamps["lobby"].opacity, 40)
-            path.write_bytes(DEFAULT_SVG.read_bytes().replace(b'lobby|library', b'Lobby|books'))
+            write_lobby_variant(path, "Lobby|books")
             reload()
             self.assertEqual(k.occupancy.lamps["lobby"].opacity, 40)
             k.handle(floorplan("/floorplan/books", b"red", at))
