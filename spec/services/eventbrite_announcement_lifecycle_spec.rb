@@ -35,6 +35,16 @@ RSpec.describe 'Eventbrite announcement lifecycle' do
     expect(EventbriteEvent.where(eventbrite_id: 'first').first.tickets_remaining).to eq(7)
   end
 
+  it 'selects an unmarked date for publication and upcoming reminders even when the parent is silent' do
+    %w[first series].each { |id| payloads[id]['venue'] = { 'name' => 'Silent Reminder' } }
+    service.webhook({ 'type' => 'event', 'id' => 'series' }, 'event.published')
+    expect(EventbriteSlackDelivery.where(kind: 'publication').sole.event_ids).to eq(['second'])
+    expect(service.upcoming(7).sole.event_ids).to eq(['second'])
+    payloads['second']['venue'] = { 'name' => 'silent reminder' }
+    service.webhook({ 'type' => 'event', 'id' => 'series' }, 'event.published', received_at: Time.current)
+    expect(service.upcoming(7)).to be_empty
+  end
+
   it 'retries a fresh series publication until occurrences become visible' do
     allow(client).to receive(:each_page).with('series/series/events/', anything).and_yield({ 'events' => [] }, nil)
     expect { service.webhook({ 'type' => 'event', 'id' => 'series' }, 'event.published', received_at: Time.current) }

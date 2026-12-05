@@ -1829,6 +1829,16 @@ occurrences. The worker edits the saved message when the title, date, location o
 even when an occurrence moves outside the new reminder window. It removes ineligible occurrences
 and withdraws the message when none remain. No successful Google snapshot means Eventbrite-only reminders.
 
+`EventsCalendar::SilentReminders` checks the whole venue on each occurrence and its linked
+copy for “silent reminder”, ignoring case and surrounding whitespace. Staff list/detail and
+public HTML, JSON and XML apply the same suppression. The public feed admits confirmed,
+public/default Google occurrences and applies ticket minimums only to Eventbrite-backed rows.
+The upcoming task and publication webhook filter dates before requesting Slack delivery.
+The worker rechecks before sending, including retries. Google sync and the upcoming task
+reconcile earlier posts, including pre-existing receipts. Portal changes flag affected receipts
+for the recovery worker. Mixed messages retain eligible dates. An empty posted message gets a
+neutral withdrawal in its original channel. An empty unsent delivery expires.
+
 ## Eventbrite Slack announcements
 
 EventbriteDeliveryJob invokes EventbriteIntegration::Announcements after resource

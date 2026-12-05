@@ -27,6 +27,7 @@ namespace :eventbrite do
       deliveries = []
     end
     deliveries = EventsCalendar::Reminders.upcoming(days.to_i) + deliveries if GoogleEvent.calendar_id
+    deliveries |= EventsCalendar::SilentReminders.reconcile_posted
     counts = Hash.new(0)
     deliveries.each do |delivery|
       previously_posted = delivery.ts.present?

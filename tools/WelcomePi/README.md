@@ -188,7 +188,7 @@ Any readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member car
 
 | Suffix | Information on screen |
 | --- | --- |
-| `eventbrite` | Ongoing and upcoming public events in the portal’s 31-day feed, with the event name, time and ticket availability. |
+| `eventbrite` | Ongoing and upcoming Eventbrite and Google events in the portal’s 31-day public feed. Each row shows its name and time. Eventbrite rows also show ticket availability. A venue of “silent reminder” hides the occurrence. |
 | `tasks` | Available volunteer tasks, with task number, title, description, credit value, shop and prerequisite tools where applicable. |
 | `checkins` | Recorded door check-ins in the past 24 hours, newest first, including repeat visits. Each row shows the first name, last initial when known, and Manchester-local date and time. |
 | `rates` | The signup page’s **Membership Options**, with active promotions first, then regular plans. Includes prices, descriptions, household coverage and promotion end dates when available. |

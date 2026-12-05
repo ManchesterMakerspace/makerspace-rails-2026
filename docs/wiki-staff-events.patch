@@ -35,7 +35,7 @@ index 6bbd6bb..d9ca499 100644
 +## Staff events
 +
 +If an event is missing, select its source, try **Show all dates** and **Show Open House**,
-+then ask an administrator to check the last Google snapshot under Portal Settings → Jobs.
++then check the venue on both providers for **silent reminder** and the last Google snapshot under Portal Settings → Jobs.
 +If the editor rejects an Eastern time, choose a valid time or select which occurrence
 +you mean during the fall clock change. A stale version requires reopening the event details.
 +For a Google permission error, ask an administrator to restore writer access and retry.
@@ -49,7 +49,7 @@ new file mode 100644
 index 0000000..abb5b97
 --- /dev/null
 +++ b/digital-makerspace/resource-managers/events.md
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,46 @@
 +---
 +title: Browse and create Events
 +description: Browse Google and Eventbrite occurrences, review scheduling conflicts and publish portal events.
@@ -90,3 +90,9 @@ index 0000000..abb5b97
 +
 +Daily Slack reminders include confirmed public or default-visibility Google events. A linked
 +Eventbrite event supplies the registration and ticket details for its reminder.
++
++The public **Upcoming events** page at `/eventbrite/events` includes Google events from the
++configured calendar with **Public** or **Calendar default** visibility. Set the full venue or
++location to **silent reminder** to hide that occurrence from this page, staff Events and event
++Slack messages. Either linked copy can carry the marker. Capitalization and surrounding spaces
++are ignored. Edit the provider's venue and refresh the data to show the occurrence again.

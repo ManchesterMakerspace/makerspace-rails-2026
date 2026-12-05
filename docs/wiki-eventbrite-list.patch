@@ -15,13 +15,13 @@ index c2734dc..bad0a01 100644
 +once. Multi-day events show both dates. Orders sort by Eastern event day and
 +then buyer email. Attendees sort alphabetically by email.
 +
-+Open `/eventbrite/events` for **Upcoming events**. The list includes ongoing
-+events and public classes starting in the next 31 days, including Open House.
++Open `/eventbrite/events` for **Upcoming events** from Eventbrite and Google. The list includes
++ongoing and upcoming public occurrences in the next 31 days, including Open House.
 +Each row shows the event title and local start time, such as **Thursday Dec 3rd, 6PM** or
 +**Thursday Dec 3rd, 6:30PM**, beside the thumbnail when available. Select a linked title
-+to open Eventbrite in a new tab. The row also shows the last known
-+number of tickets remaining, with **SOLD OUT** in red when it reaches zero. For a display
-+of events with seats available, use `/eventbrite/events?min_tickets_remaining=1`.
++to open the provider's event page. A whole venue of **silent reminder** on either linked copy hides the date.
++Eventbrite rows show remaining tickets, with **SOLD OUT** at zero. Use
++`/eventbrite/events?min_tickets_remaining=1` for available Eventbrite dates plus unticketed Google dates.
 +Public displays can reuse the HTML listing for four hours and the JSON or XML
 +feed for two hours. Open the event on Eventbrite to check current availability.
 +

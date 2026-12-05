@@ -30,12 +30,14 @@ class PortalCards(TestCase):
                       ("Open house", "2026-11-23T22:30:00.000Z", None),
                       ("Class", "2026-12-02T18:00:00-05:00", 1),
                       ("Tour", "2026-12-06T12:00:00Z", 0)]]
+        events.append({"source": "Google", "name": "Studio", "starts_at": "2026-12-06T12:00:00Z", "tickets_remaining": None})
         rows, url = self.card("eventbrite", json.dumps(events).encode())
         self.assertEqual(url, "https://members.manchestermakerspace.org/eventbrite/events.json")
         self.assertEqual(rows, [
             ("Open house", "Mon Nov 23, 2026 · 5:30 PM EST · Ticket availability unknown"),
             ("Class", "Wed Dec 2, 2026 · 6:00 PM EST · 1 ticket remaining"),
-            ("Tour", "Sun Dec 6, 2026 · 7:00 AM EST · Sold out")])
+            ("Tour", "Sun Dec 6, 2026 · 7:00 AM EST · Sold out"),
+            ("Studio", "Sun Dec 6, 2026 · 7:00 AM EST")])
 
     def test_signup_rates_promotions_then_regular_prices_with_household_and_calendar_dates(self):
         options = [

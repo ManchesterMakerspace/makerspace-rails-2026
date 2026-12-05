@@ -262,8 +262,12 @@ The pending-credit count remains global. Omitting `year` returns all-time activi
 
 ## Eventbrite resources
 
-The public `GET /eventbrite/events` feed includes ongoing and future occurrences from imported records.
-The HTML header pairs the makerspace logo with **Upcoming events**. Each listing shows a thumbnail beside the event title and local start time (for example, `Thursday Dec 3rd, 6PM`). A linked title opens the Eventbrite page in a new tab.
+The public `GET /eventbrite/events` feed combines ongoing and future Eventbrite and Google occurrences.
+Google entries require confirmed status and public or default visibility on the configured calendar.
+A linked occurrence appears once through Eventbrite. Both sources honor the title and date filters.
+Google-only rows bypass the ticket minimum. A whole venue of **silent reminder** on either
+copy hides the occurrence from all three representations, ignoring case and surrounding whitespace.
+The HTML header pairs the makerspace logo with **Upcoming events**. Each listing shows the event title, an available thumbnail, and the local start time or all-day dates. A linked title opens the provider's event page in a new tab.
 Events with zero tickets remaining show **SOLD OUT** in red.
 Successful HTML responses have a four-hour public cache lifetime. JSON and XML have a two-hour lifetime. The feed varies on `Accept`.
 See the [public feed catalog](volunteer-public-resources.MD#eventbrite-events) for eligibility, fields and examples.
@@ -301,6 +305,7 @@ The React Orders, Attendees and member history tabs use these provider-specific 
 The staff **Events** menu retains the `/admin/eventbrite` deep link. Its Events tab uses
 `GET /api/admin/staff_events` with `google` and `eventbrite` source selectors, search,
 organization, status, Eastern date bounds, Open House exclusion and zero-based pageNum.
+Silent occurrences are omitted from counts, pages and direct detail requests for either source.
 The response has up to 50 chronological rows and a pre-pagination `total-items` header.
 `GET /api/admin/staff_events/:source/:id` returns Google or Eventbrite details, with
 `combined=true` for the paired display. All require a Resource Manager, Board or Admin session.

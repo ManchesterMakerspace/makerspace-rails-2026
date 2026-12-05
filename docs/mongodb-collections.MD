@@ -14,6 +14,8 @@ Install the indexes with `bundle exec rake data:ensure_unique_indexes` before en
 `system_configs` stores the last complete snapshot time and refresh error per calendar.
 `eventbrite_slack_deliveries` also stores Google-only daily reminder receipts, grouped by
 calendar and series or occurrence. Portal mutations write actor and occurrence ID to `audit_logs`.
+Eventbrite receipts record `silenced_event_ids` after a successful Slack write. Existing receipts
+default to an empty array. Reconciliation compares this set with the current venue markers.
 
 ## Daily reservation Slack announcements
 

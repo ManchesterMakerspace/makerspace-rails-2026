@@ -22,10 +22,14 @@ class GoogleEvent
   def self.calendar_id = ENV['GOOGLE_EVENTS_CALENDAR_ID'].presence
   def self.current = where(calendar_id: calendar_id, removed: false)
   def self.visible = current.where(:portal_state.in => [nil, 'published'], :status.ne => 'cancelled')
+  def self.public_occurrences
+    visible.where(eventbrite_event_id: nil, privacy_pending: false, status: 'confirmed',
+      :visibility.in => %w[default public], :venue_label.not => EventsCalendar::SilentReminders::LABEL)
+  end
   def draft? = %w[creating draft publishing cancelling].include?(portal_state)
   def editable_by?(actor) = creator_id.present? && (actor.id == creator_id || actor.role == 'admin')
   def announceable?
-    !removed && !draft? && !privacy_pending && !eventbrite_event_id &&
+    !removed && !draft? && !privacy_pending && !eventbrite_event_id && !EventsCalendar::SilentReminders::LABEL.match?(venue_label) &&
       status == 'confirmed' && %w[default public].include?(visibility)
   end
 end

@@ -24,7 +24,9 @@ class EventbriteSlackDeliveryJob < ApplicationJob
         events = []
         parent = nil
       else
-        events = EventbriteEvent.where(organization_id: delivery.organization_id, :eventbrite_id.in => delivery.event_ids).to_a
+        represented = EventbriteEvent.where(organization_id: delivery.organization_id, :eventbrite_id.in => delivery.event_ids).to_a
+        events = EventsCalendar::SilentReminders.filter_eventbrites(represented)
+        silenced_ids = (represented - events).map(&:eventbrite_id).sort
         parent = EventbriteEvent.where(organization_id: delivery.organization_id, eventbrite_id: delivery.scope_id, series_parent: true).first
         if parent && !parent.announcement_public?
           events.each { |event| event.invalidated_at = parent.invalidated_at || Time.current }
@@ -37,8 +39,13 @@ class EventbriteSlackDeliveryJob < ApplicationJob
             return
           end
         end
-        return if events.empty?
-        payload = EventbriteIntegration::AnnouncementMessage.build(delivery, events, series_url: parent&.announcement_public? ? parent.public_url : nil)
+        if events.empty?
+          return if silenced_ids.empty? && delivery.silenced_event_ids.empty?
+          text = 'This event announcement has been withdrawn.'
+          payload = { text: text, blocks: [EventbriteIntegration::AnnouncementMessage.section(text)] }
+        else
+          payload = EventbriteIntegration::AnnouncementMessage.build(delivery, events, series_url: parent&.announcement_public? ? parent.public_url : nil)
+        end
       end
       calendar_digest = EventsCalendar::Reminders.message_digest(payload) if google
       if delivery.delivered_revision != version && (!google || calendar_digest != delivery.calendar_message_digest)
@@ -65,6 +72,7 @@ class EventbriteSlackDeliveryJob < ApplicationJob
         end
         check.call
         delivery.set(calendar_message_digest: calendar_digest) if google
+        delivery.set(silenced_event_ids: silenced_ids) unless google
         delivery.set(delivered_revision: version, attempts: 0, last_error: nil)
       elsif google && delivery.delivered_revision != version
         delivery.set(delivered_revision: version)

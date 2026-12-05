@@ -30,6 +30,20 @@ RSpec.describe EventsCalendar::Browser do
     expect(browser.detail('Eventbrite', eb.id, true)).to include('creatorName' => actor.fullname, 'editId' => linked.id.to_s)
   end
 
+  it 'suppresses marked occurrences and their counterparts before paging in every source view' do
+    marked = EventbriteEvent.create!(organization_id: 'org', eventbrite_id: 'quiet', venue_label: 'silent reminder')
+    other = EventbriteEvent.create!(organization_id: 'org', eventbrite_id: 'linked', venue_label: 'Studio')
+    copies = [google('a', eventbrite_event_id: marked.id),
+      google('b', eventbrite_event_id: other.id, venue_label: '  Silent Reminder  ')]
+    51.times { |i| google("visible#{i}", venue_label: 'Silent Reminder Room') }
+    expect(browser.list({}).then { |rows, count| [rows.size, count] }).to eq([50, 51])
+    expect(browser.list(pageNum: 1).first.size).to eq(1)
+    expect(browser.list(eventbrite: 'false').last).to eq(51)
+    expect(browser.list(google: 'false')).to eq([[], 0])
+    [marked, other].each { |event| expect(browser.detail('Eventbrite', event.id, true)).to be_nil }
+    copies.each { |event| expect(browser.detail('Google', event.id, false)).to be_nil }
+  end
+
   it 'hides other drafts, compares half-open intervals and expands only the relevant shop blackouts' do
     shop = Shop.create!(name: 'Metal Shop')
     other = Shop.create!(name: 'Wood Shop')
@@ -83,6 +97,7 @@ RSpec.describe EventsCalendar::Browser do
     travel_to(start - 1.hour) do
       first = google('first', series_id: 'series')
       second = google('second', series_id: 'series', visibility: 'public')
+      google('silent', series_id: 'series', venue_label: '  SILENT REMINDER ')
       %w[private confidential].each { |v| google(v, visibility: v) }
       google('tentative', status: 'tentative')
       google('pending', privacy_pending: true)
@@ -99,7 +114,7 @@ RSpec.describe EventsCalendar::Browser do
       expect(delivery.event_ids).to match_array(%w[first second])
       EventbriteSlackDeliveryJob.perform_now(delivery.id)
       expect(slack).to have_received(:chat_postMessage).once
-      first.set(visibility: 'private')
+      first.set(venue_label: 'silent reminder')
       EventbriteEvent.create!(organization_id: 'org', eventbrite_id: 'eb', status: 'live',
         starts_at: second.starts_at, ends_at: second.ends_at, name: 'Studio')
       expect(second.reload.eventbrite_event_id).to be_present

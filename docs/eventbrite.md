@@ -23,6 +23,12 @@ on pending records, restore writer access and rerun sync.
 
 Staff open **Events** at `/admin/eventbrite`. Select both sources for combined rows or
 one source to see its own details. Orders, Attendees and signup attribution use Eventbrite.
+Set a Google location or Eventbrite venue label to **silent reminder** to hide that date from
+staff Events, the [public events feed](volunteer-public-resources.MD#eventbrite-events), and
+both upcoming and new-event Slack posts. Match the whole label, ignoring case and surrounding
+spaces. Either linked copy controls the occurrence. Check the individual date for recurring
+events. Scheduling conflicts and staff order/attendee history still use the underlying records.
+To restore an occurrence, clear the marker on the provider and refresh the stored data.
 **Create New** places a private, tentative busy hold. A repeated Eastern wall time requires
 an explicit offset. Review conflicts and fill in title, description and location; publishing
 confirms the same occurrence and explicitly makes it public. Staff may publish despite
@@ -249,7 +255,7 @@ orders follow dated ones. Global attendees sort alphabetically by email.
 The staff API accepts optional `from_date`, `to_date` (YYYY-MM-DD) and
 `exclude_open_house=true` on global lists; malformed or reversed dates return 400.
 
-For public displays and integrations use the [public Eventbrite feed](volunteer-public-resources.MD#eventbrite-events).
+For public displays and integrations use the [combined public events feed](volunteer-public-resources.MD#eventbrite-events).
 The [staff wiki update](wiki-eventbrite-list.patch) applies to the Eventbrite
 guide and troubleshooting page on the existing wiki draft. Publish after Rails
 and React deploy.
@@ -258,16 +264,14 @@ and React deploy.
 
 #### Event list caching
 
-Redis serves all three public feed formats and the staff Events list when
-`from_date` falls on or after today in America/New_York. The staff list includes
-permitted private records and earlier starts on the selected day. The public
-index includes only publicly visible occurrences, including events that started
-on an earlier day and are still running. Each request applies its filters, sort
-and pagination. Staff details and history ranges that extend before today use MongoDB.
+All three public feed formats read Eventbrite occurrences from the Redis public
+index, which includes ongoing events. Each request reads Google occurrences and
+linked silent markers from MongoDB, applies the filters, and sorts the combined
+results. The portal Events browser reads both sources from MongoDB, suppresses
+silent occurrences, and deduplicates linked records before counting and paging.
 
 Each occurrence expires 24 hours after its end, or 24 hours after its start
-when it has no end. Rescheduling updates the deadline. The staff list uses
-MongoDB when the last hour of a 25-hour Eastern day could include expired entries.
+when it has no end. Rescheduling updates the deadline.
 Empty lists are cache hits. An absent index, missing row or interrupted writer
 triggers a coordinated refill from MongoDB. Concurrent readers can fall back
 to MongoDB. Requests never contact Eventbrite. The public HTML response can
