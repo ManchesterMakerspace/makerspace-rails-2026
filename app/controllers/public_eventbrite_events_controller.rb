@@ -2,7 +2,7 @@ class PublicEventbriteEventsController < ActionController::Base
   def index
     response.set_header('Vary', (response.get_header('Vary').to_s.split(/,\s*/) | ['Accept']).join(', '))
     no_store
-    events = EventbriteIntegration::PublicEvents.list(params)
+    events = EventbriteIntegration::PublicEvents.list(params, html: request.format.html?)
     respond_to do |format|
       format.html do
         render :index, layout: 'public_catalog', locals: { events: events,

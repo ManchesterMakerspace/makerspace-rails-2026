@@ -33,7 +33,7 @@ module EventbriteIntegration
       first = first_upcoming(occurrences) if action == 'event.published'
       if action == 'event.published' && first.nil? && received_at && Time.current < received_at + 300
         # Publishing a series can precede visibility of its occurrences in the API.
-        raise Client::Deferred.new(30)
+        raise Client::Deferred.new(30) if occurrences.empty? || EventsCalendar::SilentReminders.filter_eventbrites(occurrences).any?
       end
       # Full event details are sufficient for the initial announcement. Persist
       # it before inventory requests so a ticket endpoint outage cannot lose it.
@@ -194,6 +194,7 @@ module EventbriteIntegration
       refreshed = candidates.map { |event| refresh(event) }
       yield refreshed.select(&:announcement_public?).map(&:id) if block_given?
       candidates = refreshed.select { |event| event.announcement_upcoming? && event.starts_at >= start && event.starts_at < finish }
+      candidates = EventsCalendar::SilentReminders.filter_eventbrites(candidates)
       candidates.select { |event| event.series_id.present? }.uniq { |event| [event.organization_id, event.series_id] }.each { |event| hydrate(event.series_id) }
       candidates.group_by { |event| [event.organization_id, event.announcement_scope] }.map do |_, group|
         request(group.first, 'reminder', group.map(&:eventbrite_id), day: start.in_time_zone('America/New_York').to_date.iso8601)
@@ -211,7 +212,7 @@ module EventbriteIntegration
         hydrated[first.id] = true
         # Re-sort after hydration; the earliest listed date may now be canceled
         # or rescheduled behind another occurrence.
-        if fresh.announcement_upcoming?
+        if fresh.announcement_upcoming? && EventsCalendar::SilentReminders.filter_eventbrites([fresh]).any?
           candidates[first.id] = fresh
         else
           candidates.delete(first.id)

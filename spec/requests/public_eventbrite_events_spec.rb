@@ -15,6 +15,54 @@ RSpec.describe 'Public Eventbrite event feed', type: :request do
     response.parsed_body.pluck('eventbrite_id')
   end
 
+  it 'combines both calendars with the same date and title window, applying inventory only to the Eventbrite copy' do
+    allow(GoogleEvent).to receive(:calendar_id).and_return('studio')
+    imported = event('class', name: 'Wood [101]', tickets_remaining: 1)
+    add = lambda do |id, **attrs|
+      GoogleEvent.create!({ calendar_id: 'studio', google_event_id: id, name: "Wood [101] #{id}",
+        starts_at: 2.hours.ago, ends_at: 1.hour.from_now, status: 'confirmed', visibility: 'default' }.merge(attrs))
+    end
+    add.call('linked', eventbrite_event_id: imported.id)
+    day = add.call('studio day', visibility: 'public', date_start: '2026-10-31', date_end: '2026-11-02',
+      public_url: 'javascript:alert(1)', venue_label: 'Silent Reminder Room')
+    add.call('Advanced')
+    add.call('different title', name: 'Wood 101')
+    add.call('absent', visibility: 'confidential')
+    add.call('private', visibility: 'private')
+    add.call('removed', removed: true)
+    add.call('tentative', status: 'tentative')
+    add.call('draft', portal_state: 'draft')
+    add.call('pending', privacy_pending: true)
+    add.call('other calendar', calendar_id: 'other')
+    add.call('silent', venue_label: " \tSILENT REMINDER ")
+    add.call('ended', ends_at: Time.current)
+    add.call('at cutoff', starts_at: 31.days.from_now)
+    filters = { name: 'WOOD [101]', notname: 'advanced' }
+    get '/eventbrite/events.json', params: filters
+    expect(response.parsed_body.pluck('source', 'google_event_id', 'eventbrite_id')).to eq([
+      ['Google', day.google_event_id, nil], ['Eventbrite', nil, 'class']])
+    get '/eventbrite/events.json', params: filters.merge(min_tickets_remaining: 2)
+    expect(response.parsed_body.sole).to include('google_event_id' => day.google_event_id, 'tickets_remaining' => nil, 'public_url' => nil)
+    get '/eventbrite/events', params: filters
+    rows = Nokogiri::HTML(response.body).css('section.eventbrite-listing')
+    expect(rows.size).to eq(2)
+    expect(rows.first.text).to include('2026-10-31 – 2026-11-01 · All day')
+    expect(rows.first.text).not_to match(/ticket/i)
+    get '/eventbrite/events.xml', params: filters.merge(min_tickets_remaining: 2)
+    expect(Nokogiri::XML(response.body).xpath('/events/event/google_event_id').map(&:text)).to eq([day.google_event_id])
+
+    linked = GoogleEvent.current.where(google_event_id: 'linked').first
+    linked.set(venue_label: ' SILENT reminder ')
+    expect(ids(**filters)).to eq([nil])
+    allow(EventbriteIntegration::EventListCache).to receive(:fetch).and_return(nil)
+    expect(ids(**filters)).to eq([nil])
+    linked.set(venue_label: 'Studio')
+    imported.update!(venue_label: 'silent reminder')
+    expect(ids(**filters)).to eq([nil])
+    imported.update!(venue_label: 'silent reminder — 123 Main St')
+    expect(ids(**filters)).to eq([nil, 'class'])
+  end
+
   it 'lists only visible overlapping occurrences, including Open House, in all three formats' do
     event('Open House', starts_at: 2.hours.ago, ends_at: 1.second.from_now)
     event('Future workshop', starts_at: Time.current + 31 * 86_400 - 1)

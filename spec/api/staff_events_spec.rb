@@ -26,6 +26,7 @@ RSpec.describe 'Staff calendar', type: :request do
       security [sessionAuth: []]
       produces 'application/json'
       %i[google eventbrite exclude_open_house].each { |k| parameter name: k, in: :query, required: false, schema: { type: :boolean } }
+      description 'Hides occurrences marked silent reminder on either linked venue before counting and paging, regardless of the selected sources.'
       %i[search organization_id status from_date to_date pageNum].each { |k| parameter name: k, in: :query, required: false, schema: { type: :string } }
       response '200', 'Chronological 50-row page, inclusive Eastern date filters' do
         header 'total-items', schema: { type: :integer }
@@ -63,7 +64,7 @@ RSpec.describe 'Staff calendar', type: :request do
         schema event_schema
         run_test!
       end
-      response '404', 'Unknown occurrence' do
+      response '404', 'Unknown or silent occurrence' do
         let(:id) { BSON::ObjectId.new.to_s }
         run_test!
       end

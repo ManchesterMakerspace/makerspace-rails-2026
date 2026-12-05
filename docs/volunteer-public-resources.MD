@@ -18,15 +18,26 @@ A browser or display can therefore
 show an earlier schedule or ticket count until its cached response expires.
 
 The feed includes ongoing events with a known end after the request time and
-events starting before the cutoff. It includes Open House. Events must be listed,
+events starting before the cutoff. It includes Open House. Eventbrite events must be listed,
 valid (no invalidation timestamp), unrestricted, and within the configured
 organization allowlist. Series parents and provider statuses `draft` and
 `deleted` are excluded.
 
+The feed also includes confirmed Google occurrences stored for `GOOGLE_EVENTS_CALENDAR_ID`
+with Public or Calendar default visibility. Choosing a calendar opts its default-visibility
+events into this anonymous feed. Drafts, private or confidential events, removals and
+pending privacy updates are excluded. A linked occurrence uses its Eventbrite listing,
+including that listing's eligibility, title and ticket filters.
+
+Set the entire venue/location of an occurrence to **silent reminder** to hide it from this
+feed, staff Events and event Slack messages. Surrounding whitespace and capitalization are
+ignored. A marker on either linked copy hides the occurrence. Other dates in a series and
+longer venue names such as “Silent Reminder Room” remain eligible.
+
 | Query parameter | Effect |
 | --- | --- |
 | `max_days` | Positive integer, default 31. The cutoff is this many 24-hour periods after the request. |
-| `min_tickets_remaining` | Nonnegative integer. Includes known counts at or above this minimum. Omit to include unknown counts. |
+| `min_tickets_remaining` | Nonnegative integer. Eventbrite-backed rows need a known count at or above the minimum. Google-only events qualify at every minimum. |
 | `name` | Include titles containing this text, ignoring case. |
 | `notname` | Exclude titles containing this text, ignoring case. |
 
@@ -37,16 +48,18 @@ two tickets and exclude Open House, request
 
 The HTML page shows the makerspace logo beside the **Upcoming events** heading.
 Each event has a compact row with the thumbnail on the left when available.
-The title opens the event in a new tab when a registration URL is available.
+The title opens the provider's event page in a new tab when a safe link is available.
 The row shows the event-local start time (for example, `Thursday Dec 3rd, 6PM` or
 `Thursday Dec 3rd, 6:30PM`), summary and ticket availability.
 A known count of zero displays **SOLD OUT** in red. Missing inventory displays “Ticket availability unknown”.
+Google-only events omit ticket text. All-day Google events show the first through last included date.
 
-Each JSON and XML event exposes `eventbrite_id`, `name`, `starts_at`, `ends_at`, `timezone`,
+Each JSON and XML event exposes `source` (Eventbrite or Google), `eventbrite_id`, `google_event_id`, `name`, `starts_at`, `ends_at`, `timezone`,
 `summary`, `venue_label`, `status`, `public_url`, `image_url`, and
-`tickets_remaining`. Times are ISO 8601. Missing inventory is null. Availability
+`tickets_remaining`. Only the represented provider's ID is populated. Google-only rows
+have null image and ticket fields. Times are ISO 8601. Missing inventory is null. Availability
 reflects the last local Eventbrite inventory update. At the origin, Redis serves
-ongoing and future occurrences. An event drops off at its end even though its
+ongoing and future Eventbrite occurrences and MongoDB supplies Google rows. An Eventbrite event drops off at its end even though its
 Redis key expires 24 hours later. See [Eventbrite list caching](eventbrite.md#event-list-caching).
 
 ## Shared token protection

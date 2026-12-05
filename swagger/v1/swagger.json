@@ -15636,7 +15636,7 @@
     },
     "/eventbrite/events": {
       "get": {
-        "summary": "Lists public upcoming and ongoing Eventbrite occurrences",
+        "summary": "Lists upcoming and ongoing public Eventbrite and Google occurrences",
         "servers": [
           {
             "url": "/"
@@ -15647,7 +15647,7 @@
         ],
         "operationId": "listPublicEventbriteEvents",
         "security": [],
-        "description": "Defaults to HTML with the heading \"Upcoming events\". Each row shows the event title, local start time (e.g. Thursday Dec 3rd, 6PM), summary and ticket availability. HTML shows SOLD OUT for zero remaining tickets. Titles with a public URL open Eventbrite in a new tab. Use .html, .json, .xml or Accept. Returns listed, valid, unrestricted occurrences in allowed organizations, excluding draft and deleted events. Includes Open House. Results are ordered by start time.",
+        "description": "Use HTML (default), JSON or XML. Includes Open House, listed valid unrestricted Eventbrite occurrences in allowed organizations, and confirmed public or default-visibility Google occurrences from the configured calendar. A linked occurrence uses Eventbrite details and inventory. A whole venue label of silent reminder on either copy hides the occurrence, ignoring case and surrounding whitespace. Results are chronological. The source identifies the populated provider ID. Google-only rows have null ticket inventory.",
         "parameters": [
           {
             "name": "max_days",
@@ -15668,7 +15668,7 @@
               "type": "integer",
               "minimum": 0
             },
-            "description": "Inclusive minimum. Supplying it excludes unknown inventory."
+            "description": "Inclusive minimum for Eventbrite-backed occurrences. Excludes unknown Eventbrite inventory. Google-only rows are eligible at every minimum."
           },
           {
             "name": "name",
@@ -15724,7 +15724,9 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
+                      "source",
                       "eventbrite_id",
+                      "google_event_id",
                       "name",
                       "starts_at",
                       "ends_at",
@@ -15737,8 +15739,20 @@
                       "tickets_remaining"
                     ],
                     "properties": {
+                      "source": {
+                        "type": "string",
+                        "enum": [
+                          "Eventbrite",
+                          "Google"
+                        ]
+                      },
                       "eventbrite_id": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "google_event_id": {
+                        "type": "string",
+                        "nullable": true
                       },
                       "name": {
                         "type": "string",
@@ -18356,6 +18370,7 @@
             }
           }
         ],
+        "description": "Hides occurrences marked silent reminder on either linked venue before counting and paging, regardless of the selected sources.",
         "responses": {
           "200": {
             "description": "Chronological 50-row page, inclusive Eastern date filters",
@@ -18624,7 +18639,7 @@
             }
           },
           "404": {
-            "description": "Unknown occurrence"
+            "description": "Unknown or silent occurrence"
           }
         }
       }

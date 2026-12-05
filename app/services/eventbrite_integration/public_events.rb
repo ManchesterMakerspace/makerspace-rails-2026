@@ -5,7 +5,7 @@ module EventbriteIntegration
     VISIBILITY = { 'listed' => true, 'invalidated_at' => nil, 'restricted' => { '$ne' => true },
       'series_parent' => { '$ne' => true }, 'status' => { '$nin' => %w[draft deleted] } }.freeze
 
-    def self.list(params, now: Time.current)
+    def self.list(params, now: Time.current, html: false)
       # Mongo stores and compares BSON timestamps at millisecond precision.
       now = Time.at((now.to_r * 1000).floor / 1000r).utc
       days = integer(params.fetch(:max_days, '31'), :max_days, minimum: 1)
@@ -15,9 +15,6 @@ module EventbriteIntegration
       raise InvalidFilter, 'max_days exceeds the supported date range.' if days * 86_400 > max_seconds
       finish = now + days * 86_400
 
-      events = Configuration.scope_organizations(EventbriteEvent.where(VISIBILITY).where(:starts_at.lt => finish))
-        .any_of({ :starts_at.gte => now }, { :ends_at.gt => now })
-      events = events.where(:tickets_remaining.gte => minimum) if minimum
       title = {}
       { name: '$regex', notname: '$not' }.each do |key, operator|
         next unless params.key?(key)
@@ -26,18 +23,31 @@ module EventbriteIntegration
         needle = value.strip
         title[operator] = /#{Regexp.escape(needle)}/i if needle.present?
       end
-      events = events.where(name: title) if title.any?
+      select_window = lambda do |scope|
+        scope = scope.where(name: title) if title.any?
+        scope.where(:starts_at.lt => finish).any_of({ :starts_at.gte => now }, { :ends_at.gt => now })
+      end
+      events = select_window.call(Configuration.scope_organizations(EventbriteEvent.where(VISIBILITY)))
+      events = events.where(:tickets_remaining.gte => minimum) if minimum
       cached = EventListCache.fetch(events, from: nil, to: finish, organizations: Configuration.organization_ids,
         audience: :public, now: now)
-      records = if cached
-        cached.sort_by { |event| [event.starts_at, event.eventbrite_id, event.id.to_s] }
-      else
-        events.only(*FIELDS).order_by(starts_at: :asc, eventbrite_id: :asc, id: :asc)
+      records = EventsCalendar::SilentReminders.filter_eventbrites(cached || events.only(*FIELDS))
+      rows = records.map do |event|
+        FIELDS.index_with { |field| event.public_send(field) }
+          .merge('source' => 'Eventbrite', 'google_event_id' => nil, 'sort_id' => event.id.to_s)
       end
-      records.map do |event|
-        row = FIELDS.index_with { |field| event.public_send(field) }
+      if GoogleEvent.calendar_id
+        select_window.call(GoogleEvent.public_occurrences).each do |event|
+          row = FIELDS.index_with { |field| event.attributes[field] }
+          row.merge!('source' => 'Google', 'google_event_id' => event.google_event_id, 'sort_id' => event.id.to_s)
+          row.merge!('date_start' => event.date_start, 'date_end' => event.date_end) if html
+          rows << row
+        end
+      end
+      rows.sort_by! { |row| [row.fetch('starts_at'), row.fetch('source'), row['eventbrite_id'] || row['google_event_id'], row.fetch('sort_id')] }
+      rows.each do |row|
+        row.delete('sort_id')
         %w[public_url image_url].each { |key| row[key] = nil unless AnnouncementMessage.safe_url(row[key]) }
-        row
       end
     end
 

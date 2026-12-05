@@ -34,6 +34,9 @@ def eventbrite():
     rows = []
     for event in feed("/eventbrite/events.json"):
         start = datetime.fromisoformat(event["starts_at"].replace("Z", "+00:00"))
+        if event.get("source") == "Google":
+            rows.append((event.get("name") or "Untitled event", local_datetime(start)))
+            continue
         tickets = event.get("tickets_remaining")
         if tickets is None:
             availability = "Ticket availability unknown"

@@ -21,7 +21,7 @@ module EventsCalendar
       common << { '$match' => { organization_id: org } } if org
       pipeline = [{ '$match' => eb ? eventbrites.selector : { _id: nil } }] + common + [{ '$set' => { source: 'Eventbrite' } }]
       if google
-        occurrences = [{ '$match' => GoogleEvent.visible.selector }] + common
+        occurrences = [{ '$match' => SilentReminders.staff_google.selector }] + common
         if eb
           occurrences += [{ '$lookup' => { from: EventbriteEvent.collection_name.to_s,
             localField: 'eventbrite_event_id', foreignField: '_id', pipeline: [{ '$match' => eventbrites.selector }],
@@ -53,7 +53,7 @@ module EventsCalendar
 
     def detail(source, id, combined)
       if source == 'Google'
-        row = GoogleEvent.visible.where(id: id).first if GoogleEvent.calendar_id
+        row = SilentReminders.staff_google.where(id: id).first if GoogleEvent.calendar_id
         return present(row) if row
       elsif source == 'Eventbrite'
         row = eventbrites.where(id: id).first
@@ -74,7 +74,11 @@ module EventsCalendar
 
     private
 
-    def eventbrites = EventbriteIntegration::Configuration.scope_organizations(EventbriteEvent.where(:series_parent.ne => true))
+    def eventbrites
+      @eventbrites ||= SilentReminders.staff_eventbrites(
+        EventbriteIntegration::Configuration.scope_organizations(EventbriteEvent.where(:series_parent.ne => true))
+      )
+    end
 
     def creator(row)
       return {} unless row&.creator_id

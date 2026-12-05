@@ -11,6 +11,48 @@ RSpec.describe EventbriteSlackDeliveryJob do
     allow(Service::SlackConnector).to receive(:resolved_channel_id).and_return('CTEST')
   end
 
+  it 'withdraws historical publications and removes just the marked date from series reminders after a Google venue change' do
+    allow(GoogleEvent).to receive(:calendar_id).and_return('calendar')
+    second = EventbriteEvent.create!(organization_id: 'org', eventbrite_id: 'two', name: 'Keep me', listed: true,
+      status: 'live', starts_at: 3.hours.from_now)
+    reminder = EventbriteIntegration::Announcements.new.request(event, 'reminder', [event.eventbrite_id, second.eventbrite_id], day: 'yesterday')
+    reminder.set(ts: 'series', channel: 'original', due_at: nil)
+    delivery.set(ts: 'publication', channel: 'original', due_at: nil)
+    linked = GoogleEvent.create!(calendar_id: 'calendar', google_event_id: 'google', eventbrite_event_id: event.id,
+      venue_label: ' SILENT REMINDER ', status: 'confirmed')
+    expect(EventsCalendar::SilentReminders.reconcile_posted).to match_array([reminder, delivery])
+    expect(slack).to receive(:chat_update).with(hash_including(channel: 'original', ts: 'series')) do |payload|
+      expect(payload[:text]).to include('Keep me')
+      expect(payload[:text]).not_to include(event.name)
+    end
+    expect(slack).to receive(:chat_update).with(hash_including(channel: 'original', ts: 'publication', text: /withdrawn/))
+    [reminder, delivery].each { |receipt| described_class.perform_now(receipt.id) }
+    expect(EventsCalendar::SilentReminders.reconcile_posted).to be_empty
+    linked.set(venue_label: 'Studio')
+    expect(EventsCalendar::SilentReminders.reconcile_posted).to match_array([reminder, delivery])
+  end
+
+  it 'expires a queued publication when the venue becomes silent before a retry' do
+    queued = delivery
+    event.set(venue_label: 'Silent Reminder')
+    expect(slack).not_to receive(:chat_postMessage)
+    described_class.perform_now(queued.id)
+    expect(queued.reload).to be_expired
+  end
+
+  it 'queues receipts for both copies after a portal edit and preserves unrelated receipts' do
+    allow(GoogleEvent).to receive(:calendar_id).and_return('calendar')
+    linked = GoogleEvent.create!(calendar_id: 'calendar', google_event_id: 'google', eventbrite_event_id: event.id)
+    request = EventbriteIntegration::Announcements
+    google = request.request_delivery(EventsCalendar::Reminders.organization, 'google', 'reminder', ['google'], day: 'yesterday')
+    unrelated = request.request_delivery('other-org', 'one', 'publication', ['one'], day: nil)
+    [delivery, google, unrelated].each { |receipt| receipt.set(due_at: nil) }
+    EventsCalendar::SilentReminders.refresh_google_receipts(linked)
+    expect(delivery.reload.due_at).to be_present
+    expect(google.reload.due_at).to be_present
+    expect(unrelated.reload.due_at).to be_nil
+  end
+
   it 'saves and mirrors a receipt, then edits that channel after configuration changes' do
     allow(slack).to receive(:chat_postMessage).and_return({ 'channel' => 'CTEST', 'ts' => '123.456' })
     allow(slack).to receive(:chat_update).and_return({ 'ok' => true })

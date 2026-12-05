@@ -137,7 +137,10 @@ module EventsCalendar
         # The driver may retry this block. Read a fresh document on each attempt.
         stored = GoogleEvent.find(row.id) || raise(Conflict, 'This event has been removed.')
         stored.update!(attrs)
-        Matching.link(stored) if state == 'published'
+        if state == 'published'
+          Matching.link(stored)
+          SilentReminders.refresh_google_receipts(stored.reload)
+        end
         audit(stored, verb)
       end
       row.reload
@@ -158,6 +161,7 @@ module EventsCalendar
         stored = GoogleEvent.find(row.id)
         if stored
           audit(stored, draft ? 'cancelled' : 'deleted')
+          SilentReminders.refresh_google_receipts(stored) unless draft
           stored.destroy!
         end
       end
