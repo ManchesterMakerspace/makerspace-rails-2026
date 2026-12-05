@@ -62,7 +62,7 @@
        id="g3"
        transform="matrix(0.33336,0,0,-0.33336,0,40.703256)"
        style="fill:#0000ff"
-       inkscape:label="front|lobby"><circle
+       inkscape:label="front|lobby|library"><circle
          cx="48.799999"
          cy="58.5"
          r="1.2"
@@ -543,7 +543,7 @@
          aria-label="Lockers" /></g><g
        transform="matrix(0.33336,0,0,0.33336,229.13167496602911157944,0)"
        id="g34"
-       inkscape:label="metal|weld"><rect
+       inkscape:label="metal|weld|grind|machineshop"><rect
          x="2.5"
          y="2.5"
          width="95"
