@@ -113,12 +113,25 @@ class FilterAndPayload(unittest.TestCase):
             emit.reset_mock()
             client.on_message(client, None, SimpleNamespace(topic="floorplan2/wood", retain=False, payload=b"on"))
             emit.assert_not_called()
-            client.on_message(client, None, SimpleNamespace(topic="cards/insert", retain=True, payload=b""))
+            client.on_message(client, None, SimpleNamespace(topic="cards/insert", retain=True, payload=b"on"))
             self.assertEqual([c.args[0] for c in emit.call_args_list], ["floorplan", "resync"])
         with self.assertRaises(ValueError):
             Settings.load(dict(ENV, FLOORPLAN_TOPICS="broken/#/x"))
         with self.assertRaises(ValueError):
             Settings.load(dict(ENV, FLOORPLAN_DECAY_INTERVAL_SECONDS="0"))
+
+    def test_empty_deliveries_skip_receipts_parsing_and_dispatch(self):
+        cfg = Settings.load(dict(ENV, FLOORPLAN_TOPICS="floorplan,cards"))
+        emit, stats = Mock(), Mock()
+        with patch("welcomepi.inputs.mqtt.Client") as factory:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(cfg, emit, stats)
+        with self.assertNoLogs("welcomepi", "WARNING"):
+            for topic in ("floorplan/wood", "cards/insert", "members/update", "checkins/insert", "activity/checkins/door"):
+                for retained in (False, True):
+                    client.on_message(client, None, SimpleNamespace(topic=topic, retain=retained, payload=b""))
+        emit.assert_not_called()
+        self.assertEqual(stats.mock_calls, [])
 
 
 class WorkshopStrip(unittest.TestCase):

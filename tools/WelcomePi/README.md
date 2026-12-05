@@ -153,7 +153,7 @@ The Pi keeps one compressed image in RAM. The public board continues paging and 
 
 **Last recorded door check-in** uses the scan time from the newest known database record. The daemon starts with its 16-hour history and then observes `checkins/insert`. **Last door activity announcement** uses the scan time reported on the door activity feed. A local fob tap operates the display. Replaying an old scan preserves its original age.
 
-The MQTT rows show when messages reached this process, including retained or malformed deliveries. The topic table lists the latest receipt on each subscribed Mongo collection/operation topic seen since startup. It contains timestamps and topic names only. Times are shown in Eastern time. If the viewer is unreachable, check `sudo journalctl -b -t welcomepi` for a port conflict. The daemon keeps the kiosk running and retries the listener after 30 seconds.
+The MQTT rows show when nonempty messages reached this process, including retained or malformed deliveries. WelcomePi ignores zero-byte payloads. The topic table lists the latest receipt on each subscribed Mongo collection/operation topic seen since startup. It contains timestamps and topic names only. Times are shown in Eastern time. If the viewer is unreachable, check `sudo journalctl -b -t welcomepi` for a port conflict. The daemon keeps the kiosk running and retries the listener after 30 seconds.
 
 ## Workshop occupancy lamps
 

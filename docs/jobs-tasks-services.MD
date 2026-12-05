@@ -10,7 +10,8 @@ topic with no valid reading for at least 60 seconds and drops readings at zero. 
 highest remaining value sets opacity, and active reds take color priority. On
 `/stats.html` each shop retains its latest topic and 24-byte payload preview, even
 after decay. The kiosk also keeps the six most recent malformed Mongo change messages
-or rejected floorplan messages, including unmatched topics. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
+or rejected floorplan messages, including unmatched topics. The kiosk ignores zero-byte MQTT
+deliveries before recording receipts or dispatching events. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
 state. Each load retries the configured artwork. If it is missing, the service logs
 an error to the configured log and stderr and tries the bundled default. An initial
