@@ -243,6 +243,7 @@ def read_nfc(settings, emit, stop):
         if reader:
             try:
                 with closing(reader):
+                    emit("reader_connected", True)
                     request = None
                     while not stop.is_set():
                         raw = reader.read_uid()
@@ -264,4 +265,6 @@ def read_nfc(settings, emit, stop):
             except (OSError, Error, Chipset.Error) as error:
                 LOG.warning("%s disconnected (%s). Probing again.", reader.source, error)
                 previous = None
+            finally:
+                emit("reader_connected", False)
         stop.wait(3)

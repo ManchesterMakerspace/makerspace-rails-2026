@@ -339,6 +339,48 @@ class PublicFrames(unittest.TestCase):
             self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
             return image.convert("RGB")
 
+    def check_reminder_frame(self, size):
+        self.k.settings = replace(SETTINGS, location_names=("lobby",))
+        self.display.output = Mock(size=size)
+        self.k.handle(("reader_connected", True))
+        topic = "/floorplan/lobby"
+        self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"1", NOW, 0), b"1", True))
+        web = self.frame()
+
+        def clean(size):
+            strip = lamp_strip(size, self.k.screen, self.k.variant, False, SETTINGS.insets, self.k.lamps)
+            return render(size, self.k.screen, NOW, self.k.board_data, variant=self.k.variant,
+                          insets=SETTINGS.insets, strip=strip)[0]
+
+        self.assertIsNone(ImageChops.difference(web, clean(FULL_HD)).getbbox())
+        physical, = self.display.output.present.call_args.args
+        left, top, right, bottom = SETTINGS.insets
+        w, h = size[0] - left - right, size[1] - top - bottom
+        x, y = left + (w - w // 2) // 2, top + (h - h // 2) // 2
+        self.assertEqual(ImageChops.difference(physical, clean(size)).getbbox(),
+                         (x, y, x + w // 2, y + h // 2))
+
+        # A lamp strip can overlap the center on a custom floorplan.
+        band = Image.new("RGB", (w, 10), "red")
+        self.k.strip_dirty = True
+        with patch("welcomepi.app.lamp_strip", return_value=(band, (left, y))):
+            self.k.tick()
+        pixels, position = self.display.output.present_strip.call_args.args
+        self.assertEqual(position, (left, y))
+        self.assertEqual(pixels.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(pixels.crop((x-left, 0, x-left+w//2, 10)).tobytes(),
+                         physical.crop((x, y, x+w//2, y+10)).tobytes())
+        self.k.set_board_rows("leaders", [("Volunteer", "2")])
+        self.frame()
+        restored, = self.display.output.present.call_args.args
+        self.assertIsNone(ImageChops.difference(restored, clean(size)).getbbox())
+
+    def test_reminder_on_full_hd_output_preserves_cache_and_strip(self):
+        self.check_reminder_frame(FULL_HD)
+
+    def test_reminder_on_portrait_output_preserves_cache_and_strip(self):
+        self.check_reminder_frame((480, 800))
+
     def test_present_then_reuse_native_frame_and_render_dimmed_board_at_normal_intensity(self):
         self.display.output = Mock(size=FULL_HD)
         with patch("welcomepi.web_board.render", side_effect=AssertionError("Native board rendered twice")):

@@ -98,6 +98,7 @@ class Settings:
     floorplan_svg_path: Path = DEFAULT_SVG
     floorplan_decay_interval_seconds: int = 60
     location_names: tuple[str, ...] = ()
+    min_scan_nfc_reminder_interval: int = 180
 
     def welcomes_location(self, location):
         return self.location_patterns is None or any(pattern.search(location) for pattern in self.location_patterns)
@@ -178,6 +179,8 @@ class Settings:
                    parse_location_patterns(env.get("WELCOMEPI_LOCATION_PATTERNS")),
                    layout_interval_minutes=positive_interval(env, "WELCOMEPI_LAYOUT_INTERVAL_MINUTES", 7, "minutes"),
                    dim_after_minutes=positive_interval(env, "WELCOMEPI_DIM_AFTER_MINUTES", 15, "minutes"),
+                   min_scan_nfc_reminder_interval=positive_interval(env, "MIN_SCAN_NFC_REMINDER_INTERVAL",
+                                                                   cls.min_scan_nfc_reminder_interval, "seconds"),
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    opportunity_min_points=minimum, idle_display=idle_display,
                    floorplan_topics=floorplan_filters(env.get("FLOORPLAN_TOPICS", "floorplan/#")),

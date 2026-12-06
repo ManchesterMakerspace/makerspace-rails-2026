@@ -41,6 +41,11 @@ matching location topic, even without a shop tile. Values such as `0` and `off` 
 as parsed and leave the dim timer alone. Only rejected readings appear in
 **Recent Unparsed messages**. The four-hour sleep timer still follows its usual scan rules.
 
+The same integer readings can show **Scan fob below for personalized recommendations**
+on the awake public board when a local reader is connected. Set
+`MIN_SCAN_NFC_REMINDER_INTERVAL` to the minimum seconds after a displayed reminder,
+local tap, or displayed welcome before another reading can show the prompt (default 180).
+
 | Sensor payload | This topic's contribution |
 | --- | --- |
 | `0`, `off`, `snow` | Clear this topic's reading |

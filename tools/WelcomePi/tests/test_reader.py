@@ -252,8 +252,10 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual([r.levelname for r in log.records], ["WARNING", "INFO"])
         self.assertIn("No PN532 found. Running MQTT-only", log.records[0].getMessage())
         self.assertIn("UART /dev/serial0", log.records[1].getMessage())
-        emit.assert_called_once()
-        kind, uid, _, source, request = emit.call_args.args
+        connected, tap, disconnected = emit.call_args_list
+        self.assertEqual(connected.args, ("reader_connected", True))
+        self.assertEqual(disconnected.args, ("reader_connected", False))
+        kind, uid, _, source, request = tap.args
         self.assertEqual((kind, uid, source), ("local_card", "00AB00DE", found.source))
         self.assertFalse(request.is_set())
         found.read_command.assert_not_called()

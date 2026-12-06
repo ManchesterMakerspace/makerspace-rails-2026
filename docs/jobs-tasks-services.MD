@@ -128,6 +128,11 @@ stay fixed while the member reads. Only the public board dims, by default after
 15 minutes without a fresh check-in, distinct local fob tap or qualifying floorplan reading.
 A whole-number reading of 1–100 on a monitored topic containing a configured
 `LOCATION_NAME` substring resets the dim timer, including on retained delivery.
+With a connected local NFC reader, that reading can also show a scan reminder
+on the awake public board. The first reading is eligible immediately. A displayed
+reminder, local tap, or displayed welcome starts the cooldown again (180 seconds
+by default). The HDMI overlay lasts until the next full redraw. The cached LAN
+image continues to show the underlying public board.
 These readings, a fresh arrival at any door, or a local tap (including an unrecognized fob)
 restore normal brightness on the awake board. Background refreshes and replayed arrivals
 leave the dimming timer alone. A recognized information card can also wake
