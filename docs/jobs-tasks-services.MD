@@ -124,9 +124,11 @@ It holds its size and position as pages advance. The board advances to the next 
 when it reopens or after seven minutes on screen by default. Each greeting,
 agenda and details page also cycles layouts across visits. Its colors and positions
 stay fixed while the member reads. Only the public board dims, by default after
-15 minutes without a fresh check-in or distinct local fob tap. A fresh arrival
-at any door or a local tap, including an unrecognized fob, restores normal
-brightness on the awake board. Background refreshes and replayed arrivals
+15 minutes without a fresh check-in, distinct local fob tap or qualifying floorplan reading.
+A whole-number reading of 1–100 on a monitored topic containing a configured
+`LOCATION_NAME` substring resets the dim timer, including on retained delivery.
+These readings, a fresh arrival at any door, or a local tap (including an unrecognized fob)
+restore normal brightness on the awake board. Background refreshes and replayed arrivals
 leave the dimming timer alone. A recognized information card can also wake
 HDMI from standby and open its public list.
 While visible, the board refreshes every minute and at

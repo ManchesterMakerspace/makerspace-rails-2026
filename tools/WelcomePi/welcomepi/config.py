@@ -97,9 +97,17 @@ class Settings:
     floorplan_topics: tuple = ("floorplan/#", "/floorplan/#")
     floorplan_svg_path: Path = DEFAULT_SVG
     floorplan_decay_interval_seconds: int = 60
+    location_names: tuple[str, ...] = ()
 
     def welcomes_location(self, location):
         return self.location_patterns is None or any(pattern.search(location) for pattern in self.location_patterns)
+
+    def is_location_activity(self, topic, payload):
+        folded = topic.casefold()
+        if not any(name in folded for name in self.location_names):
+            return False
+        digits = payload.strip().lstrip(b"0")
+        return 1 <= len(digits) <= 3 and digits.isdigit() and int(digits) <= 100
 
     @classmethod
     def load(cls, env=None):
@@ -170,6 +178,8 @@ class Settings:
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    opportunity_min_points=minimum, idle_display=idle_display,
                    floorplan_topics=floorplan_filters(env.get("FLOORPLAN_TOPICS", "floorplan/#")),
+                   location_names=tuple(name.strip().casefold() for name in re.split(r"[,|]", env.get("LOCATION_NAME", ""))
+                                        if name.strip()),
                    floorplan_svg_path=artwork_path,
                    floorplan_decay_interval_seconds=positive_interval(env, "FLOORPLAN_DECAY_INTERVAL_SECONDS",
                                                                     60, "seconds"),
