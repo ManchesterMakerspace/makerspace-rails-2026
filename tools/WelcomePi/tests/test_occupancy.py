@@ -97,6 +97,17 @@ class FilterAndPayload(unittest.TestCase):
             with self.subTest(payload=payload):
                 self.assertEqual(appearance(payload), expected)
 
+    def test_location_activity_matches_configured_literals_and_integer_payloads(self):
+        topic = "/sensors/WoOdShop3/motion"
+        for value in ({}, {"LOCATION_NAME": " , | "}, {"LOCATION_NAME": "metal"}):
+            self.assertFalse(Settings.load(dict(ENV, **value)).is_location_activity(topic, b"1"))
+        for names in ("wood", "metal, WOOD | front", "front | wood, lobby"):
+            cfg = Settings.load(dict(ENV, LOCATION_NAME=names))
+            for payload in (b"1", b" 055\n", b"100"):
+                self.assertTrue(cfg.is_location_activity(topic, payload))
+            for payload in (b"", b"0", b"101", b"-1", b"1.0", b"1e1", b"on", b"red", b"\xff", b"9" * 5000):
+                self.assertFalse(cfg.is_location_activity(topic, payload))
+
     def test_subtrees_retained_receipts_overlapping_routes_and_optional_grants(self):
         cfg = Settings.load(dict(ENV, FLOORPLAN_TOPICS="floorplan, /floorplan/#, lab/+/motion, cards"))
         self.assertEqual(cfg.floorplan_topics, ("floorplan/#", "/floorplan/#", "lab/+/motion/#",

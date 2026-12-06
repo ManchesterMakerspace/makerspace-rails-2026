@@ -31,6 +31,13 @@ For example, `/floorplan/woodshop3/mmwave` selects **wood**, and
 `floorplan/welding/motion` selects **metal**. WelcomePi ignores zero-byte payloads on every
 subscription, including retained deliveries. Other retained floorplan messages count on receipt.
 
+To brighten the local board from a sensor, set e.g. `LOCATION_NAME="lobby,kitchen|entry"`
+in `/etc/welcomepi.env` and restart `welcomepi.service`. WelcomePi looks for those literal
+names anywhere in each monitored topic, ignoring case. List each alias you want to match.
+A payload of decimal digits from 1 through 100, allowing surrounding whitespace, resets
+`WELCOMEPI_DIM_AFTER_MINUTES` on receipt and brightens a dimmed board. This also applies
+to retained readings. The four-hour sleep timer still follows its usual scan rules.
+
 | Sensor payload | This topic's contribution |
 | --- | --- |
 | `0`, `off`, `snow` | Clear this topic's reading |
@@ -62,7 +69,8 @@ with binary bytes and line breaks escaped, and the reason. For **no matching
 shop name or alias**, check the topic against the SVG workshop names. For
 **unparsable payload**, check the sensor value against the table above.
 On `/stats.html`, **Recent Unparsed messages** shows the six latest rejected floorplan or Mongo
-change-topic deliveries. Use the receipt time, exact topic and 24-byte payload preview to identify
+change-topic messages, newest receipt first. Repeated deliveries of the same exact topic and full
+payload update the existing row's time. Use the receipt time, exact topic and 24-byte payload preview to identify
 the sender. A replay skipped before body parsing receives the usual replay handling.
 
 | Publisher | Topic or subscription filter | What WelcomePi does |

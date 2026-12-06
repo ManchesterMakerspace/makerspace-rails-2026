@@ -110,7 +110,7 @@ Anyone with network access to that port can use them without credentials or para
 | --- | --- |
 | `GET /index.html` | HTML signage viewer with a 180-second refresh interval. |
 | `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM. The board and workshop occupancy lamps fit inside the configured pixel insets. Returns 503 with `Retry-After: 5` until the first image is ready. |
-| `GET /stats.html` | HTML daemon statistics, main script modification time, scan times, and MQTT receipts. Workshop rows show combined color and opacity, latest receipt in Eastern time, topic and 24-byte payload preview, newest first. Recent Unparsed messages lists the six latest rejected floorplan or Mongo change-topic deliveries with receipt time, topic and preview. |
+| `GET /stats.html` | HTML daemon statistics, main script modification time, scan times, and MQTT receipts. Workshop rows show combined color and opacity, latest receipt in Eastern time, topic and 24-byte payload preview, newest first. Recent Unparsed messages lists the six most recent distinct rejected floorplan or Mongo change-topic messages with latest receipt time, topic and preview. |
 
 All three endpoints send `Cache-Control: no-store`. The image includes the names
 and arrival times normally visible on the public board. See the

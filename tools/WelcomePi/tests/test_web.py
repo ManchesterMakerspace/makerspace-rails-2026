@@ -141,6 +141,7 @@ class HttpViews(unittest.TestCase):
         receive("floorplan/wood", b"on")
         receive("cards/update", b"overlap")  # Both the Mongo and floorplan handlers reject this.
         receive("members/insert", b"repeat")
+        receive("shops/update", b"intervening")
         receive("members/insert", b"repeat")
         receive("/floorplan/unknown", b"50")
         receive("members/update", b'update 1 {"document":null}')
@@ -161,9 +162,9 @@ class HttpViews(unittest.TestCase):
         workshops, rest = page.decode().split("<h2>Recent Unparsed messages</h2>")
         failures = rest.partition("</table>")[0]
         self.assertEqual(failures.count('scope="row"'), 6)
-        self.assertEqual(failures.count("<td>repeat</td>"), 2)
+        self.assertEqual(failures.count("<td>repeat</td>"), 1)
         self.assertEqual(failures.count("<td>overlap</td>"), 1)
-        labels = ["Wood&lt;&amp;&gt;", "members/update", "/floorplan/unknown", "repeat", "overlap"]
+        labels = ["Wood&lt;&amp;&gt;", "members/update", "/floorplan/unknown", "repeat", "intervening", "overlap"]
         self.assertEqual([failures.index(label) for label in labels], sorted(failures.index(label) for label in labels))
         clean = "&lt;&amp; ok" + "x" * 17 + "�"
         for table in workshops, failures:
@@ -182,6 +183,23 @@ class HttpViews(unittest.TestCase):
         workshops = page.decode().split("<h2>Recent Unparsed messages</h2>")[0]
         self.assertIn("wood</th><td>None</td><td>0%</td>", workshops)
         self.assertIn(clean, workshops)
+
+    def test_duplicate_identity_uses_the_full_payload_and_topic_and_keeps_the_latest_receipt(self):
+        payload = b"x" * 24 + b"1"
+
+        def receipt(topic, raw, tick):
+            return MessagePreview.from_payload(topic, raw, NOW + timedelta(seconds=tick), tick)
+
+        earlier = receipt("floorplan/A", payload, 1)
+        for topic, raw, tick in [("floorplan/A", payload, 2), ("floorplan/a", payload, 3),
+                                 ("floorplan/A", payload[:-1] + b"2", 4), ("floorplan/A", payload, 5)]:
+            self.state.unparsed(receipt(topic, raw, tick), raw)
+        self.state.unparsed(earlier, payload)  # A floorplan parse completed late.
+        _, _, page = self.get("/stats.html")
+        table = page.decode().split("<h2>Recent Unparsed messages</h2>")[1].partition("</table>")[0]
+        self.assertEqual(table.count('scope="row"'), 3)
+        times = ["12:00:05 EST", "12:00:04 EST", "12:00:03 EST"]
+        self.assertEqual([table.index(t) for t in times], sorted(table.index(t) for t in times))
 
     def test_reads_during_encoding_and_coalescing(self):
         board = WebBoard(self.state, SETTINGS)

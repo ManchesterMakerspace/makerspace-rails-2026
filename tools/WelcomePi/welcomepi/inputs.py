@@ -288,7 +288,7 @@ def start_mqtt(settings, emit, stats=None):
 
         def report_malformed():
             if stats is not None and msg.topic in MONGO_TOPICS:
-                stats.unparsed(preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at))
+                stats.unparsed(preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at), msg.payload)
 
         try:
             event = feed.message(msg.topic, msg.payload, msg.retain, now, at, on_malformed=report_malformed)

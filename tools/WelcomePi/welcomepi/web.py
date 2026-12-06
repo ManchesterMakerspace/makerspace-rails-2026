@@ -1,6 +1,7 @@
 """Read-only LAN views of the public board and daemon observations."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from hashlib import sha256
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
@@ -85,12 +86,17 @@ class WebState:
             else:
                 self.subscription = "Subscribed" if connected else "Disconnected"
 
-    def unparsed(self, message):
+    def unparsed(self, message, payload):
         # Mongo parsing runs on the broker thread; floorplan parsing can finish later.
+        key = (message.topic, sha256(payload).digest())
         with self.lock:
-            self.unparsed_messages[message.order] = message
+            previous = self.unparsed_messages.get(key)
+            if previous is not None and previous.order >= message.order:
+                return
+            self.unparsed_messages[key] = message
             if len(self.unparsed_messages) > 6:
-                del self.unparsed_messages[min(self.unparsed_messages)]
+                oldest = min(self.unparsed_messages, key=lambda k: self.unparsed_messages[k].order)
+                del self.unparsed_messages[oldest]
 
     def checkin(self, source, when):
         with self.lock:

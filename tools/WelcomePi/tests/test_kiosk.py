@@ -684,6 +684,39 @@ class Controller(unittest.TestCase):
             self.assertEqual(set(sequence), set(range(4)))
         self.assertEqual(len({variants[view][0] for view in ("welcome", "agenda", "details")}), 3)
 
+    def test_floorplan_location_readings_extend_the_dim_timer_and_brighten_the_awake_board(self):
+        cfg = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker",
+                             "FLOORPLAN_TOPICS": "sensors", "LOCATION_NAME": "Lobby|entry",
+                             "WELCOMEPI_DIM_AFTER_MINUTES": "1"})
+        self.k.settings = cfg
+        with patch("welcomepi.inputs.mqtt.Client") as factory:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(cfg, self.k.emit, self.k.stats)
+
+        def receive(at, topic, payload, retained=False):
+            self.at = at
+            packet = SimpleNamespace(topic=topic, payload=payload, retain=retained)
+            with patch("welcomepi.inputs.time.monotonic", return_value=at):
+                client.on_message(client, None, packet)
+            while not self.k.events.empty():
+                self.k.handle(self.k.events.get_nowait())
+            self.k.tick()
+
+        receive(59, "/sensors/MainLobby/motion", b"1")
+        receive(118, "sensors/kitchen", b"100")  # An SVG alias for lobby, absent from LOCATION_NAME.
+        self.assertFalse(self.frames[-1].dimmed)
+        receive(119, "other/lobby", b"100")  # Outside the configured subscription.
+        self.assertTrue(self.frames[-1].dimmed)
+        receive(120, "sensors/lobby", b"on")
+        self.assertTrue(self.frames[-1].dimmed)
+        receive(121, "sensors/ENTRY2", b"100", retained=True)
+        self.assertFalse(self.frames[-1].dimmed)
+        self.at = 181
+        self.k.tick()
+        self.assertTrue(self.frames[-1].dimmed)
+        receive(14400, "sensors/lobby", b"1")
+        self.assertEqual((self.k.screen.page, self.k.screen.last_activity), ("sleep", 0))
+
     def test_filtered_arrivals_and_unknown_local_taps_brighten_only_the_awake_board(self):
         self.k.settings = replace(self.k.settings, idle_display="standby")
         def door_event(fresh):
