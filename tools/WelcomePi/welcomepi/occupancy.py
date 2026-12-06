@@ -194,7 +194,7 @@ class Occupancy:
                       for tile in art.tiles}
         self.art = art
 
-    def receive(self, message, payload):
+    def receive(self, message, payload, parsed_location=False):
         self.last_receipt = message.when
         topic = message.topic
         folded_topic = topic.casefold()
@@ -214,6 +214,8 @@ class Occupancy:
                 reason = "unparsable payload"
                 break
         else:
+            if parsed_location:
+                return True
             reason = "no matching shop name or alias" if self.art else "no workshop artwork loaded"
         FLOORPLAN_MESSAGE_LOG.warning("Ignored floorplan message (%s): topic=%r payload=%r", reason, topic, payload)
         return False

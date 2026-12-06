@@ -102,9 +102,12 @@ class Settings:
     def welcomes_location(self, location):
         return self.location_patterns is None or any(pattern.search(location) for pattern in self.location_patterns)
 
-    def is_location_activity(self, topic, payload):
+    def matches_location(self, topic):
         folded = topic.casefold()
-        if not any(name in folded for name in self.location_names):
+        return any(name in folded for name in self.location_names)
+
+    def is_location_activity(self, topic, payload):
+        if not self.matches_location(topic):
             return False
         digits = payload.strip().lstrip(b"0")
         return 1 <= len(digits) <= 3 and digits.isdigit() and int(digits) <= 100

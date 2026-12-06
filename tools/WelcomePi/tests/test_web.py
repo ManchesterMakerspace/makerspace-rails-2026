@@ -184,6 +184,39 @@ class HttpViews(unittest.TestCase):
         self.assertIn("wood</th><td>None</td><td>0%</td>", workshops)
         self.assertIn(clean, workshops)
 
+    def test_location_readings_without_shop_tiles_stay_out_of_unparsed_history(self):
+        settings = replace(SETTINGS, floorplan_topics=("sensors/#", "cards/#"), location_names=("entry", "cards"))
+        kiosk = Kiosk(settings, Mock(), Mock(), Mock(output=None))
+        self.addCleanup(kiosk.close)
+        self.server.state = kiosk.stats
+        with patch("welcomepi.inputs.mqtt.Client") as factory:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(settings, kiosk.emit, kiosk.stats)
+
+        def receive(topic, payload):
+            client.on_message(client, None, SimpleNamespace(topic=topic, payload=payload, retain=False))
+            kiosk.handle(kiosk.events.get_nowait())
+
+        with self.assertNoLogs("welcomepi", "WARNING"):
+            receive("sensors/ENTRY2", b"100")
+            lit_at = kiosk.last_display_activity
+            for value in (b"0", b"off", b"on", b"purple", b"12.5"):
+                receive("sensors/entry", value)
+            self.assertEqual(kiosk.last_display_activity, lit_at)
+            receive("cards/update", b"1")  # Also parsed by the Mongo handler.
+        self.assertEqual(kiosk.events.get_nowait(), ("resync",))
+        _, _, page = self.get("/stats.html")
+        self.assertIn(b'<td colspan="3">None received since startup</td>', page)
+        with self.assertLogs("welcomepi.occupancy", "WARNING"):
+            receive("sensors/ENTRY2", b"bad")
+            receive("sensors/unknown", b"100")
+        _, _, page = self.get("/stats.html")
+        failures = page.split(b"<h2>Recent Unparsed messages</h2>")[1].partition(b"</table>")[0]
+        self.assertEqual(failures.count(b'scope="row"'), 2)
+        self.assertIn(b"sensors/ENTRY2", failures)
+        self.assertIn(b"<td>bad</td>", failures)
+        self.assertIn(b"sensors/unknown", failures)
+
     def test_duplicate_identity_uses_the_full_payload_and_topic_and_keeps_the_latest_receipt(self):
         payload = b"x" * 24 + b"1"
 
@@ -334,7 +367,7 @@ class PublicFrames(unittest.TestCase):
             self.assertEqual(image.crop((12, y, image.width, y + height)).tobytes(), expected.tobytes())
 
         topic = "/floorplan/wood"
-        self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"100", NOW, self.at), b"100"))
+        self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"100", NOW, self.at), b"100", False))
         check_frame(self.frame(), strip_on_top=False)
         self.k.next_variant["board"] = 1
         self.display.output = Mock(size=(480, 800))
@@ -342,7 +375,7 @@ class PublicFrames(unittest.TestCase):
         physical, = self.display.output.present.call_args.args
         check_frame(physical, strip_on_top=True)
 
-        self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"purple", NOW, self.at), b"purple"))
+        self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"purple", NOW, self.at), b"purple", False))
         check_frame(self.frame(), strip_on_top=True)
         self.display.output.present_strip.assert_called_once()
         band, position = self.display.output.present_strip.call_args.args

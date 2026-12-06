@@ -436,10 +436,10 @@ class Kiosk:
         elif kind == "checkin":
             self.checkin(*args)
         elif kind == "floorplan":
-            message, payload = args
-            if self.settings.is_location_activity(message.topic, payload):
+            message, payload, parsed_location = args
+            if parsed_location and self.settings.is_location_activity(message.topic, payload):
                 self.last_display_activity = max(self.last_display_activity, message.tick)
-            accepted = self.occupancy.receive(message, payload)
+            accepted = self.occupancy.receive(message, payload, parsed_location)
             if not accepted:
                 self.stats.unparsed(message, payload)
             self.update_lamps(accepted)

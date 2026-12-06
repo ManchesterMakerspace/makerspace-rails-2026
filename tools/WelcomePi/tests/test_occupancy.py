@@ -27,7 +27,7 @@ ENV = {"MLAB_URI": "test", "LEDGER_URI": "test", "MQTT_HOST": "test"}
 
 def floorplan(topic, payload, tick):
     message = MessagePreview.from_payload(topic, payload, NOW + timedelta(seconds=tick), tick)
-    return "floorplan", message, payload
+    return "floorplan", message, payload, False
 
 
 def write_lobby_variant(path, label):
@@ -127,8 +127,8 @@ class FilterAndPayload(unittest.TestCase):
             for topic in ("floorplan", "/floorplan/woodshop3/mmwave", "lab/a/motion/wood"):
                 emit.reset_mock()
                 client.on_message(client, None, SimpleNamespace(topic=topic, retain=True, payload=b"ON"))
-                kind, message, payload = emit.call_args.args
-                self.assertEqual((kind, message.topic, payload), ("floorplan", topic, b"ON"))
+                kind, message, payload, location_activity = emit.call_args.args
+                self.assertEqual((kind, message.topic, payload, location_activity), ("floorplan", topic, b"ON", False))
             emit.reset_mock()
             client.on_message(client, None, SimpleNamespace(topic="floorplan2/wood", retain=False, payload=b"on"))
             emit.assert_not_called()
@@ -163,7 +163,7 @@ class WorkshopStrip(unittest.TestCase):
         self.state.install(self.art)
 
     def receive(self, topic, payload, tick):
-        _, message, payload = floorplan(topic, payload, tick)
+        _, message, payload, _ = floorplan(topic, payload, tick)
         return self.state.receive(message, payload)
 
     def test_sensor_green_backgrounds_and_snow_reset(self):

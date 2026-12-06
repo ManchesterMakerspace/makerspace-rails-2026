@@ -36,7 +36,10 @@ in `/etc/welcomepi.env` and restart `welcomepi.service`. WelcomePi looks for tho
 names anywhere in each monitored topic, ignoring case. List each alias you want to match.
 A payload of decimal digits from 1 through 100, allowing surrounding whitespace, resets
 `WELCOMEPI_DIM_AFTER_MINUTES` on receipt and brightens a dimmed board. This also applies
-to retained readings. The four-hour sleep timer still follows its usual scan rules.
+to retained readings. WelcomePi accepts any valid sensor payload in the table below on a
+matching location topic, even without a shop tile. Values such as `0` and `off` count
+as parsed and leave the dim timer alone. Only rejected readings appear in
+**Recent Unparsed messages**. The four-hour sleep timer still follows its usual scan rules.
 
 | Sensor payload | This topic's contribution |
 | --- | --- |

@@ -162,7 +162,7 @@ The strip opposite the title bar shows current sensor readings on the public boa
 
 On `/stats.html`, **Workshop occupancy** lists shops by latest receipt, newest first. Each row shows the combined background color and opacity, receipt time in Eastern time, **Most recent payload**, and **Most recent topic**. A rejected reading can be the latest message while another sensor supplies the lamp value. **Never** means the kiosk has received no matching message since startup or since the shop was added. [Topics, aliases and payloads](MQTT.MD#what-crosses-the-broker)
 
-**Recent Unparsed messages** shows the six latest distinct rejected messages across floorplan and Mongo change topics. Receiving the same topic and full payload again refreshes its timestamp and moves its row to the top. Different messages can share the same 24-byte preview. Check this table for unexpected values or topics that match no shop. Restarting the service clears this history.
+**Recent Unparsed messages** shows the six latest distinct rejected messages across floorplan and Mongo change topics. Receiving the same topic and full payload again refreshes its timestamp and moves its row to the top. Different messages can share the same 24-byte preview. A valid `LOCATION_NAME` reading counts as parsed even without a matching shop tile. Restarting the service clears this history.
 
 An unset or empty `FLOORPLAN_SVG_PATH` selects `shop_indicators_strip_named.svg` in the active `welcomepi/` package. To select other artwork, set one of these in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi`.
 
