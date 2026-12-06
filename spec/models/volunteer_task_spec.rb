@@ -204,7 +204,7 @@ describe VolunteerTask, type: :model do
       task.claim!(member)
       task.reload
       expect(task.claimed_at).not_to be_nil
-      expect(task.next_available).to eq(Date.today + 7.days)
+      expect(task.next_available).to eq(VolunteerTask.business_date + 7.days)
     end
 
     it 'hides the parent while next_available is in the future' do
@@ -214,7 +214,7 @@ describe VolunteerTask, type: :model do
     end
 
     it 'makes the parent claimable again once next_available has passed' do
-      task.update!(next_available: Date.yesterday)
+      task.update!(next_available: VolunteerTask.business_date.yesterday)
       expect(task.currently_cooling_down?).to be false
       expect(VolunteerTask.claimable.to_a).to include(task)
     end
@@ -226,7 +226,7 @@ describe VolunteerTask, type: :model do
     end
 
     it 'allows a new claim once the cooldown has expired' do
-      task.update!(next_available: Date.yesterday)
+      task.update!(next_available: VolunteerTask.business_date.yesterday)
       expect { task.claim!(member) }.to change { VolunteerTask.count }.by(1)
     end
 
@@ -440,12 +440,12 @@ describe VolunteerTask, type: :model do
     end
 
     it 'includes recurring tasks whose next_available is today or earlier' do
-      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: Date.today))
+      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: VolunteerTask.business_date))
       expect(VolunteerTask.claimable).to include(task)
     end
 
     it 'excludes recurring tasks still in cooldown' do
-      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: Date.tomorrow))
+      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: VolunteerTask.business_date.tomorrow))
       expect(VolunteerTask.claimable).not_to include(task)
     end
 

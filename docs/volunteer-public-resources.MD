@@ -112,6 +112,9 @@ characters, such as `shop=Metal%20Shop`.
 
 Only currently claimable, parent-level tasks are returned. Child tasks spawned
 from multi-use claims and recurring tasks that are cooling down are excluded.
+Each new recurring claim sets its next available date to the Eastern claim date
+plus the configured number of calendar days. The task reopens at midnight
+in New York on that date if its weekday also matches.
 An optional weekday on reusable, repeatable, or recurring parents further
 restricts the feed to that weekday in `America/New_York`; null or a missing
 legacy value permits any day. This filtering applies to HTML, JSON, and XML.

@@ -1606,6 +1606,9 @@ Ordinary task creation retains its configured credit cap; existing task edits
 and volunteer events retain their uncapped credit rules. These synchronous
 helpers add no recurring job, admin job key, or schedule.
 
+Recurring tasks become claimable at Eastern midnight on their saved availability
+date, subject to their weekday restriction. Each new claim adds the recurrence
+interval to its Eastern calendar date.
 `Service::VolunteerSlackCanvas` uses the same weekday-aware claimable scope
 when rebuilding its saved Slack canvas. An already published canvas is a
 snapshot and adopts a weekday change on its next existing refresh; no new

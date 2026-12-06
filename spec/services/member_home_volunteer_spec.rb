@@ -87,8 +87,8 @@ RSpec.describe 'Member Home volunteer recommendations' do
     available = task
     reusable = task(status: 'reusable')
     repeatable = task(status: 'repeatable')
-    recurring = task(status: 'recurring', days: 7, next_available: Date.today)
-    task(status: 'recurring', days: 7, next_available: Date.tomorrow)
+    recurring = task(status: 'recurring', days: 7, next_available: VolunteerTask.business_date)
+    task(status: 'recurring', days: 7, next_available: VolunteerTask.business_date.tomorrow)
     %w[claimed pending completed cancelled denied].each { |status| task(status: status) }
     task(parent_task_id: repeatable.id)
     expect(ids).to contain_exactly(*[available, reusable, repeatable, recurring].map { |row| row.id.to_s })

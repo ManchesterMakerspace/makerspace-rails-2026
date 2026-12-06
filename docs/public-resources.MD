@@ -80,7 +80,8 @@ clears it. The restriction applies only to new claims on multi-use parent tasks
 and uses `America/New_York`; role authorization, CSRF, prerequisites, and
 existing-claim actions are unchanged. The public `/volunteer/bounties` JSON/XML
 feeds add snake-case `day_of_week` and omit tasks unavailable on the current
-Eastern weekday. See [public volunteer feeds](volunteer-public-resources.MD).
+Eastern weekday. Recurring cooldowns expire at midnight Eastern on the saved
+next available date. See [public volunteer feeds](volunteer-public-resources.MD).
 
 `GET /api/home` still requires the current member's completed session/TOTP and
 returns `private, no-store`. `availableVolunteerOpportunities` is one flat array

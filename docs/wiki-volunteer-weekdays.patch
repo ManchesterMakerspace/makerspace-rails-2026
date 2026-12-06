@@ -31,20 +31,20 @@ index 6bbd6bb..9b08e8b 100644
  
  Points are added after the work is reviewed. If you completed a task, mark it complete in the **Volunteer** tab on your profile, then ask in #discuss-talk-to-the-board if it has not been recognized after a few days.
 diff --git a/volunteer-credit.md b/volunteer-credit.md
-index 3cd994b..1420d27 100644
+index 3cd994b..e4c6f02 100644
 --- a/volunteer-credit.md
 +++ b/volunteer-credit.md
 @@ -26,6 +26,8 @@ Bounties are tasks the makerspace wants done. They are displayed on the TVs arou
  
  Some tasks can only be claimed once, some can be repeated, and some come back on a schedule. The task description tells you which.
  
-+Reusable, repeatable and recurring tasks can also be assigned a **Day of week**. They appear among available tasks and accept new claims only on that weekday, using Eastern time. Prerequisite checkouts and recurring cooldowns still apply. After claiming a task, you can find it under **My Active Claims** and mark it complete on another day.
++Reusable, repeatable and recurring tasks can also be assigned a **Day of week**. They appear among available tasks and accept new claims only on that weekday, using Eastern time. A recurring task becomes eligible at Eastern midnight on its next available date, subject to prerequisite checkouts. After claiming a task, you can find it under **My Active Claims** and mark it complete on another day.
 +
  See [Bounties](/volunteer-credit/open-projects) for the kinds of jobs that come up.
  
  ## Monthly volunteer and cleanup days
 diff --git a/volunteer-credit/management.md b/volunteer-credit/management.md
-index cdf92ec..42df0e5 100644
+index cdf92ec..4cfbaeb 100644
 --- a/volunteer-credit/management.md
 +++ b/volunteer-credit/management.md
 @@ -26,14 +26,15 @@ The **Bounty Tasks** tab lists each task with its number, title, description, po
@@ -60,7 +60,7 @@ index cdf92ec..42df0e5 100644
     - **Recurring (repeatable with cooldown)**: it can be done again after a number of days. You enter the **Recurrence Interval (days)**.
 -5. Optionally choose a **Shop**, and **Prerequisite tool checkouts** that a member needs before they can claim it.
 -6. Choose **Submit**.
-+5. For a reusable, repeatable or recurring task, optionally set **Day of week**. **Any day** leaves it unrestricted. Choosing a weekday makes new claims available only on that weekday, using Eastern time. Recurring cooldowns and prerequisite checkouts still apply.
++5. For a reusable, repeatable or recurring task, optionally set **Day of week**. **Any day** leaves it unrestricted. Choosing a weekday makes new claims available only on that weekday, using Eastern time. A Monday-only task with a seven-day interval claimed Monday evening reopens at midnight at the start of the following Monday. Prerequisite checkouts still apply.
 +6. Optionally choose a **Shop**, and **Prerequisite tool checkouts** that a member needs before they can claim it.
 +7. Choose **Submit**.
  

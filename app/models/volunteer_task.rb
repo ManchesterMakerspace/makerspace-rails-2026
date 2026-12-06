@@ -28,7 +28,7 @@ class VolunteerTask
   # reusable   — can be claimed by any member once; original stays untouched, child task created
   # repeatable — like reusable but the same member may claim it multiple times
   # recurring  — like repeatable; also carries a recurrence interval (days field).
-  #              Parent status is set to 'claimed' while cooling down, clears on next_available date.
+  #              The parent stays recurring. New claims reopen on its Eastern next_available date.
   field :status,         type: String, default: 'available'
 
   # Recurrence interval in days (recurring tasks only)
@@ -92,15 +92,16 @@ class VolunteerTask
   # Weekday filtering affects new claims on multi-use parents only. Existing
   # child claims keep their lifecycle regardless of the parent's current day.
   scope :claimable, -> {
+    today = business_date
     any_of(
       { :status.in => %w[available reusable repeatable] },
-      { status: 'recurring', :next_available.lte => Date.today },
+      { status: 'recurring', :next_available.lte => today },
       { status: 'recurring', next_available: nil }
     ).and('$or' => [
       { :status.nin => MULTI_USE_STATUSES },
       { :parent_task_id.ne => nil },
       { day_of_week: nil },
-      { day_of_week: business_date.wday }
+      { day_of_week: today.wday }
     ])
   }
 
@@ -143,8 +144,8 @@ class VolunteerTask
     VolunteerTask.find(parent_task_id) if parent_task_id
   end
 
-  def currently_cooling_down?
-    status == 'recurring' && next_available.present? && next_available > Date.today
+  def currently_cooling_down?(date: self.class.business_date)
+    status == 'recurring' && next_available.present? && next_available > date
   end
 
   def weekday_available?(date: self.class.business_date)
@@ -216,7 +217,9 @@ class VolunteerTask
   def claim!(member, sync_canvas: true)
     reload
     raise Error::Forbidden.new unless member.status == "activeMember"
-    raise Error::Forbidden.new unless weekday_available?
+    claim_time = Time.current
+    claim_date = self.class.business_date(time: claim_time)
+    raise Error::Forbidden.new unless weekday_available?(date: claim_date)
     raise Error::Forbidden.new unless eligible_for?(member)
 
     result = case status
@@ -240,14 +243,14 @@ class VolunteerTask
       create_child_task!(member)
 
     when 'recurring'
-      raise Error::CoolingDown.new if currently_cooling_down?
+      raise Error::CoolingDown.new if currently_cooling_down?(date: claim_date)
 
       child = create_child_task!(member)
       # Update the parent's cooldown fields
       update!(
-        claimed_at:     Time.now,
+        claimed_at:     claim_time,
         status:         'recurring',    # stays recurring; next_available drives visibility
-        next_available: Date.today + (days || 1).days
+        next_available: claim_date + (days || 1)
       )
       child
 

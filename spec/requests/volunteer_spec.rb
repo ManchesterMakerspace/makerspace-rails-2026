@@ -31,7 +31,7 @@ RSpec.describe 'Volunteer endpoints', type: :request do
       reusable   = VolunteerTask.create!(task_attrs.merge(status: 'reusable', title: 'Reusable'))
       repeatable = VolunteerTask.create!(task_attrs.merge(status: 'repeatable', title: 'Repeatable'))
       recurring  = VolunteerTask.create!(task_attrs.merge(status: 'recurring', title: 'Recurring', days: 7))
-      cooling    = VolunteerTask.create!(task_attrs.merge(status: 'recurring', title: 'Cooling', days: 7, next_available: Date.tomorrow))
+      cooling    = VolunteerTask.create!(task_attrs.merge(status: 'recurring', title: 'Cooling', days: 7, next_available: VolunteerTask.business_date.tomorrow))
       child      = VolunteerTask.create!(task_attrs.merge(status: 'claimed', parent_task_id: reusable.id, claimed_by_id: active_member.id))
 
       get '/api/volunteer/tasks'
@@ -106,7 +106,7 @@ RSpec.describe 'Volunteer endpoints', type: :request do
 
       it 'returns 422 when a recurring task is cooling down' do
         task = VolunteerTask.create!(task_attrs.merge(
-          status: 'recurring', days: 7, next_available: Date.tomorrow
+          status: 'recurring', days: 7, next_available: VolunteerTask.business_date.tomorrow
         ))
         post "/api/volunteer/tasks/#{task.id}/claim"
         expect(response).to have_http_status(:unprocessable_content)
@@ -253,7 +253,7 @@ RSpec.describe 'Admin Volunteer Tasks endpoints', type: :request do
   describe 'POST /api/admin/volunteer_tasks/:id/reset_cooldown' do
     it 'clears next_available on a recurring task' do
       task = VolunteerTask.create!(task_attrs.merge(
-        status: 'recurring', days: 7, next_available: Date.tomorrow
+        status: 'recurring', days: 7, next_available: VolunteerTask.business_date.tomorrow
       ))
       post "/api/admin/volunteer_tasks/#{task.id}/reset_cooldown"
       expect(response).to have_http_status(:ok)
