@@ -62,7 +62,8 @@ with binary bytes and line breaks escaped, and the reason. For **no matching
 shop name or alias**, check the topic against the SVG workshop names. For
 **unparsable payload**, check the sensor value against the table above.
 On `/stats.html`, **Recent Unparsed messages** shows the six latest rejected floorplan or Mongo
-change-topic deliveries. Use the receipt time, exact topic and 24-byte payload preview to identify
+change-topic messages, newest receipt first. Repeated deliveries of the same exact topic and full
+payload update the existing row's time. Use the receipt time, exact topic and 24-byte payload preview to identify
 the sender. A replay skipped before body parsing receives the usual replay handling.
 
 | Publisher | Topic or subscription filter | What WelcomePi does |

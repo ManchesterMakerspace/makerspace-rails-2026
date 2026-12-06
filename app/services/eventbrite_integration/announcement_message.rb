@@ -3,7 +3,15 @@ module EventbriteIntegration
     def self.build(delivery, events, series_url: nil)
       events = events.sort_by { |event| [event.starts_at || Time.at(0), event.eventbrite_id] }
       first = events.first
-      title = "#{delivery.kind == 'publication' ? 'New event' : 'Upcoming'}: #{first.name}"
+      now = Time.current
+      prefix = if delivery.kind == 'publication'
+        'New event'
+      elsif events.all? { |event| event.starts_at && event.starts_at <= now }
+        'Archived'
+      else
+        'Upcoming'
+      end
+      title = "#{prefix}: #{first.name}"
       blocks = [{ type: 'header', text: { type: 'plain_text', text: title.first(150) } }]
       summary = ActionController::Base.helpers.strip_tags(first.summary.to_s).first(500)
       blocks << section(summary) if summary.present? && first.announcement_public?
@@ -16,14 +24,16 @@ module EventbriteIntegration
           [event.tickets_sold.nil? ? 'Sold count unavailable' : "#{event.tickets_sold} sold",
             event.tickets_remaining.nil? ? 'Remaining count unavailable' : "#{event.tickets_remaining} remaining"].join(' · ')
         end
-        sale_notice = if event.ticket_sales_start_at && event.ticket_sales_start_at > Time.current
+        sale_notice = if event.ticket_sales_start_at && event.ticket_sales_start_at > now
           "Tickets go on sale #{event.ticket_sales_start_at.in_time_zone(zone).strftime('%a, %b %-d, %Y at %-I:%M %p %Z')}"
         end
         content = event.announcement_public? ? [date, event.venue_label, tickets, sale_notice].reject(&:blank?).join("\n") : "#{date}\nNo longer published — registration unavailable"
         blocks << section(content)
         url = event.announcement_public? ? registration_url(event.public_url, member_tickets: event.has_member_ticket_class) : nil
         if url
-          blocks << { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'View event / Register' }, url: url }] }
+          started = event.starts_at && event.starts_at <= now
+          label = started || event.tickets_remaining == 0 ? 'View Event' : 'View event / Register'
+          blocks << { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: label }, url: url }] }
         end
       end
       blocks << section("#{events.size - 20} additional dates; view the series on Eventbrite.") if events.size > 20

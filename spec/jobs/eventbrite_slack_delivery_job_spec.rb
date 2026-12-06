@@ -73,6 +73,31 @@ RSpec.describe EventbriteSlackDeliveryJob do
     expect(delivery.reload.failed_at).to be_present
   end
 
+  it 'updates registration buttons per date and archives the reminder when all dates have started' do
+    freeze_time do
+      event.set(public_url: 'https://example.com/one', tickets_remaining: 0)
+      later = EventbriteEvent.create!(organization_id: 'org', eventbrite_id: 'two', name: event.name, listed: true,
+        status: 'live', starts_at: 4.hours.from_now, public_url: 'https://example.com/two')
+      reminder = EventbriteIntegration::Announcements.new.request(event, 'reminder', %w[one two], day: Date.current.iso8601)
+      reminder.set(ts: '123.456', channel: 'CTEST')
+      [[Time.current, 'Upcoming', ['View Event', 'View event / Register']],
+       [event.starts_at, 'Upcoming', ['View Event', 'View event / Register']],
+       [later.starts_at, 'Archived', ['View Event', 'View Event']]].each do |at, prefix, buttons|
+        travel_to(at)
+        event.set(tickets_remaining: 5) if at == event.starts_at
+        reminder.inc(revision: 1)
+        reminder.set(due_at: Time.current)
+        expect(slack).to receive(:chat_update) do |payload|
+          expect(payload[:text]).to start_with("#{prefix}: #{event.name}")
+          expect(payload[:blocks].first.dig(:text, :text)).to eq("#{prefix}: #{event.name}")
+          actions = payload[:blocks].select { |block| block[:type] == 'actions' }
+          expect(actions.map { |block| block[:elements].first.dig(:text, :text) }).to eq(buttons)
+        end
+        described_class.perform_now(reminder.id)
+      end
+    end
+  end
+
   it 'expires unposted past reminders' do
     delivery.update!(kind: 'reminder', day: '2000-01-01')
     expect(slack).not_to receive(:chat_postMessage)

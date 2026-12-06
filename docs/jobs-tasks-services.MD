@@ -10,7 +10,8 @@ topic with no valid reading for at least 60 seconds and drops readings at zero. 
 highest remaining value sets opacity, and active reds take color priority. On
 `/stats.html` each shop retains its latest topic and 24-byte payload preview, even
 after decay. The kiosk also keeps the six most recent malformed Mongo change messages
-or rejected floorplan messages, including unmatched topics. The kiosk ignores zero-byte MQTT
+or rejected floorplan messages, including unmatched topics. An identical topic and full payload
+share one entry with the latest receipt time. The kiosk ignores zero-byte MQTT
 deliveries before recording receipts or dispatching events. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
 state. Each load retries the configured artwork. If it is missing, the service logs
@@ -1863,7 +1864,9 @@ the prior snapshot on failed/incomplete fetches. `AnnouncementMessage` includes
 `Tickets go on sale <DATE>` in the event timezone until the saved opening time,
 and adds the URL-encoded optional `EVENTBRITE_MEMBER_DISCOUNT_CODE` to qualifying
 event/series registration links, preserving other query parameters and fragments.
-Publication, reminders and edits share this behavior. See eventbrite.md for sale
+Publication, reminders and edits share this behavior. Each sold-out or started occurrence links
+with **View Event**. A reminder becomes **Archived:** on an update when all its dates have started.
+See eventbrite.md for sale
 eligibility, series and refresh details; backfills still send no Slack messages.
 EventbriteSlackDeliveryJob posts or edits durable outbox records, saves receipts on
 events, and repairs interrupted receipt mirroring. It preserves actual destinations

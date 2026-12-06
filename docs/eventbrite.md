@@ -410,6 +410,12 @@ Moving an order between occurrences refreshes both dates. The previous date's
 delayed reconciliation is saved before importing the transfer, so retries retain it.
 Ticket-class and attendee changes also refresh inventory. Backfills never announce.
 
+On Slack, each date's button reads **View Event** when its remaining ticket count is
+zero or its scheduled start has arrived. Other dates show **View event / Register**,
+including future dates with unknown inventory. On the next update after all dates
+in a reminder have started, its title changes from **Upcoming:** to **Archived:**.
+Publication announcements keep their **New event:** title.
+
 When no admission ticket class is currently on sale and a scheduled future sale
 exists, each occurrence's Slack section includes `Tickets go on sale <DATE>`,
 using the earliest eligible ticket-class `sales_start` in that event's timezone

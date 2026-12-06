@@ -439,7 +439,7 @@ class Kiosk:
             message, payload = args
             accepted = self.occupancy.receive(message, payload)
             if not accepted:
-                self.stats.unparsed(message)
+                self.stats.unparsed(message, payload)
             self.update_lamps(accepted)
         elif kind == "change":
             self.change(*args)
