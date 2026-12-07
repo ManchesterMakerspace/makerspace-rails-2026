@@ -17,7 +17,7 @@ index 3cd994b..11387d8 100644
 
 +You can also finish a claim in Slack with `/volunteer done <task#>`. If you cannot finish it, use `/volunteer release <task#> <reason>` while it is still claimed. Use the number for your claim if the task repeats. Other members see that the task is available again. The channel announcement omits your reason.
 +
-+On the daily reminder run, Slack sends you a DM for an unfinished claim more than five hours old. It shows the task name, number, elapsed time and both commands. Later reminders update that same message.
++On the daily reminder run, Slack sends you a DM for an unfinished claim more than five hours old. It shows the task name, number, elapsed time and both commands. Later reminders update that same message. If an admin deletes the task, the message is updated to close the claim.
 +
  ## Monthly volunteer and cleanup days
 diff --git a/volunteer-credit/management.md b/volunteer-credit/management.md

@@ -163,9 +163,20 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
       end
       response '204', 'Unlinked task deleted' do
         let(:ticket_id) { nil }
-        run_test! { expect(VolunteerTask.where(id: id)).not_to exist }
+        before do
+          task.set(status: 'claimed', claimed_at: 6.hours.ago, claimed_by_id: claimant.id)
+          SlackUser.create!(member: claimant, slack_id: 'UCLAIM')
+          allow(Service::SlackConnector).to receive(:send_slack_message).and_return('channel' => 'DCLAIM', 'ts' => '100.01')
+          allow(Service::SlackConnector).to receive(:update_slack_message)
+          VolunteerClaimReminder.run(task, Time.current)
+        end
+        run_test! do
+          expect(VolunteerTask.where(id: id)).not_to exist
+          expect(Service::SlackConnector).to have_received(:update_slack_message).with('DCLAIM', '100.01',
+            a_string_including('Cancelled.'), resolved_channel: true).once
+        end
       end
-      response '503', 'Slack reminder finalization unavailable; cancelled task retained for retry' do
+      response '503', 'Slack reminder finalization unavailable; task retained for retry' do
         schema type: :object, required: %w[status error message], properties: {
           status: { type: :integer, enum: [503] },
           error: { type: :string, enum: ['service_unavailable'] },

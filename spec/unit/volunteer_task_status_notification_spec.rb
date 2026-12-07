@@ -5,6 +5,8 @@ require 'active_support/testing/time_helpers'
 require 'mongoid'
 require_relative '../spec_helper'
 require_relative '../../app/services/service/volunteer_approval_reminder'
+require_relative '../../app/services/volunteer_claim_reminder'
+require_relative '../../app/services/slack_delivery_lease'
 require_relative '../../lib/error/service_unavailable'
 
 RSpec.describe 'Volunteer lifecycle and status notification integration' do
@@ -66,6 +68,7 @@ RSpec.describe 'Volunteer lifecycle and status notification integration' do
     allow(Service::SlackConnector).to receive(:send_slack_message)
     allow(Service::SlackConnector).to receive(:update_slack_message).and_return('ok' => true)
     allow(Service::ErrorReporter).to receive(:notify)
+    allow(SlackDeliveryLease).to receive(:with).and_yield(-> {})
     allow(VolunteerApproverNotification).to receive(:preserve_event_receipts!)
     load File.expand_path('../../app/models/volunteer_task.rb', __dir__)
     load File.expand_path('../../app/models/volunteer_event.rb', __dir__)

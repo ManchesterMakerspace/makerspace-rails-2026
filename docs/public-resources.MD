@@ -179,10 +179,10 @@ See [the volunteer handbook](../../makerspace-react-2026/docs/VolunteerCredit.MD
 and [the job inventory](jobs-tasks-services.MD#volunteer-approval-reminders).
 
 The authenticated `DELETE /api/admin/volunteer_tasks/:id` requires an admin or
-board member. It returns 204 after finalizing outstanding Slack reminders, 422
-for linked ticket bounties, and 503 (`error: service_unavailable`) when final
-reminder delivery cannot complete. A 503 preserves the cancelled task and
-retryable receipt; retry deletion after delivery recovers. See the executable
+board member. It returns 204 after finalizing outstanding claimant and approval
+reminders, 422 for linked ticket bounties, and 503 (`error: service_unavailable`)
+when claimant delivery is in progress or finalization fails. A 503 preserves
+the task and its saved receipts. Retry deletion after delivery recovers. See the executable
 [task response contracts](../spec/api/volunteer_task_responses_spec.rb) and
 [generated API specification](../swagger/v1/swagger.json). No anonymous route is
 added by this workflow.

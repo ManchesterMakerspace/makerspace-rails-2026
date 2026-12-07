@@ -46,6 +46,64 @@ RSpec.describe 'Volunteer claim reminders and Slack reviews' do
       blocks: array_including(hash_including(type: 'actions')))
   end
 
+  it 'retires the existing claimant DM before deleting its task' do
+    VolunteerClaimReminder.run(task, now + 1.minute)
+    expect(connector).to receive(:update_slack_message).with('DCLAIM', '100.01',
+      "*#{task.title}* (#{task.display_number}): Cancelled.", resolved_channel: true) do
+      expect(VolunteerTask.find(task.id).claimant_reminders.sole['closed']).to be false
+    end
+    task.destroy!
+    expect(VolunteerTask.where(id: task.id)).not_to exist
+    expect(connector).to have_received(:send_slack_message).once
+  end
+
+  it 'clears instructions without disclosing task details after the claimant unlinks Slack' do
+    VolunteerClaimReminder.run(task, now + 1.minute)
+    SlackUser.where(member_id: member.id).delete_all
+    task.destroy!
+    expect(connector).to have_received(:update_slack_message).with('DCLAIM', '100.01',
+      'This volunteer claim is closed.', resolved_channel: true).once
+  end
+
+  it 'retains a posted receipt until deletion can edit the original Slack destination' do
+    allow(connector).to receive(:message_destination_mode).and_return('production')
+    VolunteerClaimReminder.run(task, now + 1.minute)
+    allow(connector).to receive(:message_destination_mode).and_return('test')
+    expect { task.destroy! }.to raise_error(Error::ServiceUnavailable)
+    expect(task.reload.claimant_reminders.sole).to include('ts' => '100.01', 'closed' => false)
+    expect(connector).not_to have_received(:update_slack_message)
+    allow(connector).to receive(:message_destination_mode).and_return('production')
+    task.destroy!
+    expect(connector).to have_received(:update_slack_message).once
+  end
+
+  it 'preserves the receipt on Slack failure and lets the daily job close it before deletion is retried' do
+    VolunteerClaimReminder.run(task, now + 1.minute)
+    allow(connector).to receive(:update_slack_message).and_raise(IOError, 'Slack unavailable')
+    expect { task.destroy! }.to raise_error(Error::ServiceUnavailable)
+    expect(task.reload.status).to eq('cancelled')
+    expect(task.claimant_reminders.sole).to include('channel' => 'DCLAIM', 'ts' => '100.01', 'closed' => false)
+
+    allow(connector).to receive(:update_slack_message).and_return('ok' => true)
+    VolunteerEventReminderJob.perform_now
+    expect(task.reload.claimant_reminders.sole['closed']).to be true
+    expect(connector).not_to receive(:update_slack_message)
+    task.destroy!
+    expect(VolunteerTask.where(id: task.id)).not_to exist
+  end
+
+  it 'defers deletion during claimant delivery and accepts an already deleted Slack DM on retry' do
+    VolunteerClaimReminder.run(task, now + 1.minute)
+    SlackDeliveryLease.with("volunteer:claimant-dm:#{task.id}") do
+      expect { task.destroy! }.to raise_error(Error::ServiceUnavailable)
+      expect(VolunteerTask.find(task.id).claimant_reminders.sole['closed']).to be false
+    end
+    allow(connector).to receive(:update_slack_message).and_raise(Slack::Web::Api::Errors::SlackError, 'message_not_found')
+    task.destroy!
+    expect(VolunteerTask.where(id: task.id)).not_to exist
+    expect(connector).to have_received(:send_slack_message).once
+  end
+
   it 'keeps a receipt through a transient error and replaces a confirmed deleted DM' do
     VolunteerClaimReminder.run(task, now + 1.hour)
     allow(connector).to receive(:update_slack_message).and_raise(IOError, 'Temporary failure')

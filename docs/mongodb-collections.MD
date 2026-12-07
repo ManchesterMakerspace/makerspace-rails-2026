@@ -368,7 +368,7 @@ These fields remain excluded from
 task/event API serialization, require no new collection or index, and do not
 replace the five-day escalation receipt/history.
 
-The private `volunteer_tasks.claimant_reminders` array stores each claim's task/member/time identity, Slack destination mode, intended recipient, post ID, returned conversation and timestamp, and closure flag. Daily scans use the status/claim-time index for the five-hour threshold. Prior claims retain their own receipts when a one-time task is reclaimed. The existing per-submission `approver_notifications` map also records eligible tool approvers by member ID, so overlapping roles share one receipt.
+The private `volunteer_tasks.claimant_reminders` array stores each claim's task/member/time identity, Slack destination mode, intended recipient, post ID, returned conversation and timestamp, and closure flag. Daily scans use the status/claim-time index for the five-hour threshold. Prior claims retain their own receipts when a one-time task is reclaimed. Deleting an unlinked task holds the claimant delivery lease through removal and closes open claimant receipts first. A failed final edit retains the cancelled claim and receipt for retry. The existing per-submission `approver_notifications` map also records eligible tool approvers by member ID, so overlapping roles share one receipt.
 
 ## Keeping indexes in sync
 

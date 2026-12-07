@@ -81,7 +81,7 @@ class VolunteerTask
   validate :prerequisites_belong_to_shop
 
   before_create :assign_task_number
-  before_destroy :retire_approval_reminders_before_destruction
+  around_destroy :retire_reminders_before_destruction, if: -> { persisted? && ticket_id.blank? }
 
   index({ status: 1 })
   index({ status: 1, completed_at: 1 })
@@ -456,10 +456,9 @@ class VolunteerTask
     self.credit_value = credit_value.ceil(1) if credit_value&.finite?
   end
 
-  def retire_approval_reminders_before_destruction
-    return unless persisted? && ticket_id.blank?
-
+  def retire_reminders_before_destruction(&destroy)
     Service::VolunteerApprovalReminder.prepare_task_destruction!(self)
+    VolunteerClaimReminder.with_task_destruction(self, &destroy)
   end
 
   # Build and save a child task document for multi-use claim patterns.
