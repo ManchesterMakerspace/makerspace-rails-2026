@@ -151,11 +151,19 @@ Open `http://welcomepi.local:8080/index.html` from a signage browser on the kios
 | `/index.image` | The latest complete 1920 × 1080 PNG of the public board at normal brightness. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
 | `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current values. |
 
-The Pi keeps one compressed image in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders and volunteer opportunities. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
+The Pi caches the normal public PNG and any current public snapshot PNG in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders and volunteer opportunities. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
 
 **Last recorded door check-in** uses the scan time from the newest known database record. The daemon starts with its 16-hour history and then observes `checkins/insert`. **Last door activity announcement** uses the scan time reported on the door activity feed. A local fob tap operates the display. Replaying an old scan preserves its original age.
 
 The MQTT rows show when nonempty messages reached this process, including retained or malformed deliveries. WelcomePi ignores zero-byte payloads. The topic table lists the latest receipt on each subscribed Mongo collection/operation topic seen since startup. It contains timestamps and topic names only. Times are shown in Eastern time. If the viewer is unreachable, check `sudo journalctl -b -t welcomepi` for a port conflict. The daemon keeps the kiosk running and retries the listener after 30 seconds.
+
+## Camera snapshots
+
+To enable snapshot overlays, set `SNAPSHOT_TOPIC=camera/snapshots` in `/etc/welcomepi.env`, grant the kiosk read access to both topic spellings, and restart `welcomepi.service`. Set `SNAPSHOT_MAX_BYTES` to a positive integer to override the default of 1,048,576 bytes. [Publisher format and filters](MQTT.MD#camera-snapshot-messages)
+
+A verified photo waits up to 30 seconds for the portal QR on the physical public board or the final agenda page. The kiosk stays asleep or disconnected until its usual wake or reconnect. The first display starts a fresh 30 seconds. The captioned photo follows the QR across visits and redraws. Another photo can replace it once that photo reaches HDMI.
+
+Once a photo appears on the physical public board, open `/index.image` or reload `/index.html` during its display window to see it on the LAN. A photo shown only on an agenda stays local. The viewer's automatic refresh is every three minutes. The ordinary QR returns at expiry.
 
 ## Workshop occupancy lamps
 
@@ -163,7 +171,7 @@ The strip opposite the title bar shows current sensor readings on the public boa
 
 On `/stats.html`, **Workshop occupancy** lists shops by latest receipt, newest first. Each row shows the combined background color and opacity, receipt time in Eastern time, **Most recent payload**, and **Most recent topic**. A rejected reading can be the latest message while another sensor supplies the lamp value. **Never** means the kiosk has received no matching message since startup or since the shop was added. [Topics, aliases and payloads](MQTT.MD#what-crosses-the-broker)
 
-**Recent Unparsed messages** shows the six latest distinct rejected messages across floorplan and Mongo change topics. Receiving the same topic and full payload again refreshes its timestamp and moves its row to the top. Different messages can share the same 24-byte preview. A valid `LOCATION_NAME` reading counts as parsed even without a matching shop tile. Restarting the service clears this history.
+**Recent Unparsed messages** shows the six latest distinct rejected messages across snapshot, floorplan and Mongo change topics. Snapshot failures show the full original payload and specific error. Receiving the same topic and full payload again refreshes its timestamp and moves its row to the top. Different messages can share the same 24-byte preview. A valid `LOCATION_NAME` reading counts as parsed even without a matching shop tile. Restarting the service clears this history.
 
 An unset or empty `FLOORPLAN_SVG_PATH` selects `shop_indicators_strip_named.svg` in the active `welcomepi/` package. To select other artwork, set one of these in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi`.
 

@@ -129,7 +129,7 @@ class BoardQR:
         qr = qr_image(max(self.side, int(self.limit)), c.dimmed)
         x = c.pad if c.media_left else c.w - c.pad - qr.width
         y = c.h - self.edge - qr.height if c.lower_header else self.edge
-        c.image.paste(qr, (x, y))
+        c.paste_qr(qr, x, y)
 
 
 def paired(row):
@@ -276,6 +276,10 @@ class Canvas:
         if self.media_left:
             x += width - face.getlength(text)
         self.text(x, y, text, face, color)
+
+    def paste_qr(self, qr, x, y):
+        self.qr_position = (x, y, qr.width)
+        self.image.paste(qr, (x, y))
 
     def greeting(self, first, date, expires_ms=None):
         status = fit(f"Active member  ·  {date}", self.small, self.width)
@@ -662,7 +666,7 @@ class Canvas:
             qr = qr_image(min(bottom - y, width, self.line * 5), self.dimmed)
             if qr:
                 qr_x = self.w - self.pad - qr.width if self.media_left else self.pad
-                self.image.paste(qr, (qr_x, bottom - qr.height if self.lower_header else y))
+                self.paste_qr(qr, qr_x, bottom - qr.height if self.lower_header else y)
         for line in cue_lines:
             self.aligned_text(self.pad, cue_y, self.width, line, self.small, self.palette.muted)
             cue_y += self.small.size + 3
@@ -670,14 +674,18 @@ class Canvas:
 
 
 def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(0, 0, 0, 0), stroke=0,
-           information_layout=information_pages, strip=None):
+           information_layout=information_pages, strip=None, qr_bounds=None):
     left, top, right, bottom = insets
     viewport = (size[0] - left - right, size[1] - top - bottom)
     if min(viewport) <= 0:
         raise ValueError(f"WelcomePi insets {insets} leave no visible area on a {size[0]}x{size[1]} display")
     strip_height = strip[0].height if strip else 0
     canvas = Canvas((viewport[0], viewport[1] - strip_height), variant=variant, dimmed=dimmed, stroke=stroke)
+    canvas.qr_position = None
     count = draw_page(canvas, screen, now, data, page, information_layout)
+    if qr_bounds is not None and canvas.qr_position:
+        x, y, side = canvas.qr_position
+        qr_bounds.append((left + x, top + y + (strip_height if strip and strip[1][1] == top else 0), side))
     image = canvas.image
     if strip:
         band, (x, y) = strip
@@ -687,6 +695,28 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
     if any(insets):
         image = ImageOps.expand(image, border=insets, fill="black")
     return image, count
+
+
+def snapshot_tile(side, snapshot, dimmed=False):
+    photo, caption = snapshot
+    face = font(max(12, min(30, side // 10)), True)
+    line_height = face.size + 3
+    # Two lines fit an Eastern date and time even at the smallest scannable QR.
+    lines = wrap(caption[:side * 2], face, side - 6)
+    if len(lines) > 2:
+        lines = [lines[0], fit(" ".join(lines[1:]), face, side - 6)]
+    band = len(lines) * line_height + 4
+    square = Image.new("RGB", (side, side), "black")
+    scale = min(side / photo.width, (side - band) / photo.height)
+    size = (max(1, round(photo.width * scale)), max(1, round(photo.height * scale)))
+    image = photo.resize(size, Image.Resampling.LANCZOS, reducing_gap=2)
+    square.paste(image, ((side - image.width) // 2, (side - band - image.height) // 2))
+    draw = ImageDraw.Draw(square)
+    for i, line in enumerate(lines):
+        draw.text((side // 2, side - band + 2 + i * line_height), line, anchor="mt", font=face, fill="white")
+    if dimmed:
+        square = square.point(lambda value: value * 2 // 3)
+    return square
 
 
 def draw_page(canvas, screen, now, data, page, information_layout=information_pages):

@@ -35,7 +35,7 @@ def pixels(env, key, default=0):
     return int(value)
 
 
-def floorplan_filters(value):
+def floorplan_filters(value, setting="FLOORPLAN_TOPICS"):
     filters = []
     for topic in value.split(","):
         root = topic.strip().removeprefix("/").removesuffix("/")
@@ -44,7 +44,7 @@ def floorplan_filters(value):
         levels = root.split("/")
         if (any("+" in level and level != "+" for level in levels) or
                 "#" in "/".join(levels[:-1]) or ("#" in levels[-1] and levels[-1] != "#") or "\0" in root):
-            raise ValueError("Invalid MQTT filter in FLOORPLAN_TOPICS")
+            raise ValueError(f"Invalid MQTT filter in {setting}")
         subtree = root if levels[-1] == "#" else root + "/#"
         filters.extend((subtree, "/" + subtree))
     return tuple(dict.fromkeys(filters))
@@ -95,6 +95,8 @@ class Settings:
     idle_display: str = "black"
     information_refresh_seconds: int = 300
     floorplan_topics: tuple = ("floorplan/#", "/floorplan/#")
+    snapshot_topics: tuple = ()
+    snapshot_max_bytes: int = 1_048_576
     floorplan_svg_path: Path = DEFAULT_SVG
     floorplan_decay_interval_seconds: int = 60
     location_names: tuple[str, ...] = ()
@@ -184,6 +186,8 @@ class Settings:
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    opportunity_min_points=minimum, idle_display=idle_display,
                    floorplan_topics=floorplan_filters(env.get("FLOORPLAN_TOPICS", "floorplan/#")),
+                   snapshot_topics=floorplan_filters(env.get("SNAPSHOT_TOPIC", ""), "SNAPSHOT_TOPIC"),
+                   snapshot_max_bytes=positive_interval(env, "SNAPSHOT_MAX_BYTES", cls.snapshot_max_bytes, "bytes"),
                    location_names=tuple(name.strip().casefold() for name in re.split(r"[,|]", env.get("LOCATION_NAME", ""))
                                         if name.strip()),
                    floorplan_svg_path=artwork_path,

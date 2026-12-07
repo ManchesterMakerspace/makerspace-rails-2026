@@ -2,6 +2,8 @@
 
 ## WelcomePi entrance display
 
+When `SNAPSHOT_TOPIC` is configured, the MQTT callback reserves one slot for a camera image. A background worker runs a cancellable HTTP(S) GET with an eight-second deadline and byte cap, then verifies and decodes the image with Pillow. A decoded image can wait 30 seconds for a physical QR. Its first HDMI presentation starts a separate 30-second overlay and frees the slot. Later public-board presentations enable a full-brightness LAN overlay for the remainder of that window. Expired and superseded PNG encodes are discarded. All image data stays in RAM. [Snapshot operation](../tools/WelcomePi/README.md#camera-snapshots)
+
 The kiosk tracks workshop occupancy in RAM from its configured floorplan MQTT
 subscriptions. It updates the strip on the public board and all public information
 cards, and the independently cached LAN board. Decay continues during member visits
@@ -9,8 +11,7 @@ and sleep. The default check subtracts 30 percentage points each minute from eac
 topic with no valid reading for at least 60 seconds and drops readings at zero. The
 highest remaining value sets opacity, and active reds take color priority. On
 `/stats.html` each shop retains its latest topic and 24-byte payload preview, even
-after decay. The kiosk also keeps the six most recent malformed Mongo change messages
-or rejected floorplan messages. A valid `LOCATION_NAME` reading counts as parsed even
+after decay. The kiosk also keeps the six most recent failures across Mongo changes, floorplan messages and camera snapshots. A valid `LOCATION_NAME` reading counts as parsed even
 without a matching shop tile. An identical topic and full payload
 share one entry with the latest receipt time. The kiosk ignores zero-byte MQTT
 deliveries before recording receipts or dispatching events. Startup loads the local SVG through `rsvg-convert`. A SIGHUP

@@ -208,6 +208,8 @@ sudo systemctl restart systemd-journald
 
 To return to the host's previous policy, remove that drop-in and restart `systemd-journald`.
 
+To commission camera overlays, configure the optional topic in `/etc/welcomepi.env` and restart the service. Send a small image URL while the board QR is visible. Confirm the caption on HDMI, reload the LAN PNG during the next 30 seconds, and check that the QR returns. For a failed download, open **Recent Unparsed messages** on `/stats.html`. [Camera snapshots](README.md#camera-snapshots)
+
 ## If a check fails
 
 | Symptom | What to check |
