@@ -12,8 +12,15 @@ class VolunteerApproverNotification
       preserve_event_receipts!(record, event_date: record.event_date) if record.is_a?(VolunteerEvent)
       return unless ready?(record, now) && record.shop_id.present?
 
-      Member.where(role: 'resource_manager', resource_manager_shop_ids: record.shop_id.to_s).each do |manager|
-        next unless manager.manages_shop?(record.shop_id)
+      recipients = Member.where(role: 'resource_manager', resource_manager_shop_ids: record.shop_id.to_s)
+      if record.is_a?(VolunteerTask) && record.prerequisite_tool_ids.present?
+        tool_ids = record.prerequisite_tool_ids.map(&:to_s)
+        shop_ids = Tool.where(:id.in => tool_ids).distinct(:shop_id).map(&:to_s)
+        ids = CheckoutApprover.any_of({ :shop_ids.in => shop_ids }, { :tool_ids.in => tool_ids }).distinct(:member_id)
+        recipients = Member.where(:id.in => recipients.pluck(:id) | ids)
+      end
+      recipients.each do |manager|
+        next unless recipient?(record, manager)
         next if manager.direct_notifications_suppressed?
         next if record.is_a?(VolunteerTask) && manager.id == record.claimed_by_id
 
@@ -26,6 +33,11 @@ class VolunteerApproverNotification
       end
     rescue => error
       Service::ErrorReporter.notify(error)
+    end
+
+    def recipient?(record, manager)
+      manager.manages_shop?(record.shop_id) ||
+        (record.is_a?(VolunteerTask) && VolunteerClaimReview.tool_reviewer?(manager, record))
     end
 
     def ready?(record, now)
@@ -124,7 +136,7 @@ class VolunteerApproverNotification
         # Readiness, authority and notification eligibility can be restored
         # while the same submission still awaits review.
         unless submission_key(record) == claim_key && ready?(record, now) &&
-            record.shop_id.present? && manager.manages_shop?(record.shop_id) &&
+            record.shop_id.present? && recipient?(record, manager) &&
             !manager.direct_notifications_suppressed? &&
             !(record.is_a?(VolunteerTask) && manager_id == record.claimed_by_id)
           finish!(record, path, token, { 'state' => 'failed' })
@@ -139,7 +151,9 @@ class VolunteerApproverNotification
           return
         end
 
-        response = Service::SlackConnector.send_slack_message(message(record), slack_user.slack_id)
+        text = message(record)
+        options = record.is_a?(VolunteerTask) ? { blocks: VolunteerClaimReview.blocks(record, text) } : {}
+        response = Service::SlackConnector.send_slack_message(text, slack_user.slack_id, **options)
         ts = response && (response['ts'] || response[:ts])
         channel = response && (response['channel'] || response[:channel])
         raise 'Slack did not return an approver DM receipt' if ts.blank? || channel.blank?

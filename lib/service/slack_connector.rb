@@ -88,9 +88,10 @@ module Service
     # Every send is recorded in the audit log (Service::SlackMessageLog), except
     # inside Service::SlackMessageLog.without_logging -- AuditLogger wraps its own
     # Slack posts in that, because the audit entry already records the post.
-    def self.send_slack_message(message, channel = ::Service::SlackConnector.members_relations_channel, source: nil, client_msg_id: nil)
+    def self.send_slack_message(message, channel = ::Service::SlackConnector.members_relations_channel, source: nil, client_msg_id: nil, blocks: nil)
       return if Rails.env.test?
-      response = post_slack_message(message, channel, **(client_msg_id ? { client_msg_id: client_msg_id } : {}))
+      options = { client_msg_id: client_msg_id, blocks: blocks }.compact
+      response = post_slack_message(message, channel, **options)
       record_slack_message(channel: channel, message: message, source: source, response: response)
       response
     rescue => e
@@ -135,12 +136,12 @@ module Service
       nil
     end
 
-    def self.update_slack_message(channel, ts, message, resolved_channel: false)
+    def self.update_slack_message(channel, ts, message, resolved_channel: false, blocks: nil)
       return if Rails.env.test?
       # A posted-message receipt already identifies the actual conversation,
       # including Slack's ID for the redirected test_channel. Callers using
       # that ID must also verify the receipt's destination mode before editing.
-      client.chat_update(channel: resolved_channel ? channel : safe_channel(channel), ts: ts, text: message)
+      client.chat_update(channel: resolved_channel ? channel : safe_channel(channel), ts: ts, text: message, **(blocks ? { blocks: blocks } : {}))
     end
     def self.message_destination_mode
       ENV['SLACK_ENV'] == 'production' ? 'production' : 'test'

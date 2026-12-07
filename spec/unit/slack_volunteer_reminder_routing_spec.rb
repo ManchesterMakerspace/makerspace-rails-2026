@@ -32,6 +32,15 @@ RSpec.describe 'Slack volunteer reminder receipt routing' do
     expect(client).to have_received(:chat_postMessage).with(hash_including(channel: 'CADMIN'))
   end
 
+  it 'sends accessible fallback text and interactive blocks together on posts and edits' do
+    ENV['SLACK_ENV'] = 'production'
+    blocks = [{ type: 'actions', elements: [{ type: 'button', action_id: 'volunteer_review_open' }] }]
+    Service::SlackConnector.send_slack_message('Review this claim', 'CCHANNEL', blocks: blocks)
+    Service::SlackConnector.update_slack_message('CCHANNEL', '123.456', 'Still pending', resolved_channel: true, blocks: blocks)
+    expect(client).to have_received(:chat_postMessage).with(hash_including(text: 'Review this claim', blocks: blocks))
+    expect(client).to have_received(:chat_update).with(channel: 'CCHANNEL', ts: '123.456', text: 'Still pending', blocks: blocks)
+  end
+
   it 'redirects a nonproduction post to the test channel and retains its returned receipt' do
     ENV['SLACK_ENV'] = 'development'
     expect(Service::SlackConnector.message_destination_mode).to eq('test')

@@ -200,14 +200,15 @@ module Service
         return unless receipt && receipt['closed_at'].blank?
         text = pending_text(record, receipt, now)
 
+        options = record.is_a?(VolunteerTask) ? { blocks: VolunteerClaimReview.blocks(record, text) } : {}
         if receipt['ts'].present?
           ensure_destination_mode!(receipt)
-          SlackConnector.update_slack_message(receipt.fetch('channel'), receipt['ts'], text, resolved_channel: true)
+          SlackConnector.update_slack_message(receipt.fetch('channel'), receipt['ts'], text, resolved_channel: true, **options)
           # A reviewer may have closed the claim while chat.update was running.
           # Force its saved final text back onto this message after the age edit.
           reopen_final_delivery!(record, receipt)
         else
-          response = SlackConnector.send_slack_message(text, SlackConnector.admin_channel)
+          response = SlackConnector.send_slack_message(text, SlackConnector.admin_channel, **options)
           ts = response_value(response, 'ts')
           channel = response_value(response, 'channel')
           raise 'Slack did not return a volunteer reminder timestamp and channel' if ts.blank? || channel.blank?

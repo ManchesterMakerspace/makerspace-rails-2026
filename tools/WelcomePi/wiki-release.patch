@@ -2,7 +2,7 @@ diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspac
 index e7dea43..35710d4 100644
 --- a/digital-makerspace/members/check-in-activity.md
 +++ b/digital-makerspace/members/check-in-activity.md
-@@ -22,6 +22,30 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
+@@ -22,6 +22,32 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
 
  Scans include both successful entries and refused ones. If a scan was refused, the validity column is the first place to look. If you still cannot get in, see [Troubleshooting](/digital-makerspace/troubleshooting).
 
@@ -22,6 +22,8 @@ index e7dea43..35710d4 100644
 +
 +The public board changes colors and moves the portal QR through all four corners to reduce monitor burn-in. The QR can extend past the colored title bar into a clear corner. It stays steady as the lists page, so you can keep your phone aimed at it. A fresh door check-in or a tap on the display's reader brightens a dim board. Greetings, agendas and details stay at normal brightness and use a different layout the next time you open them.
 +
++A camera photo with a timestamp can cover the portal QR for 30 seconds. The QR returns when the photo expires. A photo first shown on your agenda appears on the LAN board only after the entrance display shows it on the public board.
++
 +### Using an information card
 +
 +Tap the information card on the reader beside the entrance display. The Eventbrite card shows ongoing and upcoming events. The tasks card shows volunteer work, descriptions, points and prerequisites. The rates card shows the portal’s current **Membership Options**. The check-ins card lists door visits over the past 24 hours, including repeat visits, with each person’s first name, last initial and local date and time. The reservations card shows bookings in progress and those starting in the next eight hours across the shops.
@@ -37,13 +39,17 @@ diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubles
 index 6bbd6bb..9c87243 100644
 --- a/digital-makerspace/troubleshooting.md
 +++ b/digital-makerspace/troubleshooting.md
-@@ -42,6 +42,28 @@ A fob works only while your membership is active and not expired, and only if it
+@@ -42,6 +42,32 @@ A fob works only while your membership is active and not expired, and only if it
 
  Look at **Subscriptions** in the portal menu. If you pay by subscription, the date moves forward after each successful payment. If something does not look right, tell the board.
 
 +### The entrance display did not show my agenda
 +
 +Some doors update the Recent check-ins list without opening a welcome on this kiosk. A door that sends only your name can show the large first-name greeting immediately. Your agenda opens when the kiosk receives your fob’s card ID and verifies your membership. If the greeting stays on screen, tap your own active fob on the reader beside the display. Check your expiration date on the portal Home page and your door scans in [Check-In Activity](/digital-makerspace/members/check-in-activity). If the local tap or a welcome-enabled door still fails, tell the board which reader you used and when.
++
++### The entrance display did not show a camera snapshot
++
++Look for a QR on the public board or the last page of a loaded agenda. A photo waits up to 30 seconds for one. On the kiosk LAN, open `/stats.html` and check **Recent Unparsed messages** for the topic, original payload and error. For a pixel-limit error, lower the camera resolution to 1920 × 1080 or smaller and send a fresh snapshot. To see a public photo on your phone, reload `/index.image` during its 30-second window. The viewer refreshes automatically every three minutes.
 +
 +### A workshop lamp stays monochrome
 +

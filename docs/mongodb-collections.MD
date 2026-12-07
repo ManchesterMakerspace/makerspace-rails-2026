@@ -222,7 +222,7 @@ conditions are included where they are part of the index contract.
 | `tools` | `Tool` | Tool catalog, shop ownership, Safety Checkout prerequisites, and reservation rules. | Unique case-insensitive `{ shop_id: 1, name: 1 }` with `en` strength-2 collation, partial when `name` is a string; `{ shop_id: 1, name: 1, _id: 1, disabled: 1 }` with the same collation |
 | `volunteer_credits` | `VolunteerCredit` | Volunteer credit awards, approvals, discounts, and reversals. | `{ member_id: 1 }` (also enforced as non-unique by the deployment task); `{ status: 1 }`; `{ created_at: 1 }`; unique `{ tool_checkout_id: 1 }`, partial when `tool_checkout_id` is an object ID |
 | `volunteer_events` | `VolunteerEvent` | Volunteer events, attendees, eligibility prerequisites, and open/closed state. | `{ status: 1 }`; `{ status: 1, event_date: 1 }` (deployment task); unique `{ event_number: 1 }`; `{ shop_id: 1 }` |
-| `volunteer_tasks` | `VolunteerTask` | Volunteer bounties/tasks, claims, verification, recurrence, credit values, and optional parent-task weekday restrictions (`day_of_week`). | `{ status: 1 }`; `{ status: 1, completed_at: 1 }` (deployment task); `{ claimed_by_id: 1 }`; `{ parent_task_id: 1 }`; `{ shop_id: 1 }`; unique `{ task_number: 1 }` |
+| `volunteer_tasks` | `VolunteerTask` | Volunteer bounties/tasks, claims, verification, recurrence, credit values, and optional parent-task weekday restrictions (`day_of_week`). | `{ status: 1 }`; `{ status: 1, completed_at: 1 }` and `{ status: 1, claimed_at: 1 }` (deployment task); `{ claimed_by_id: 1 }`; `{ parent_task_id: 1 }`; `{ shop_id: 1 }`; unique `{ task_number: 1 }` |
 
 `EarnedMembership::ReportRequirement` is not listed as a collection because it
 is embedded inside `earned_membership__report` documents.
@@ -367,6 +367,8 @@ lease expiry after that failure or a worker crash can permit a duplicate DM.
 These fields remain excluded from
 task/event API serialization, require no new collection or index, and do not
 replace the five-day escalation receipt/history.
+
+The private `volunteer_tasks.claimant_reminders` array stores each claim's task/member/time identity, Slack destination mode, intended recipient, post ID, returned conversation and timestamp, and closure flag. Daily scans use the status/claim-time index for the five-hour threshold. Prior claims retain their own receipts when a one-time task is reclaimed. Deleting an unlinked task holds the claimant delivery lease through removal and closes open claimant receipts first. A failed final edit retains the cancelled claim and receipt for retry. The existing per-submission `approver_notifications` map also records eligible tool approvers by member ID, so overlapping roles share one receipt.
 
 ## Keeping indexes in sync
 

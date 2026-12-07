@@ -110,8 +110,8 @@ Anyone with network access to that port can use them without credentials or para
 | Method and path | Response |
 | --- | --- |
 | `GET /index.html` | HTML signage viewer with a 180-second refresh interval. |
-| `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM. The board and workshop occupancy lamps fit inside the configured pixel insets. Returns 503 with `Retry-After: 5` until the first image is ready. |
-| `GET /stats.html` | HTML daemon statistics, main script modification time, scan times, and MQTT receipts. Workshop rows show combined color and opacity, latest receipt in Eastern time, topic and 24-byte payload preview, newest first. Recent Unparsed messages lists the six most recent distinct rejected floorplan or Mongo change-topic messages with latest receipt time, topic and preview. |
+| `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM. A snapshot shown on the physical public board can replace its QR until the HDMI overlay expires. Personal frames stay on HDMI. The board and workshop occupancy lamps fit inside the configured pixel insets. Returns 503 with `Retry-After: 5` until the first image is ready. |
+| `GET /stats.html` | HTML daemon statistics, main script modification time, scan times, and MQTT receipts. Workshop rows show combined color and opacity, latest receipt in Eastern time, topic and 24-byte payload preview, newest first. Recent Unparsed messages lists the six most recent distinct failures across snapshots, floorplan and Mongo change topics, with their receipt times and exact topics. Snapshot rows show the full original payload and specific error. Other rows show a 24-byte preview. |
 
 All three endpoints send `Cache-Control: no-store`. The image includes the names
 and arrival times normally visible on the public board. See the
@@ -170,8 +170,8 @@ retaining existing reservations.
 
 The proposed volunteer review notification rollout uses authenticated React
 links `/volunteer?task=:id` and `/volunteer?event=:id`. They select the exact task
-claim (including a child claim) or event for staff review; login and existing
-shop-scoped review authorization still apply. They are handled by the portal
+claim (including a child claim) or event for review. Login and per-resource authorization apply.
+Checkout approvers use the scoped task review screen. `GET /api/volunteer/task_reviews` optionally filters by `task_id`. `POST /api/volunteer/task_reviews/:id/decision` accepts the displayed `claim_token`, a decision of `verify`, `release` or `reject`, and a reason for release or rejection. They are handled by the portal
 catch-all, add no public Rails endpoint, and do not allocate shortcode records.
 Background reviewer DMs build their absolute origin from `APP_DOMAIN` and require
 deploying the matching Rails notification service and React selection handling.
@@ -179,10 +179,10 @@ See [the volunteer handbook](../../makerspace-react-2026/docs/VolunteerCredit.MD
 and [the job inventory](jobs-tasks-services.MD#volunteer-approval-reminders).
 
 The authenticated `DELETE /api/admin/volunteer_tasks/:id` requires an admin or
-board member. It returns 204 after finalizing outstanding Slack reminders, 422
-for linked ticket bounties, and 503 (`error: service_unavailable`) when final
-reminder delivery cannot complete. A 503 preserves the cancelled task and
-retryable receipt; retry deletion after delivery recovers. See the executable
+board member. It returns 204 after finalizing outstanding claimant and approval
+reminders, 422 for linked ticket bounties, and 503 (`error: service_unavailable`)
+when claimant delivery is in progress or finalization fails. A 503 preserves
+the task and its saved receipts. Retry deletion after delivery recovers. See the executable
 [task response contracts](../spec/api/volunteer_task_responses_spec.rb) and
 [generated API specification](../swagger/v1/swagger.json). No anonymous route is
 added by this workflow.

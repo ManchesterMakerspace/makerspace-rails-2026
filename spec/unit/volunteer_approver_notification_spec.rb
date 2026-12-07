@@ -3,6 +3,7 @@
 require_relative '../spec_helper'
 require 'active_support/all'
 require 'bson'
+require_relative '../../app/services/volunteer_claim_review'
 require_relative '../../app/services/volunteer_approver_notification'
 
 RSpec.describe VolunteerApproverNotification do
@@ -31,7 +32,7 @@ RSpec.describe VolunteerApproverNotification do
     allow(second_manager).to receive(:reload).and_return(second_manager)
     record_class = Class.new do
       attr_accessor :id, :shop_id, :status, :title, :display_number, :claimed_by_id,
-        :claimed_by, :completed_at, :event_date, :attendee_count, :approver_notifications
+        :claimed_by, :claimed_at, :prerequisite_tool_ids, :completed_at, :event_date, :attendee_count, :approver_notifications
       def self.collection; end
       def self.records; @records ||= []; end
       def initialize(attributes)
@@ -92,7 +93,7 @@ RSpec.describe VolunteerApproverNotification do
     # Service::DatabaseSafety from the suite-wide DatabaseCleaner hook.
     stub_const('Service', Module.new) unless defined?(Service)
     stub_const('Service::SlackConnector', Module.new do
-      def self.send_slack_message(_text, _channel); end
+      def self.send_slack_message(_text, _channel, **options); end
       def self.message_destination_mode; end
     end)
     stub_const('Service::ErrorReporter', Module.new do
@@ -145,8 +146,8 @@ RSpec.describe VolunteerApproverNotification do
     notify(at: now + 1.day)
     expect(Service::SlackConnector).to have_received(:send_slack_message).with(
       a_string_including('Pat &lt;Member&gt;', '#17', 'Sort &lt;lumber&gt;',
-        '<https://portal.example.org/volunteer?task=claim-id|Review claim>'), 'U-rm-wood').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+        '<https://portal.example.org/volunteer?task=claim-id|Review claim>'), 'U-rm-wood', blocks: kind_of(Array)).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(task.approver_notifications.values.first.values).to all(include('state' => 'sent', 'ts' => '123.456'))
   end
 
@@ -156,7 +157,7 @@ RSpec.describe VolunteerApproverNotification do
     task.completed_at = now + 1.day
     notify(at: now + 1.day)
     expect(Service::SlackConnector).to have_received(:send_slack_message).with(
-      a_string_including('?task=child-claim-id'), 'U-rm-wood').twice
+      a_string_including('?task=child-claim-id'), 'U-rm-wood', blocks: kind_of(Array)).twice
     expect(task.approver_notifications.length).to eq(2)
   end
 
@@ -180,8 +181,8 @@ RSpec.describe VolunteerApproverNotification do
 
     2.times { notify(event, at: now + 4.days) }
 
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').twice
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').twice
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).twice
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).twice
     expect(event.approver_notifications.fetch(event_key(original_date))).to eq(original_receipts)
     expect(event.approver_notifications.fetch(event_key)).to have_attributes(size: 2)
     expect(event.approver_notifications.fetch(event_key).values).to all(include('state' => 'sent'))
@@ -195,8 +196,8 @@ RSpec.describe VolunteerApproverNotification do
 
     2.times { notify(event) }
 
-    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood')
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args)
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(event.approver_notifications).not_to have_key('event')
     expect(event.approver_notifications.fetch(event_key).fetch(manager.id)).to include(
       'state' => 'sent', 'ts' => 'legacy.ts', 'channel' => 'DLEGACY'
@@ -209,13 +210,13 @@ RSpec.describe VolunteerApproverNotification do
     }
 
     notify(event)
-    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood')
+    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args)
     expect(event.approver_notifications.fetch(event_key).fetch(manager.id)).to include('token' => 'legacy-token')
 
     2.times { notify(event, at: now + 6.minutes) }
 
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(event.approver_notifications.fetch(event_key).values).to all(include('state' => 'sent'))
   end
 
@@ -224,8 +225,8 @@ RSpec.describe VolunteerApproverNotification do
 
     2.times { notify(event) }
 
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(event.approver_notifications.fetch(event_key).values).to all(include('state' => 'sent'))
   end
 
@@ -255,8 +256,8 @@ RSpec.describe VolunteerApproverNotification do
 
     2.times { notify(event, at: now + 4.days) }
 
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(event.approver_notifications.fetch(event_key(original_date)).fetch(manager.id)).to eq(legacy_receipt)
   end
 
@@ -318,8 +319,8 @@ RSpec.describe VolunteerApproverNotification do
 
       2.times { notify(event, at: now + 4.days) }
 
-      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
       expect(event.approver_notifications.keys).to contain_exactly(event_key(original_date), event_key(rescheduled_date))
       expect(event.approver_notifications.fetch(event_key(rescheduled_date)).values).to all(include('state' => 'sent'))
     end
@@ -339,8 +340,8 @@ RSpec.describe VolunteerApproverNotification do
     event.event_date = original_date
     2.times { notify(event) }
 
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(event.approver_notifications.fetch(event_key).values).to all(include('state' => 'sent'))
   end
 
@@ -370,8 +371,8 @@ RSpec.describe VolunteerApproverNotification do
   it 'honors the existing revoked/suspended member notification suppression' do
     allow(manager).to receive(:direct_notifications_suppressed?).and_return(true)
     notify
-    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood')
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args)
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
   end
 
   %i[task event].each do |kind|
@@ -389,8 +390,8 @@ RSpec.describe VolunteerApproverNotification do
         notify(record)
 
         expect(manager).to have_received(:reload).once
-        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood')
-        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args)
+        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
         expect(record.approver_notifications.values.first[manager.id]['state']).to eq('failed')
         expect(Service::ErrorReporter).not_to have_received(:notify)
 
@@ -398,8 +399,8 @@ RSpec.describe VolunteerApproverNotification do
         allow(manager).to receive(predicate).and_return(!ineligible_value)
         2.times { notify(record, at: now + 1.minute) }
 
-        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
         expect(record.approver_notifications.values.first.values).to all(include('state' => 'sent'))
       end
     end
@@ -430,8 +431,8 @@ RSpec.describe VolunteerApproverNotification do
         record.shop_id = shop_id
         2.times { notify(record, at: now + 2.minutes) }
 
-        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+        expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
         expect(record.approver_notifications.values.first.values).to all(include('state' => 'sent'))
         expect(Service::ErrorReporter).not_to have_received(:notify)
       end
@@ -443,8 +444,8 @@ RSpec.describe VolunteerApproverNotification do
 
     notify
 
-    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood')
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args)
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(task.approver_notifications.values.first[manager.id]['state']).to eq('obsolete')
     expect(Service::ErrorReporter).not_to have_received(:notify)
   end
@@ -459,8 +460,8 @@ RSpec.describe VolunteerApproverNotification do
 
     notify
 
-    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood')
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args)
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(task.approver_notifications.values.first[original_id]['state']).to eq('obsolete')
     expect(Service::ErrorReporter).not_to have_received(:notify)
   end
@@ -490,8 +491,8 @@ RSpec.describe VolunteerApproverNotification do
     allow(SlackUser).to receive(:find_by).with(member_id: manager.id)
       .and_return(double(member_id: manager.id, slack_id: 'ULINKED', invalidated_at: nil))
     notify
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'ULINKED').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'ULINKED', any_args).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
   end
 
   %i[task event].each do |kind|
@@ -502,17 +503,17 @@ RSpec.describe VolunteerApproverNotification do
 
       notify(record)
 
-      expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD')
+      expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD', any_args)
       expect(record.approver_notifications.values.first[manager.id]['state']).to eq('failed')
-      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
       expect(Service::ErrorReporter).not_to have_received(:notify)
 
       current_identity = double(member_id: manager.id, slack_id: 'UCURRENT', invalidated_at: nil)
       allow(SlackUser).to receive(:find_by).with(member_id: manager.id).and_return(current_identity)
       2.times { notify(record, at: now + 1.minute) }
 
-      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'UCURRENT').once
-      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'UCURRENT', any_args).once
+      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
       expect(record.approver_notifications.values.first[manager.id]['state']).to eq('sent')
     end
 
@@ -524,8 +525,8 @@ RSpec.describe VolunteerApproverNotification do
 
       2.times { notify(record) }
 
-      expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD')
-      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'UCURRENT').once
+      expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD', any_args)
+      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'UCURRENT', any_args).once
       expect(record.approver_notifications.values.first[manager.id]['state']).to eq('sent')
     end
   end
@@ -541,24 +542,24 @@ RSpec.describe VolunteerApproverNotification do
 
       notify
 
-      expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD')
+      expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD', any_args)
       expect(task.approver_notifications.values.first[manager.id]['state']).to eq('failed')
-      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+      expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
       expect(Service::ErrorReporter).not_to have_received(:notify)
     end
   end
 
   it 'retries only a manager whose initial delivery failed' do
     attempts = 0
-    allow(Service::SlackConnector).to receive(:send_slack_message).with(anything, 'U-rm-wood') do
+    allow(Service::SlackConnector).to receive(:send_slack_message).with(anything, 'U-rm-wood', any_args) do
       attempts += 1
       raise 'Slack unavailable' if attempts == 1
       { 'ts' => 'recovered.ts', 'channel' => 'DRECOVERED' }
     end
     notify
     notify(at: now + 1.day)
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').twice
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).twice
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
     expect(Service::ErrorReporter).to have_received(:notify).once
   end
 
@@ -578,8 +579,8 @@ RSpec.describe VolunteerApproverNotification do
       { 'ts' => '123.456', 'channel' => 'DMCHANNEL' }
     end
     notify
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-second', any_args).once
   end
 
   it 'recovers an abandoned sending lease but does not steal a fresh lease' do
@@ -589,9 +590,9 @@ RSpec.describe VolunteerApproverNotification do
     receipt['state'] = 'sending'
     allow(Service::SlackConnector).to receive(:send_slack_message).and_return({ 'ts' => 'retry.ts', 'channel' => 'DRETRY' })
     notify(at: now + 1.minute)
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).once
     notify(at: now + 6.minutes)
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood').twice
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args).twice
   end
 
   it 'keeps raw BSON selectors in UTC when called with the application timezone' do
@@ -613,7 +614,7 @@ RSpec.describe VolunteerApproverNotification do
       task
     end
     notify
-    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood')
+    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'U-rm-wood', any_args)
     expect(task.approver_notifications.values.first[manager.id]['state']).to eq('obsolete')
   end
 

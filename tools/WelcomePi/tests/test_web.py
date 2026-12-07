@@ -62,7 +62,7 @@ class HttpViews(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"None in 16-hour startup history", html)
         self.assertIn(b"Awaiting first image", html)
-        self.assertIn(b'<td colspan="3">None received since startup</td>', html)
+        self.assertIn(b'<td colspan="4">None received since startup</td>', html)
         png, _ = encode_board(NOW, {}, 0, 0, SETTINGS.insets, 0, None, 1)
         self.state.publish(png)
         status, headers, body = self.get("/index.image")
@@ -206,7 +206,7 @@ class HttpViews(unittest.TestCase):
             receive("cards/update", b"1")  # Also parsed by the Mongo handler.
         self.assertEqual(kiosk.events.get_nowait(), ("resync",))
         _, _, page = self.get("/stats.html")
-        self.assertIn(b'<td colspan="3">None received since startup</td>', page)
+        self.assertIn(b'<td colspan="4">None received since startup</td>', page)
         with self.assertLogs("welcomepi.occupancy", "WARNING"):
             receive("sensors/ENTRY2", b"bad")
             receive("sensors/unknown", b"100")
@@ -338,6 +338,178 @@ class PublicFrames(unittest.TestCase):
         with Image.open(BytesIO(png)) as image:
             self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
             return image.convert("RGB")
+
+    def offer_photo(self, color, caption="Camera at noon"):
+        self.assertTrue(self.k.snapshot_slot.acquire(False))
+        photo = Image.new("RGB", (160, 80), color), caption
+        self.k.handle(("photo_ready", photo, self.at + 30))
+        return photo
+
+    def test_public_snapshot_png_tracks_hdmi_layout_and_expires(self):
+        for size, start, dimmed in [(FULL_HD, 0, False), (FULL_HD, 65, True), ((480, 800), 110, True)]:
+            with self.subTest(size=size, dimmed=dimmed):
+                self.at = start
+                self.display.output = Mock(size=size)
+                self.k.dirty = True
+                base = self.frame()
+                physical_base = self.display.output.present.call_args.args[0]
+                self.offer_photo("magenta")
+                public = self.frame()
+                physical = self.display.output.present.call_args.args[0]
+                bounds = []
+                strip = lamp_strip(size, self.k.screen, self.k.variant, dimmed, SETTINGS.insets, self.k.lamps)
+                render(size, self.k.screen, self.k.wall(), self.k.board_data, variant=self.k.variant,
+                       dimmed=dimmed, insets=SETTINGS.insets, strip=strip, qr_bounds=bounds)
+                x, y, side = bounds[0]
+                self.assertEqual(ImageChops.difference(physical, physical_base).getbbox(),
+                                 (x, y, x + side, y + side))
+                value = 170 if dimmed else 255
+                self.assertEqual(physical.getpixel((x + side // 2, y + side // 2)), (value, 0, value))
+                # Caption band has contrasting text on the opaque background.
+                self.assertIsNotNone(physical.crop((x, y + side - side // 8, x + side, y + side)).getbbox())
+                self.assertIn((255, 0, 255), public.getdata())
+                self.at = start + 29
+                self.k.dirty = True
+                self.frame()
+                self.at += 1
+                self.assertNotEqual(self.k.stats.image(), None)
+                with Image.open(BytesIO(self.k.stats.image())) as fallback:
+                    self.assertIsNone(ImageChops.difference(fallback, base).getbbox())
+                self.frame()
+                restored = self.display.output.present.call_args.args[0]
+                self.assertIsNone(ImageChops.difference(restored, physical_base).getbbox())
+
+    def test_pending_wait_and_personal_to_public_replacement(self):
+        baseline = self.frame()
+        self.offer_photo("red")
+        self.at = 29
+        self.frame()
+        self.assertTrue(self.k.snapshot_slot.locked())
+        self.at = 30
+        self.frame()
+        self.assertFalse(self.k.snapshot_slot.locked())
+        self.assertIsNone(self.k.active_photo)
+        first = self.offer_photo("magenta")
+        self.at = 59
+        self.display.output = Mock(size=FULL_HD)
+        member = Mock(first="Member")
+        self.k.screen.show("agenda", self.at, member)
+        self.k.screen.greeting = False
+        self.k.screen.last_activity = self.at
+        self.frame()  # The final agenda QR needs completed reads.
+        self.assertTrue(self.k.snapshot_slot.locked())
+        self.k.data.update(reservations=[], opportunities=[], events=[])
+        self.k.dirty = True
+        private = self.frame()
+        self.assertIsNone(ImageChops.difference(private, baseline).getbbox())
+        self.assertIs(self.k.active_photo, first)
+        self.assertFalse(self.k.snapshot_slot.locked())
+        self.assertEqual(self.k.active_until, 89)
+        self.assertIn((255, 0, 255), self.display.output.present.call_args.args[0].getdata())
+
+        self.at = 65
+        self.k.screen.show("board", self.at)
+        self.assertIn((255, 0, 255), self.frame().getdata())
+        self.assertEqual(self.k.active_until, 89)
+        self.k.screen.show("details", self.at, member)
+        second = self.offer_photo("lime")
+        self.frame()
+        self.assertIs(self.k.active_photo, first)
+        self.assertTrue(self.k.snapshot_slot.locked())
+        self.at = 70
+        self.k.screen.show("agenda", self.at, member)
+        self.k.screen.greeting = False
+        self.frame()
+        self.k.data.update(reservations=[], opportunities=[], events=[])
+        self.k.dirty = True
+        private = self.frame()
+        self.assertIs(self.k.active_photo, second)
+        self.assertEqual(self.k.active_until, 100)
+        self.assertNotIn((255, 0, 255), private.getdata())
+        self.assertNotIn((0, 255, 0), private.getdata())
+        self.k.screen.show("board", self.at)
+        self.assertIn((0, 255, 0), self.frame().getdata())
+
+    def test_wait_window_expires_while_resizing_on_hdmi(self):
+        self.display.output = Mock(size=FULL_HD)
+        baseline = self.frame()
+        self.offer_photo("red")
+        self.at = 29
+        def slow_tile(side, *_args):
+            self.at = 30
+            return Image.new("RGB", (side, side), "red")
+        with patch("welcomepi.app.snapshot_tile", side_effect=slow_tile):
+            self.assertIsNone(ImageChops.difference(baseline, self.frame()).getbbox())
+        self.assertIsNone(self.k.active_photo)
+        self.assertFalse(self.k.snapshot_slot.locked())
+        self.assertIsNone(ImageChops.difference(baseline, self.display.output.present.call_args.args[0]).getbbox())
+
+    def test_pending_photo_waits_for_a_qr_uncovered_by_the_scan_prompt(self):
+        self.display.output = Mock(size=FULL_HD)
+        self.k.reminder_requested = True
+        self.frame()
+        panel = self.k.visible_reminder
+        self.assertIsNotNone(panel)
+        self.offer_photo("magenta")
+        self.frame()
+        self.assertIs(self.k.visible_reminder, panel)
+        self.assertIsNone(self.k.active_photo)
+        self.assertTrue(self.k.snapshot_slot.locked())
+        self.k.set_board_rows("leaders", [("Public volunteer", "2")])
+        self.assertIn((255, 0, 255), self.frame().getdata())
+        self.assertFalse(self.k.snapshot_slot.locked())
+
+    def test_sleep_and_failed_present_do_not_start_a_display_window(self):
+        self.display.output = Mock(size=FULL_HD)
+        self.at = 4 * 3600
+        self.frame()
+        self.assertEqual(self.k.screen.page, "sleep")
+        self.display.output.present.reset_mock()
+        self.offer_photo("lime")
+        self.at += 30
+        self.frame()
+        self.display.output.present.assert_not_called()
+        self.assertIsNone(self.k.active_photo)
+        self.k.screen.last_activity = self.at
+        self.k.screen.show("board", self.at)
+        self.offer_photo("red")
+        self.display.output.present.side_effect = OSError("HDMI lost")
+        with self.assertLogs("welcomepi.app", "WARNING"):
+            self.frame()
+        self.assertTrue(self.k.snapshot_slot.locked())
+        self.assertIsNone(self.k.public_photo_token)
+        self.at += 30
+        self.display.output = None
+        self.frame()
+        self.assertFalse(self.k.snapshot_slot.locked())
+
+    def test_encoder_completing_after_expiry_or_replacement_cannot_publish(self):
+        self.display.output = Mock(size=FULL_HD)
+        self.frame()
+        for replace_early in (False, True):
+            baseline = self.k.stats.image()
+            self.offer_photo("red")
+            started, release = Event(), Event()
+            def slow(*args):
+                started.set()
+                self.assertTrue(release.wait(10))
+                return b"obsolete PNG", 1
+            with patch("welcomepi.web_board.encode_board", side_effect=slow):
+                self.k.tick()
+                try:
+                    self.assertTrue(started.wait(5))
+                    if replace_early:
+                        self.offer_photo("lime")
+                    else:
+                        self.at += 30
+                    self.k.tick()
+                    self.assertEqual(self.k.stats.image(), baseline)
+                finally:
+                    release.set()
+                self.k.web_board.future.result(timeout=5)
+            self.k.tick()
+            self.assertNotEqual(self.k.stats.image(), b"obsolete PNG")
+            self.frame()
 
     def check_reminder_frame(self, size):
         self.k.settings = replace(SETTINGS, location_names=("lobby",))

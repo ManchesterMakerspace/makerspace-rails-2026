@@ -180,7 +180,7 @@ def reason_text(reason, legacy, properties=None):
 
 
 def subscriptions(settings):
-    floorplan = [(topic, 2) for topic in settings.floorplan_topics]
+    floorplan = [(topic, 2) for topic in settings.floorplan_topics + settings.snapshot_topics]
     return list(dict.fromkeys(TOPICS + floorplan))
 
 
@@ -283,9 +283,13 @@ def start_mqtt(settings, emit, stats=None):
         if stats is not None:
             stats.received(msg.topic, now, at)
         preview = None
+        if (not msg.topic.lower().endswith("test") and
+                any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.snapshot_topics)):
+            preview = MessagePreview.from_payload(msg.topic, msg.payload, now, at)
+            emit("camera_snapshot", preview, msg.payload)
         parsed_location = False
         if any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
-            preview = MessagePreview.from_payload(msg.topic, msg.payload, now, at)
+            preview = preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at)
             parsed_location = settings.matches_location(msg.topic) and appearance(msg.payload) is not None
             emit("floorplan", preview, msg.payload, parsed_location)
 

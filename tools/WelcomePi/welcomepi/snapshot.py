@@ -1,0 +1,138 @@
+"""Bounded HTTP snapshot retrieval. The subprocess owns all network resources."""
+from base64 import b64encode
+import http.client
+from io import BytesIO
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import warnings
+from urllib.parse import unquote_to_bytes, urljoin, urlsplit
+
+URL_CHAR = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
+DEADLINE = 8
+# One full-HD frame is under 8 MiB at four bytes per pixel. Leave room on the
+# 512 MB Pi for orientation, alpha compositing, and the active display buffers.
+MAX_SNAPSHOT_PIXELS = 1920 * 1080
+
+
+def validate(url):
+    if not re.fullmatch(f"[{URL_CHAR}]+", url) or re.search(r"%(?![0-9a-fA-F]{2})", url):
+        raise ValueError("Illegal character or escape in snapshot URL")
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("Expected an HTTP(S) URL with a host")
+    credentials, _, host = parts.netloc.rpartition("@")
+    if "@" in credentials or not re.fullmatch(r"(?:\[[0-9a-fA-F:.%\w-]+\]|[A-Za-z0-9._~-]+)(?::[0-9]+)?", host):
+        raise ValueError("Invalid host or port in snapshot URL")
+    if parts.port == 0:
+        raise ValueError("Invalid port in snapshot URL")
+    return parts
+
+
+def parse(payload, when):
+    from .state import EASTERN
+
+    value = payload.decode("utf-8", errors="replace")
+    fields = re.split("[, ]", value, maxsplit=1)
+    url = fields[0] if len(fields) == 2 else re.sub(f"[^{URL_CHAR}]+$", "", value)
+    validate(url)
+    caption = fields[1].strip() if len(fields) == 2 else ""
+    return url, caption or when.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def get(url, limit):
+    for _ in range(11):
+        parts = validate(url)
+        connection = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        conn = connection(parts.hostname, parts.port, timeout=DEADLINE)
+        try:
+            target = parts.path or "/"
+            if parts.query:
+                target += "?" + parts.query
+            headers = {"Accept": "image/*"}
+            if parts.username is not None:
+                credentials = unquote_to_bytes(parts.username) + b":" + unquote_to_bytes(parts.password or "")
+                headers["Authorization"] = "Basic " + b64encode(credentials).decode("ascii")
+            conn.request("GET", target, headers=headers)
+            response = conn.getresponse()
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.getheader("Location")
+                if not location or not re.fullmatch(f"[{URL_CHAR}]+", location):
+                    raise ValueError("Invalid snapshot redirect location")
+                if urlsplit(location).scheme:
+                    validate(location)
+                elif location.startswith("//"):
+                    validate(parts.scheme + ":" + location)
+                url = urljoin(url, location)
+                continue
+            if not 200 <= response.status < 300:
+                raise ValueError(f"HTTP {response.status} {response.reason}")
+            length = response.getheader("Content-Length")
+            if length is not None:
+                if not re.fullmatch(r"[0-9]+", length):
+                    raise ValueError("Invalid Content-Length")
+                if int(length) > limit:
+                    raise ValueError(f"Content-Length exceeds {limit} bytes")
+            body = bytearray()
+            while chunk := response.read(min(65536, limit + 1 - len(body))):
+                body.extend(chunk)
+                if len(body) > limit:
+                    raise ValueError(f"Snapshot body exceeds {limit} bytes")
+            if length is not None and len(body) != int(length):
+                raise ValueError("Incomplete snapshot body")
+            return body
+        finally:
+            conn.close()
+    raise ValueError("Too many snapshot redirects")
+
+
+def download(url, limit):
+    # Socket timeouts reset on progress and do not cover DNS. Kill and reap
+    # the network process even when libc or a trickling server never returns.
+    deadline = time.monotonic() + DEADLINE
+    with subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), str(limit)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        try:
+            data, error = process.communicate(url.encode("ascii"), timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise TimeoutError("Snapshot HTTP request exceeded 8 seconds") from None
+        if process.returncode:
+            raise ValueError(error.decode("utf-8", errors="replace").strip())
+    return data
+
+
+def load_snapshot(payload, when, limit):
+    from PIL import Image, ImageOps
+
+    url, caption = parse(payload, when)
+    data = download(url, limit)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(data)) as image:
+                if image.width * image.height > MAX_SNAPSHOT_PIXELS:
+                    raise ValueError(f"{image.width}x{image.height} exceeds the {MAX_SNAPSHOT_PIXELS:,}-pixel limit")
+                image.verify()
+        with Image.open(BytesIO(data)) as image:
+            photo = ImageOps.exif_transpose(image)
+            if "A" in photo.getbands() or "transparency" in photo.info:
+                rgba = photo.convert("RGBA")
+                photo = Image.new("RGB", rgba.size, "black")
+                photo.paste(rgba, mask=rgba.getchannel("A"))
+            if photo.mode != "RGB":
+                photo = photo.convert("RGB")
+            return photo, caption
+    except (OSError, ValueError, SyntaxError) as error:
+        raise ValueError(f"Invalid snapshot image: {error}") from error
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.buffer.write(get(sys.stdin.buffer.read().decode("ascii"), int(sys.argv[1])))
+    except Exception as error:
+        sys.stderr.buffer.write(f"{type(error).__name__}: {error}".encode("utf-8", errors="replace"))
+        sys.exit(1)

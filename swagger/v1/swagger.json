@@ -5349,6 +5349,10 @@
           },
           "isCoolingDown": {
             "type": "boolean"
+          },
+          "claimToken": {
+            "type": "string",
+            "description": "Current claim version for authorized review actions."
           }
         },
         "required": [
@@ -17939,6 +17943,98 @@
         }
       }
     },
+    "/slack/commands/volunteer": {
+      "post": {
+        "summary": "Queue a volunteer slash command",
+        "servers": [
+          {
+            "url": "/"
+          }
+        ],
+        "tags": [
+          "SlackCommands"
+        ],
+        "operationId": "slackVolunteerCommand",
+        "parameters": [
+          {
+            "name": "X-Slack-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Slack-Request-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Command queued with an ephemeral acknowledgement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "text",
+                    "response_type"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "response_type": {
+                      "type": "string",
+                      "enum": [
+                        "ephemeral"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "text",
+                  "response_url"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "release <task#> <reason> releases the member's own unfinished claim. Eligible reviewers can verify, release or reject a pending claim."
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "response_url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "channel_id": {
+                    "type": "string"
+                  },
+                  "channel_name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/slack/commands/checkout": {
       "post": {
         "summary": "Handles the Slack checkout slash command",
@@ -18111,7 +18207,7 @@
           "SlackInteractions"
         ],
         "security": [],
-        "description": "Callbacks: checkout_modal accepts block_actions and view_submission; checkout_request_submit accepts legacy submissions; reservation_submit also accepts view_closed. Reservation block actions reservation_scope_changed, reservation_tools_changed, date, start_time and duration refresh the modal; tool choices, prerequisite warnings and duration options require checkouts valid through the computed reservation end. Checkout navigation calls views.update with the incoming view hash. Successful checkout submissions persist under the member/tool lock and enqueue request/cancellation announcements or approval invitations, DMs, success announcements and audit logging; request submissions also DM the linked requestor with the tool annotation or shop fallback; these Slack side effects, including volunteer-review and decision DMs, run in CheckoutNotificationJob outside the acknowledgement path. Submissions also enqueue replacement-first ephemeral outcome delivery and return response_action clear, even if enqueueing fails. The outcome job falls back to the submitting Slack user DM on replacement failure. Rejected submissions return response_action update with an explanatory modal, or errors keyed by input block ID. Checkout private_metadata is a signed, expiring contract containing member_id, optional shop_id, response_url, slack_user_id, step and optional record_id. Every transition reloads and authorizes these IDs. Display text is never an identifier. Checkout action IDs: checkout_menu_select, checkout_shop_select, checkout_tool_select, checkout_request_select, checkout_checkout_select, checkout_edit_note, checkout_cancel_request, checkout_approve_request, checkout_decline_request, checkout_approve_volunteer, checkout_decline_volunteer, checkout_back. Note input block/action ID: checkout_note. Declining a request requires a reason (at most 255 characters) in the required input with block/action ID checkout_reason; a missing or overlong reason returns errors keyed by checkout_reason, and a successful decline DMs the requester.",
+        "description": "The volunteer_review_open message button opens an authorized claim review. volunteer_claim_decision submissions use signed private_metadata and require a reason for release or rejection. Callbacks: checkout_modal accepts block_actions and view_submission; checkout_request_submit accepts legacy submissions; reservation_submit also accepts view_closed. Reservation block actions reservation_scope_changed, reservation_tools_changed, date, start_time and duration refresh the modal; tool choices, prerequisite warnings and duration options require checkouts valid through the computed reservation end. Checkout navigation calls views.update with the incoming view hash. Successful checkout submissions persist under the member/tool lock and enqueue request/cancellation announcements or approval invitations, DMs, success announcements and audit logging; request submissions also DM the linked requestor with the tool annotation or shop fallback; these Slack side effects, including volunteer-review and decision DMs, run in CheckoutNotificationJob outside the acknowledgement path. Submissions also enqueue replacement-first ephemeral outcome delivery and return response_action clear, even if enqueueing fails. The outcome job falls back to the submitting Slack user DM on replacement failure. Rejected submissions return response_action update with an explanatory modal, or errors keyed by input block ID. Checkout private_metadata is a signed, expiring contract containing member_id, optional shop_id, response_url, slack_user_id, step and optional record_id. Every transition reloads and authorizes these IDs. Display text is never an identifier. Checkout action IDs: checkout_menu_select, checkout_shop_select, checkout_tool_select, checkout_request_select, checkout_checkout_select, checkout_edit_note, checkout_cancel_request, checkout_approve_request, checkout_decline_request, checkout_approve_volunteer, checkout_decline_volunteer, checkout_back. Note input block/action ID: checkout_note. Declining a request requires a reason (at most 255 characters) in the required input with block/action ID checkout_reason; a missing or overlong reason returns errors keyed by checkout_reason, and a successful decline DMs the requester.",
         "parameters": [
           {
             "name": "X-Slack-Signature",
@@ -18171,7 +18267,9 @@
                           "enum": [
                             "checkout_modal",
                             "checkout_request_submit",
-                            "reservation_submit"
+                            "reservation_submit",
+                            "volunteer_claim_decision",
+                            "volunteer_review_result"
                           ]
                         },
                         "private_metadata": {
@@ -21176,7 +21274,7 @@
             "description": "Unlinked task deleted"
           },
           "503": {
-            "description": "Slack reminder finalization unavailable; cancelled task retained for retry",
+            "description": "Slack reminder finalization unavailable; task retained for retry",
             "content": {
               "application/json": {
                 "schema": {
@@ -21372,6 +21470,9 @@
                 "properties": {
                   "reason": {
                     "type": "string"
+                  },
+                  "claim_token": {
+                    "type": "string"
                   }
                 }
               }
@@ -21393,7 +21494,7 @@
       ],
       "post": {
         "summary": "Apply authorized volunteer task lifecycle action",
-        "description": "Release an active claim or reopen a verified one-time task for reuse while preserving the awarded credit.",
+        "description": "Release an active or pending claim, or reopen a verified one-time task for reuse while preserving the awarded credit.",
         "tags": [
           "Volunteer"
         ],
@@ -21422,6 +21523,9 @@
                 "type": "object",
                 "properties": {
                   "reason": {
+                    "type": "string"
+                  },
+                  "claim_token": {
                     "type": "string"
                   }
                 }
@@ -21474,6 +21578,9 @@
                 "properties": {
                   "reason": {
                     "type": "string"
+                  },
+                  "claim_token": {
+                    "type": "string"
                   }
                 }
               }
@@ -21524,6 +21631,164 @@
                 "properties": {
                   "reason": {
                     "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/volunteer/task_reviews": {
+      "get": {
+        "summary": "List pending volunteer claims the signed-in member can review",
+        "tags": [
+          "Volunteer"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reviewable claims, excluding the viewer’s own work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "number",
+                      "title",
+                      "claimant",
+                      "claimToken"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "number": {
+                        "type": "integer"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "shop": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "tools": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "credits": {
+                        "type": "number"
+                      },
+                      "claimant": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "claimedAt": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "submittedAt": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "claimToken": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required"
+          }
+        }
+      }
+    },
+    "/volunteer/task_reviews/{id}/decision": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Decide a specific pending volunteer claim",
+        "tags": [
+          "Volunteer"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Decision saved"
+          },
+          "403": {
+            "description": "Viewer lacks permission for this claim"
+          },
+          "422": {
+            "description": "Claim changed or decision is invalid"
+          },
+          "404": {
+            "description": "Task does not exist"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "decision",
+                  "claim_token"
+                ],
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "verify",
+                      "release",
+                      "reject"
+                    ]
+                  },
+                  "claim_token": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Required for release and rejection."
                   }
                 }
               }

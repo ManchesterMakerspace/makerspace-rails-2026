@@ -76,10 +76,17 @@ For a rejected floorplan message, stderr shows the original topic, the payload
 with binary bytes and line breaks escaped, and the reason. For **no matching
 shop name or alias**, check the topic against the SVG workshop names. For
 **unparsable payload**, check the sensor value against the table above.
-On `/stats.html`, **Recent Unparsed messages** shows the six latest rejected floorplan or Mongo
+On `/stats.html`, **Recent Unparsed messages** shows the six latest rejected floorplan, snapshot or Mongo
 change-topic messages, newest receipt first. Repeated deliveries of the same exact topic and full
-payload update the existing row's time. Use the receipt time, exact topic and 24-byte payload preview to identify
-the sender. A replay skipped before body parsing receives the usual replay handling.
+payload update the existing row's time. Floorplan and Mongo rows show a 24-byte payload preview. Snapshot failures keep the full payload and error. A replay skipped before body parsing receives the usual replay handling.
+
+### Camera snapshot messages
+
+Set `SNAPSHOT_TOPIC=camera/snapshots` to subscribe to `camera/snapshots/#` and `/camera/snapshots/#` at QoS 2. The floorplan filter rules apply. Blank or unset disables this input. Live and retained deliveries use the actual topic. A case-insensitive `test` suffix skips snapshot processing. An overlapping subscription still handles the message normally.
+
+Publish an HTTP(S) URL, optionally followed by a literal comma or space and a timestamp. For example, send `https://camera.example.org/entry.jpg,2026-12-07 12:45 EST`. The first delimiter ends the URL. Its trimmed remainder is the caption. Without a delimiter, trailing characters illegal in URLs are removed. A missing caption uses the local Eastern receipt date and time.
+
+The kiosk accepts one download or pending image at a time. The eight-second HTTP deadline includes DNS, redirects, headers and body. The default `SNAPSHOT_MAX_BYTES=1048576` permits an exact fit. The image must also fit a fixed 2,073,600-pixel budget (width × height), checked from its header before decoding. Oversized responses, invalid redirects, HTTP errors and image decoding failures appear with the full original payload and error in **Recent Unparsed messages**. Anyone with access to the kiosk's LAN statistics page can read failed URLs, including query strings and any embedded credentials. Busy deliveries, test topics and timeouts waiting for a QR are ordinary discards.
 
 | Publisher | Topic or subscription filter | What WelcomePi does |
 | --- | --- | --- |

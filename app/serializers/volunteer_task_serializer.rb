@@ -26,6 +26,10 @@ class VolunteerTaskSerializer < ActiveModel::Serializer
              :created_at,
              :updated_at
 
+  attribute :claim_token, if: -> { object.claimed_by_id.present? && VolunteerClaimReview.authorized?(scope, object) } do
+    VolunteerClaimReview.token(object)
+  end
+
   attribute :shop_name do
     visibility.shop&.name
   rescue

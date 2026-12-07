@@ -70,7 +70,7 @@ class Admin::VolunteerTasksController < AdminOrRmController
         render json: { error: 'Cannot approve credit for a member who is not an active member' }, status: :forbidden and return
       end
     end
-    @task.complete!(current_member)
+    VolunteerClaimReview.decide!(@task, current_member, 'verify', expected: params[:claim_token] || VolunteerClaimReview.token(@task))
     render json: @task, serializer: VolunteerTaskSerializer, adapter: :attributes, scope: current_member
   rescue Error::Forbidden
     render json: { error: 'You cannot verify your own task completion' }, status: :forbidden
@@ -79,7 +79,7 @@ class Admin::VolunteerTasksController < AdminOrRmController
   # POST /api/admin/volunteer_tasks/:id/release
   def release
     raise ::Error::UnprocessableEntity.new('A reason is required') unless params[:reason].present?
-    @task.release!(current_member, params[:reason])
+    VolunteerClaimReview.decide!(@task, current_member, 'release', reason: params[:reason], expected: params[:claim_token] || VolunteerClaimReview.token(@task))
     render json: @task, serializer: VolunteerTaskSerializer, adapter: :attributes, scope: current_member
   rescue Error::Forbidden
     render json: { error: 'You cannot release your own claimed task' }, status: :forbidden
@@ -88,7 +88,7 @@ class Admin::VolunteerTasksController < AdminOrRmController
   # POST /api/admin/volunteer_tasks/:id/reject_pending
   def reject_pending
     raise ::Error::UnprocessableEntity.new('A reason is required') unless params[:reason].present?
-    @task.reject_pending!(current_member, params[:reason])
+    VolunteerClaimReview.decide!(@task, current_member, 'reject', reason: params[:reason], expected: params[:claim_token] || VolunteerClaimReview.token(@task))
     render json: @task, serializer: VolunteerTaskSerializer, adapter: :attributes, scope: current_member
   rescue Error::Forbidden
     render json: { error: 'Only pending tasks in your scope can be rejected' }, status: :forbidden
@@ -128,6 +128,9 @@ class Admin::VolunteerTasksController < AdminOrRmController
   end
 
   def authorize_current_task_shop!
+    return if %w[complete release reject_pending].include?(action_name) && @task.status == 'pending' &&
+      VolunteerClaimReview.authorized?(current_member, @task)
+
     authorize_shop_assignment!(@task.shop_id)
   end
 

@@ -6,7 +6,7 @@ import logging
 
 from PIL import Image
 
-from .render import VARIANT_COUNT, lamp_strip, render
+from .render import VARIANT_COUNT, lamp_strip, render, snapshot_tile
 from .state import EASTERN, Screen
 
 
@@ -23,13 +23,17 @@ class DisplayedBoard:
     reusable_image: Image.Image | None
 
 
-def encode_board(now, rows, page, variant, insets, stroke, image, page_count, lamps=None):
+def encode_board(now, rows, page, variant, insets, stroke, image, page_count, lamps=None, snapshot=None):
     if image is None:
         # A fresh board-only screen is independent of the live member/card session.
         board = Screen(0)
         strip = lamp_strip(FULL_HD, board, variant, False, insets, lamps)
+        bounds = []
         image, page_count = render(FULL_HD, board, now, rows, page, variant=variant,
-                                   insets=insets, stroke=stroke, strip=strip)
+                                   insets=insets, stroke=stroke, strip=strip, qr_bounds=bounds)
+        if snapshot and bounds:
+            x, y, side = bounds[0]
+            image.paste(snapshot_tile(side, snapshot), (x, y))
     with BytesIO() as stream:
         image.save(stream, "PNG", compress_level=1)
         return stream.getvalue(), page_count
@@ -46,12 +50,16 @@ class WebBoard:
         self.next_page = state.started + 8
         self.next_layout = state.started + settings.layout_interval_minutes * 60
         self.retry_at = 0
+        self.encoding_token = None
 
-    def update(self, at, now, rows, visible=None, lamps=None):
+    def update(self, at, now, rows, visible=None, lamps=None, *, snapshot=None, token=None):
         if self.future is not None and self.future.done():
             try:
                 png, self.page_count = self.future.result()
-                self.state.publish(png)
+                if self.encoding_token is None:
+                    self.state.publish(png)
+                else:
+                    self.state.publish_snapshot(self.encoding_token, png)
             except Exception as error:
                 LOG.warning("Public board image unavailable (%s). Retrying in five seconds.", type(error).__name__)
                 self.selection, self.retry_at = None, at + 5
@@ -75,12 +83,13 @@ class WebBoard:
 
         # rows is replaced, never mutated, when public data changes. Physical
         # dimming and transient HDMI failures do not invalidate a good PNG.
-        selection = (now.astimezone(EASTERN).date(), rows, self.page, self.variant, insets, lamps)
+        selection = (now.astimezone(EASTERN).date(), rows, self.page, self.variant, insets, lamps, token)
         if selection != self.selection:
             self.selection = selection
             self.pending = (now, rows, self.page, self.variant, insets, self.settings.font_stroke,
-                            image, page_count, lamps)
+                            image, page_count, lamps, snapshot)
         if self.pending is not None and self.future is None and at >= self.retry_at:
+            self.encoding_token = token
             self.future = self.worker.submit(encode_board, *self.pending)
             self.pending = None
 

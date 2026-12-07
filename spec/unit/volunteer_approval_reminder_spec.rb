@@ -3,6 +3,7 @@
 require 'active_support/all'
 require 'bson'
 require_relative '../spec_helper'
+require_relative '../../app/services/volunteer_claim_review'
 require_relative '../../app/services/service/volunteer_approval_reminder'
 
 RSpec.describe Service::VolunteerApprovalReminder do
@@ -20,7 +21,7 @@ RSpec.describe Service::VolunteerApprovalReminder do
   before do
     @raw_notification_updates = []
     record_class = Class.new do
-      attr_accessor :id, :status, :title, :display_number, :claimed_by, :completed_at,
+      attr_accessor :id, :status, :title, :display_number, :claimed_by, :claimed_by_id, :claimed_at, :completed_at,
         :event_date, :attendee_count, :approval_notification, :approval_notification_history
 
       def self.records
@@ -84,8 +85,8 @@ RSpec.describe Service::VolunteerApprovalReminder do
     stub_const('Service::SlackConnector', Module.new do
       def self.admin_channel; end
       def self.message_destination_mode; end
-      def self.send_slack_message(_text, _channel); end
-      def self.update_slack_message(_channel, _ts, _text, resolved_channel: false); end
+      def self.send_slack_message(_text, _channel, **options); end
+      def self.update_slack_message(_channel, _ts, _text, resolved_channel: false, **options); end
       def self.delete_slack_message(_channel, _ts, resolved_channel: false); end
     end)
     stub_const('Service::ErrorReporter', Module.new do
@@ -169,7 +170,7 @@ RSpec.describe Service::VolunteerApprovalReminder do
 
     post_reminder(at: now + 1.second)
     expect(Service::SlackConnector).to have_received(:send_slack_message)
-      .with(a_string_including('5 days'), 'administrators').once
+      .with(a_string_including('5 days'), 'administrators', blocks: kind_of(Array)).once
   end
 
   it 'saves the returned channel and timestamp on the submitted task' do
@@ -177,7 +178,7 @@ RSpec.describe Service::VolunteerApprovalReminder do
     expect(receipt).to include('ts' => '123.456', 'channel' => 'CADMIN', 'started_at' => task.completed_at)
     expect(Service::SlackConnector).to have_received(:send_slack_message).with(
       a_string_including('#17', '6 days', 'volunteer approver', 'Clean &lt;shop&gt;',
-        'Pat &lt;Member&gt; &amp; Friends'), 'administrators')
+        'Pat &lt;Member&gt; &amp; Friends'), 'administrators', blocks: kind_of(Array))
   end
 
   it 'does not remind about work still claimed or a submission without a completion date' do
@@ -218,7 +219,7 @@ RSpec.describe Service::VolunteerApprovalReminder do
     post_reminder(at: now + 3.days)
     expect(Service::SlackConnector).to have_received(:send_slack_message).once
     expect(Service::SlackConnector).to have_received(:update_slack_message)
-      .with('CADMIN', '123.456', a_string_including('9 days'), resolved_channel: true).once
+      .with('CADMIN', '123.456', a_string_including('9 days'), resolved_channel: true, blocks: kind_of(Array)).once
   end
 
   it 'refreshes the current event roster while keeping the same notification timestamp' do
@@ -704,13 +705,13 @@ RSpec.describe Service::VolunteerApprovalReminder do
     expect(task.approval_notification).to eq(saved)
     expect(Service::SlackConnector).not_to have_received(:delete_slack_message)
     expect(Service::SlackConnector).to have_received(:update_slack_message).with(
-      'CADMIN', '123.456', a_string_including('Unknown member', '6 days'), resolved_channel: true
+      'CADMIN', '123.456', a_string_including('Unknown member', '6 days'), resolved_channel: true, blocks: kind_of(Array)
     ).once
     expect(Service::ErrorReporter).not_to have_received(:notify)
     allow(task).to receive(:claimed_by).and_return(claimant)
     post_reminder(at: now + 1.day)
     expect(Service::SlackConnector).to have_received(:update_slack_message).with(
-      'CADMIN', '123.456', a_string_including('7 days'), resolved_channel: true
+      'CADMIN', '123.456', a_string_including('7 days'), resolved_channel: true, blocks: kind_of(Array)
     ).once
     expect(Service::SlackConnector).to have_received(:send_slack_message).once
   end

@@ -69,6 +69,8 @@ class WebState:
         self.subscription = "Awaiting subscriptions"
         self.checkins = {}
         self.history_status = "Loading startup history"
+        self.snapshot_id = self.snapshot_png = None
+        self.snapshot_until = 0
         self.png = None
         self.published_at = None
 
@@ -86,16 +88,19 @@ class WebState:
             else:
                 self.subscription = "Subscribed" if connected else "Disconnected"
 
-    def unparsed(self, message, payload):
+    def unparsed(self, message, payload, error=None):
         # Mongo parsing runs on the broker thread; floorplan parsing can finish later.
         key = (message.topic, sha256(payload).digest())
         with self.lock:
             previous = self.unparsed_messages.get(key)
-            if previous is not None and previous.order >= message.order:
-                return
-            self.unparsed_messages[key] = message
+            if previous is not None:
+                old, detail, _ = previous
+                if old.order > message.order or (old.order == message.order and (detail or not error)):
+                    return
+            displayed = payload.decode("utf-8", errors="backslashreplace") if error else message.payload
+            self.unparsed_messages[key] = (message, error, displayed)
             if len(self.unparsed_messages) > 6:
-                oldest = min(self.unparsed_messages, key=lambda k: self.unparsed_messages[k].order)
+                oldest = min(self.unparsed_messages, key=lambda k: self.unparsed_messages[k][0].order)
                 del self.unparsed_messages[oldest]
 
     def checkin(self, source, when):
@@ -119,8 +124,22 @@ class WebState:
         with self.lock:
             self.floorplan = received, lamps
 
+    def select_snapshot(self, token, until):
+        with self.lock:
+            if token is not self.snapshot_id:
+                self.snapshot_png = None
+            self.snapshot_id, self.snapshot_until = token, until
+
+    def publish_snapshot(self, token, png):
+        with self.lock:
+            if token is self.snapshot_id and self.clock() < self.snapshot_until:
+                self.snapshot_png = png
+                self.published_at = self.clock()
+
     def image(self):
         with self.lock:
+            if self.snapshot_png and self.clock() < self.snapshot_until:
+                return self.snapshot_png
             return self.png
 
     def stats_html(self):
@@ -129,9 +148,9 @@ class WebState:
             checkins = dict(self.checkins)
             mqtt, subscription = self.last_message, self.subscription
             floorplan, lamps = self.floorplan
-            failures = sorted(self.unparsed_messages.values(), key=lambda msg: msg.order, reverse=True)
+            failures = sorted(self.unparsed_messages.values(), key=lambda entry: entry[0].order, reverse=True)
             history_status = self.history_status
-            image_at, size = self.published_at, len(self.png or b"")
+            image_at, size = self.published_at, len((self.snapshot_png if self.clock() < self.snapshot_until else None) or self.png or b"")
         at, now = self.clock(), self.wall()
 
         def event(source, missing):
@@ -163,18 +182,19 @@ class WebState:
             f'<td>{escape(latest.payload) if latest else ""}</td><td>{escape(latest.topic) if latest else ""}</td></tr>'
             for name, color, opacity, latest in lamps)
         unparsed = "".join(f'<tr><th scope="row">{escape(msg.topic)}</th><td>{timestamp(msg.when)}</td>'
-                           f'<td>{escape(msg.payload)}</td></tr>' for msg in failures)
+                           f'<td>{escape(displayed)}</td><td>{escape(error or "")}</td></tr>' for msg, error, displayed in failures)
         receipts = "".join(row(topic, receipt.describe(at)) for topic, receipt in sorted(topics.items()))
         return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WelcomePi statistics</title><style>
 body {{ font: 1rem system-ui, sans-serif; margin: 1rem; }} table {{ border-collapse: collapse; }}
 th, td {{ text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #ccc; overflow-wrap: anywhere; }}
+table.failures td {{ white-space: pre-wrap; }}
 </style></head><body><h1>WelcomePi statistics</h1><table>{details}</table>
 <h2>Workshop occupancy</h2><table><tr><th>Shop</th><th>Background color</th><th>Opacity</th><th>Last seen</th>
 <th>Most recent payload</th><th>Most recent topic</th></tr>{workshops}</table>
-<h2>Recent Unparsed messages</h2><table><tr><th>Topic</th><th>Received</th><th>Payload</th></tr>
-{unparsed or '<tr><td colspan="3">None received since startup</td></tr>'}</table>
+<h2>Recent Unparsed messages</h2><table class="failures"><tr><th>Topic</th><th>Received</th><th>Payload</th><th>Error</th></tr>
+{unparsed or '<tr><td colspan="4">None received since startup</td></tr>'}</table>
 <h2>Mongo topics received</h2><table><tr><th>Topic</th><th>Last received</th></tr>
 {receipts or '<tr><td colspan="2">None received since startup</td></tr>'}</table></body></html>""".encode("utf-8")
 

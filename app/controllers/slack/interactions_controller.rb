@@ -5,6 +5,10 @@ class Slack::InteractionsController < ApplicationController
   def create
     slack_request = nil
     payload = JSON.parse(params[:payload].to_s)
+    if (payload['type'] == 'block_actions' && Array(payload['actions']).any? { |action| action['action_id'] == 'volunteer_review_open' }) ||
+        (payload['type'] == 'view_submission' && payload.dig('view', 'callback_id') == SlackVolunteerReview::CALLBACK)
+      return render json: SlackVolunteerReview.interact(payload)
+    end
     if payload['action_id'].to_s.start_with?('fix_') || payload.dig('view', 'callback_id').to_s.start_with?('fix_') || Array(payload['actions']).any? { |a| a['action_id'].to_s.start_with?('fix_') }
       return render json: FixSlack.interaction(payload)
     end

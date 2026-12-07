@@ -6,7 +6,7 @@ from datetime import datetime
 import logging
 from queue import Empty, Queue
 from subprocess import SubprocessError
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 from xml.etree.ElementTree import ParseError
 
@@ -21,7 +21,8 @@ from .logs import driver_detail
 from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
-from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render, scan_reminder
+from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
+from .snapshot import load_snapshot
 from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
 from .web import WebState, serve
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
@@ -48,6 +49,11 @@ class Kiosk:
         self.stats = WebState(clock, wall)
         self.web_board = WebBoard(self.stats, settings)
         self.events = Queue()
+        self.snapshot_slot = Lock()
+        self.snapshot_work = ThreadPoolExecutor(1, "camera-snapshot")
+        self.pending_photo = self.active_photo = self.public_photo_token = None
+        self.pending_until = self.active_until = 0
+        self.photo_dirty = False
         self.work = ThreadPoolExecutor(3, "agenda")
         self.identity_work = ThreadPoolExecutor(2, "directory")
         self.jobs = {}
@@ -115,7 +121,33 @@ class Kiosk:
                 self.strip_dirty = True
 
     def emit(self, *event):
+        if event[0] == "camera_snapshot":
+            if self.snapshot_slot.acquire(blocking=False):
+                try:
+                    self.snapshot_work.submit(self.fetch_photo, *event[1:])
+                except RuntimeError:  # Broker shutdown can overlap executor shutdown.
+                    self.snapshot_slot.release()
+            return
         self.events.put(event)
+
+    def fetch_photo(self, message, payload):
+        try:
+            photo = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes)
+        except Exception as error:
+            self.stats.unparsed(message, payload, str(error) or type(error).__name__)
+            self.snapshot_slot.release()
+        else:
+            self.emit("photo_ready", photo, self.clock() + 30)
+
+    def expire_photos(self, at):
+        if self.pending_photo is not None and at >= self.pending_until:
+            self.pending_photo = None
+            self.snapshot_slot.release()
+        if self.active_photo is not None and at >= self.active_until:
+            self.active_photo = self.public_photo_token = None
+            self.stats.select_snapshot(None, 0)
+            if self.screen.page in ("board", "agenda") and not self.display.lost_signal:
+                self.photo_dirty = True
 
     def submit(self, name, tag, function, *args, identity=False):
         key = (name, tag)
@@ -432,7 +464,11 @@ class Kiosk:
 
     def handle(self, event):
         kind, *args = event
-        if kind == "scan":
+        if kind == "photo_ready":
+            self.pending_photo, self.pending_until = args
+            if self.screen.page in ("board", "agenda") and not self.display.lost_signal:
+                self.photo_dirty = True
+        elif kind == "scan":
             self.scan(*args)
         elif kind == "local_card":
             uid, at, source, request = args
@@ -546,6 +582,19 @@ class Kiosk:
             self.submit("information_layout", tag, information_pages, rows, size, width, capacity)
         return self.data.get("layout_pages")
 
+    def composite_photo(self, frame, bounds):
+        x, y, side = bounds
+        self.expire_photos(self.clock())
+        while (photo := self.pending_photo or self.active_photo) is not None:
+            tile = snapshot_tile(side, photo, self.dimmed)
+            # Resizing on a Pi Zero can cross a deadline. Keep the QR intact
+            # until the tile is ready, and fall back to any still-active photo.
+            self.expire_photos(self.clock())
+            if photo is self.pending_photo or photo is self.active_photo:
+                frame.paste(tile, (x, y))
+                return photo
+        return None
+
     def paint(self, at, now):
         show_reminder = self.reminder_requested and self.screen.page == "board"
         self.reminder_requested = False
@@ -566,10 +615,10 @@ class Kiosk:
                         self.screen.greeting = False
                         self.dirty = True
                 self.update_appearance(at)
-            if not output or not (self.dirty or self.strip_dirty or show_reminder):
+            if not output or not (self.dirty or self.strip_dirty or self.photo_dirty or show_reminder):
                 return
             strip = lamp_strip(output.size, self.screen, self.variant, self.dimmed, self.settings.insets, self.lamps)
-            if not self.dirty and not show_reminder:
+            if not (self.dirty or self.photo_dirty or show_reminder):
                 if strip:
                     if self.visible_reminder:
                         panel, (x, y) = self.visible_reminder
@@ -578,6 +627,8 @@ class Kiosk:
                     output.present_strip(*strip)
                 self.strip_dirty = False
                 return
+            # A snapshot-only repaint preserves an existing scan prompt.
+            panel = self.visible_reminder if not self.dirty else None
             self.visible_reminder = None
             if standby:
                 output.standby()
@@ -587,22 +638,40 @@ class Kiosk:
                 previous_count = self.page_count
                 board = self.screen.page == "board" and not self.screen.greeting
                 data = self.board_data if board else self.data
+                bounds = []
                 image, self.page_count = render(output.size, self.screen, now, data, self.page,
                                                 variant=self.variant, dimmed=self.dimmed,
                                                 insets=self.settings.insets, stroke=self.settings.font_stroke,
-                                                information_layout=self.information_layout, strip=strip)
-                if board and not self.dimmed and output.size == FULL_HD:
-                    reusable_board = image
+                                                information_layout=self.information_layout, strip=strip, qr_bounds=bounds)
                 if show_reminder:
                     panel = scan_reminder(output.size, self.settings.insets, self.settings.font_stroke)
+                qr_visible = bool(bounds) and not self.display.lost_signal
+                if qr_visible and panel:
+                    qr_x, qr_y, side = bounds[0]
+                    prompt, (x, y) = panel
+                    qr_visible = (x >= qr_x + side or x + prompt.width <= qr_x or
+                                  y >= qr_y + side or y + prompt.height <= qr_y)
+                photo = self.composite_photo(image, bounds[0]) if qr_visible else None
+                if board and not self.dimmed and output.size == FULL_HD and (photo or not self.public_photo_token):
+                    reusable_board = image
+                if panel:
                     if reusable_board is not None:
                         image = image.copy()
                     image.paste(*panel)
-                    output.present(image)
-                    self.visible_reminder = panel
+                output.present(image)
+                self.visible_reminder = panel
+                if show_reminder:
                     self.last_reminder_activity = self.clock()
-                else:
-                    output.present(image)
+                if photo is not None:
+                    if photo is self.pending_photo:
+                        self.active_photo, self.pending_photo = photo, None
+                        self.active_until = self.clock() + 30
+                        self.snapshot_slot.release()
+                        self.public_photo_token = None
+                        self.stats.select_snapshot(None, 0)
+                    if board and self.public_photo_token is None:
+                        self.public_photo_token = object()
+                        self.stats.select_snapshot(self.public_photo_token, self.active_until)
                 if self.screen.info_uid is not None and previous_count == 1 and self.page_count > 1:
                     self.next_page = at + 8  # Give the first populated page its full reading time.
                 if self.screen.page == "welcome" or self.screen.greeting:
@@ -613,7 +682,7 @@ class Kiosk:
                         self.screen.dated_welcome_presented = True
                 if self.greeting_started is not None and self.screen.page in ("agenda", "welcome"):
                     LOG.info("Welcome frame submitted in %.0f ms", (self.clock() - self.greeting_started) * 1000)
-            self.dirty = False
+            self.dirty = self.photo_dirty = False
             self.strip_dirty = False
             self.retry_paint_at = 0
             self.greeting_started = None
@@ -627,6 +696,7 @@ class Kiosk:
 
     def tick(self):
         at, now = self.clock(), self.wall()
+        self.expire_photos(at)
         if at >= self.next_decay:
             self.next_decay = at + self.settings.floorplan_decay_interval_seconds
             if self.occupancy.decay(at):
@@ -662,7 +732,9 @@ class Kiosk:
         visible = None
         if self.screen.page == "board" and self.display.output and not self.dirty and not self.display.lost_signal:
             visible = DisplayedBoard(self.page, self.variant, self.display.output.size, self.page_count, image)
-        self.web_board.update(at, now, self.board_data, visible, self.lamps)
+        self.web_board.update(at, now, self.board_data, visible, self.lamps,
+                              snapshot=self.active_photo if self.public_photo_token else None,
+                              token=self.public_photo_token)
         for uid in self.uids_after_paint:
             if uid in self.waiting:
                 self.resolve(uid)
@@ -693,6 +765,7 @@ class Kiosk:
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")
         self.work.shutdown(wait=False, cancel_futures=True)
         self.identity_work.shutdown(wait=False, cancel_futures=True)
+        self.snapshot_work.shutdown(wait=True, cancel_futures=True)
         self.web_board.close()
         if self.display.output:
             try:

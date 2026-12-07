@@ -211,6 +211,9 @@ Rails.application.routes.draw do
         end
       end
 
+      get '/volunteer/task_reviews', to: 'volunteer_task_reviews#index'
+      post '/volunteer/task_reviews/:id/decision', to: 'volunteer_task_reviews#decision'
+
       # Volunteer — member self-service
       get    '/volunteer/credits',            to: 'volunteer#credits'
       get    '/volunteer/summary',            to: 'volunteer#summary'

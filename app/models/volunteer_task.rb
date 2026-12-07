@@ -51,6 +51,7 @@ class VolunteerTask
   field :rejection_reason, type: String,           default: nil
   field :approval_notification, type: Hash, default: {}
   field :approval_notification_history, type: Array, default: []
+  field :claimant_reminders, type: Array, default: []
   field :approver_notifications, type: Hash, default: {}
 
   SINGLE_USE_STATUSES = %w[available claimed pending completed cancelled denied].freeze
@@ -80,10 +81,11 @@ class VolunteerTask
   validate :prerequisites_belong_to_shop
 
   before_create :assign_task_number
-  before_destroy :retire_approval_reminders_before_destruction
+  around_destroy :retire_reminders_before_destruction, if: -> { persisted? && ticket_id.blank? }
 
   index({ status: 1 })
   index({ status: 1, completed_at: 1 })
+  index({ status: 1, claimed_at: 1 })
   index({ claimed_by_id: 1 })
   index({ parent_task_id: 1 })
   index({ shop_id: 1 })
@@ -336,28 +338,35 @@ class VolunteerTask
   end
 
   # Release a one-time task for another claim, or deny an active child claim.
-  def release!(admin, reason, notify: true)
+  def release!(admin, reason, notify: true, self_release: false, pending_review: false)
     reload
-    raise Error::Forbidden.new unless releasable?
-    raise Error::Forbidden.new if admin.id == claimed_by_id
+    raise Error::Forbidden.new unless releasable? || (pending_review && status == 'pending')
+    raise Error::Forbidden.new if admin.id == claimed_by_id && !(self_release && status == 'claimed')
 
     former_claimant_id = claimed_by_id
 
-    if child_task?
-      update!(status: 'denied', rejection_reason: reason)
+    attributes = { status: child_task? ? 'denied' : 'available', rejection_reason: reason }
+    attributes.merge!(claimed_by_id: nil, claimed_at: nil, completed_at: nil, verified_by_id: nil) unless child_task?
+    notification = status == 'pending' ? Service::VolunteerApprovalReminder.outcome_attributes(
+      self, outcome: "Released by #{admin.fullname}"
+    ).fetch(:approval_notification, {}) : {}
+    parent = parent_task if child_task?
+    if parent&.status == 'recurring'
+      VolunteerTask.with_session do |session|
+        session.with_transaction do
+          reload
+          latest = VolunteerTask.where(parent_task_id: parent.id).order_by(claimed_at: :desc, id: :desc).only(:id).first
+          Service::VolunteerApprovalReminder.transition_with_outcome!(self, attributes, notification: notification)
+          parent.set(next_available: nil, claimed_at: nil) if latest&.id == id
+        end
+      end
     else
-      update!(
-        status:           'available',
-        claimed_by_id:    nil,
-        claimed_at:       nil,
-        completed_at:     nil,
-        verified_by_id:   nil,
-        rejection_reason: reason
-      )
+      Service::VolunteerApprovalReminder.transition_with_outcome!(self, attributes, notification: notification)
     end
 
     if notify
-      notify_member_task_released(former_claimant_id, reason)
+      Service::VolunteerApprovalReminder.sync_closed!(self) if notification.present?
+      notify_member_task_released(former_claimant_id, reason) unless self_release
       enqueue_volunteer_canvas_sync
     end
   end
@@ -447,10 +456,9 @@ class VolunteerTask
     self.credit_value = credit_value.ceil(1) if credit_value&.finite?
   end
 
-  def retire_approval_reminders_before_destruction
-    return unless persisted? && ticket_id.blank?
-
+  def retire_reminders_before_destruction(&destroy)
     Service::VolunteerApprovalReminder.prepare_task_destruction!(self)
+    VolunteerClaimReminder.with_task_destruction(self, &destroy)
   end
 
   # Build and save a child task document for multi-use claim patterns.
@@ -543,8 +551,8 @@ class VolunteerTask
     return unless slack_user
 
     ::Service::SlackConnector.send_slack_message(
-      "ℹ️ Your claim on *#{effective_title}* (#{display_number}) has been released by an admin. " \
-      "Reason: #{reason}. The task is now available for others to claim.",
+      "ℹ️ Your claim on *#{effective_title}* (#{display_number}) has been released. " \
+      "Reason: #{reason}.",
       slack_user.slack_id
     )
   rescue => e

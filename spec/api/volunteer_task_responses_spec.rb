@@ -111,13 +111,15 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
         if endpoint.end_with?('/reject_pending')
           description 'Authorized reviewers may reject their own pending submission with a reason. Self-verification remains forbidden.'
         elsif endpoint.end_with?('/release')
-          description 'Release an active claim or reopen a verified one-time task for reuse while preserving the awarded credit.'
+          description 'Release an active or pending claim, or reopen a verified one-time task for reuse while preserving the awarded credit.'
         end
         tags 'Volunteer'
         security [sessionAuth: []]
         consumes 'application/json'
         produces 'application/json'
-        parameter name: :body, in: :body, schema: { type: :object, properties: { reason: { type: :string } } }
+        fields = { reason: { type: :string } }
+        fields[:claim_token] = { type: :string } if endpoint.match?(%r{/admin/.+/(complete|reject_pending|release)$})
+        parameter name: :body, in: :body, schema: { type: :object, properties: fields }
         let(:body) { { reason: 'Unable to finish' } }
         # Generic tasks run on standalone MongoDB too; linked lifecycle behavior
         # is covered separately by transaction-tagged service specs.
@@ -161,9 +163,20 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
       end
       response '204', 'Unlinked task deleted' do
         let(:ticket_id) { nil }
-        run_test! { expect(VolunteerTask.where(id: id)).not_to exist }
+        before do
+          task.set(status: 'claimed', claimed_at: 6.hours.ago, claimed_by_id: claimant.id)
+          SlackUser.create!(member: claimant, slack_id: 'UCLAIM')
+          allow(Service::SlackConnector).to receive(:send_slack_message).and_return('channel' => 'DCLAIM', 'ts' => '100.01')
+          allow(Service::SlackConnector).to receive(:update_slack_message)
+          VolunteerClaimReminder.run(task, Time.current)
+        end
+        run_test! do
+          expect(VolunteerTask.where(id: id)).not_to exist
+          expect(Service::SlackConnector).to have_received(:update_slack_message).with('DCLAIM', '100.01',
+            a_string_including('Cancelled.'), resolved_channel: true).once
+        end
       end
-      response '503', 'Slack reminder finalization unavailable; cancelled task retained for retry' do
+      response '503', 'Slack reminder finalization unavailable; task retained for retry' do
         schema type: :object, required: %w[status error message], properties: {
           status: { type: :integer, enum: [503] },
           error: { type: :string, enum: ['service_unavailable'] },
