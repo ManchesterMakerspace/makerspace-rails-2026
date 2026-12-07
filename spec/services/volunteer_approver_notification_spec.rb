@@ -93,7 +93,7 @@ RSpec.describe VolunteerApproverNotification do
 
     expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(
       a_string_including(claimant.fullname, claim.display_number,
-        "https://portal.example.org/volunteer?task=#{claim.id}"), 'UASSIGNED'
+        "https://portal.example.org/volunteer?task=#{claim.id}"), 'UASSIGNED', blocks: kind_of(Array)
     )
     receipts = task_receipts(claim)
     expect(receipts.keys).to eq([assigned.id.to_s])
@@ -114,7 +114,7 @@ RSpec.describe VolunteerApproverNotification do
 
     described_class.notify!(claim, now: now)
 
-    expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UELIGIBLE')
+    expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UELIGIBLE', any_args)
     expect(task_receipts(claim).keys).to eq([assigned.id.to_s])
   end
 
@@ -138,8 +138,8 @@ RSpec.describe VolunteerApproverNotification do
 
         2.times { described_class.notify!(claim, now: now) }
 
-        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UCHANGED')
-        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING')
+        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UCHANGED', any_args)
+        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING', any_args)
         receipts = receipts_for(claim)
         expect(receipts.fetch(assigned_id.to_s)['state']).to eq('failed')
         expect(receipts.fetch(remaining.id.to_s)['state']).to eq('sent')
@@ -148,9 +148,9 @@ RSpec.describe VolunteerApproverNotification do
         2.times { described_class.notify!(claim, now: now) }
 
         expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(
-          a_string_including("https://portal.example.org/volunteer?#{kind}=#{claim.id}"), 'UCHANGED'
+          a_string_including("https://portal.example.org/volunteer?#{kind}=#{claim.id}"), 'UCHANGED', any_args
         )
-        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING')
+        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING', any_args)
         expect(receipts_for(claim).fetch(assigned_id.to_s)).to include(
           'state' => 'sent', 'ts' => 'receipt-UCHANGED', 'channel' => 'D-UCHANGED'
         )
@@ -172,16 +172,16 @@ RSpec.describe VolunteerApproverNotification do
         end
         2.times { described_class.notify!(claim, now: now) }
 
-        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'URESTORED')
+        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'URESTORED', any_args)
         expect(receipts_for(claim).fetch(assigned.id.to_s)['state']).to eq('failed')
 
         claim.class.collection.find('_id' => claim.id).update_one('$set' => { 'shop_id' => shop.id })
         2.times { described_class.notify!(claim, now: now) }
 
         expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(
-          a_string_including("https://portal.example.org/volunteer?#{kind}=#{claim.id}"), 'URESTORED'
+          a_string_including("https://portal.example.org/volunteer?#{kind}=#{claim.id}"), 'URESTORED', any_args
         )
-        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'USUCCESS')
+        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'USUCCESS', any_args)
         expect(receipts_for(claim).fetch(assigned.id.to_s)).to include(
           'state' => 'sent', 'ts' => 'receipt-URESTORED', 'channel' => 'D-URESTORED'
         )
@@ -206,8 +206,8 @@ RSpec.describe VolunteerApproverNotification do
 
     described_class.notify!(claim, now: now)
 
-    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UDELETED')
-    expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING')
+    expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UDELETED', any_args)
+    expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING', any_args)
     receipts = task_receipts(claim)
     expect(receipts.fetch(assigned_id.to_s)['state']).to eq('obsolete')
     expect(receipts.fetch(remaining.id.to_s)['state']).to eq('sent')
@@ -238,8 +238,8 @@ RSpec.describe VolunteerApproverNotification do
 
           described_class.notify!(claim, now: now)
 
-          expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD')
-          expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING')
+          expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD', any_args)
+          expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UREMAINING', any_args)
           receipts = receipts_for(claim)
           expect(receipts.fetch(assigned.id.to_s)['state']).to eq('failed')
           expect(receipts.fetch(remaining.id.to_s)['state']).to eq('sent')
@@ -256,8 +256,8 @@ RSpec.describe VolunteerApproverNotification do
 
         2.times { described_class.notify!(claim, now: now) }
 
-        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD')
-        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UCURRENT')
+        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD', any_args)
+        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'UCURRENT', any_args)
         expect(receipts_for(claim).fetch(assigned.id.to_s)).to include(
           'state' => 'sent', 'ts' => 'receipt-UCURRENT', 'channel' => 'D-UCURRENT'
         )
@@ -275,8 +275,8 @@ RSpec.describe VolunteerApproverNotification do
         SlackUser.create!(member: assigned, slack_id: 'URELINKED', slack_email: assigned.email)
         2.times { described_class.notify!(claim, now: now) }
 
-        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD')
-        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'URELINKED')
+        expect(Service::SlackConnector).not_to have_received(:send_slack_message).with(anything, 'UOLD', any_args)
+        expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(anything, 'URELINKED', any_args)
         expect(receipts_for(claim).fetch(assigned.id.to_s)).to include(
           'state' => 'sent', 'ts' => 'receipt-URELINKED', 'channel' => 'D-URELINKED'
         )
@@ -299,7 +299,7 @@ RSpec.describe VolunteerApproverNotification do
     expect(task_receipts(claim).fetch(assigned.id.to_s)['state']).to eq('sent')
     expect(parent.reload.approver_notifications).to be_empty
     expect(Service::SlackConnector).to have_received(:send_slack_message).once.with(
-      a_string_including("https://portal.example.org/volunteer?task=#{claim.id}"), 'UCHILD'
+      a_string_including("https://portal.example.org/volunteer?task=#{claim.id}"), 'UCHILD', blocks: kind_of(Array)
     )
   end
 
@@ -447,7 +447,7 @@ RSpec.describe VolunteerApproverNotification do
     successful = reviewer(slack_id: 'USUCCESS')
     failed = reviewer(slack_id: 'UFAILURE')
     claim = task
-    allow(Service::SlackConnector).to receive(:send_slack_message).with(anything, 'UFAILURE')
+    allow(Service::SlackConnector).to receive(:send_slack_message).with(anything, 'UFAILURE', any_args)
       .and_raise(StandardError, 'Slack unavailable')
 
     expect { described_class.notify!(claim, now: now) }.not_to raise_error
@@ -455,12 +455,12 @@ RSpec.describe VolunteerApproverNotification do
     expect(receipts.fetch(successful.id.to_s)['state']).to eq('sent')
     expect(receipts.fetch(failed.id.to_s)['state']).to eq('failed')
 
-    allow(Service::SlackConnector).to receive(:send_slack_message).with(anything, 'UFAILURE')
+    allow(Service::SlackConnector).to receive(:send_slack_message).with(anything, 'UFAILURE', any_args)
       .and_return({ 'ts' => 'retry.ts', 'channel' => 'D-UFAILURE' })
     described_class.notify!(claim, now: now)
 
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'USUCCESS').once
-    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'UFAILURE').twice
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'USUCCESS', any_args).once
+    expect(Service::SlackConnector).to have_received(:send_slack_message).with(anything, 'UFAILURE', any_args).twice
     expect(task_receipts(claim).fetch(failed.id.to_s)).to include('state' => 'sent', 'ts' => 'retry.ts')
     expect(Service::ErrorReporter).to have_received(:notify).with(an_instance_of(StandardError))
   end

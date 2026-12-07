@@ -27,9 +27,10 @@ module FixTicketBounty
     enqueue_volunteer_canvas_sync(struck_task_id: id)
     result
   end
-  def release!(member, reason)
+  def release!(member, reason, **options)
     return super unless ticket_id
-    release_ticket_claim(member, reason, :notify_member_task_released) { super(member, reason, notify: false) }
+    notification = :notify_member_task_released unless options[:self_release]
+    release_ticket_claim(member, reason, notification) { super(member, reason, notify: false, **options) }
   end
   def reject_pending!(member, reason)
     return super unless ticket_id
@@ -65,7 +66,7 @@ module FixTicketBounty
     Service::VolunteerApprovalReminder.sync_closed!(self)
     FixTicketService.enqueue(ticket)
     enqueue_volunteer_canvas_sync
-    send(notification, former, reason)
+    send(notification, former, reason) if notification
     self
   end
 end

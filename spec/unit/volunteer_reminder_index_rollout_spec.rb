@@ -21,6 +21,8 @@ RSpec.describe 'volunteer reminder index rollout' do
   before do
     @collections = {}
     %w[
+      GoogleEvent EventbriteEvent EventbriteOrder EventbriteAttendee EventbriteTicketClass EventbriteWebhookDelivery
+      EventbriteSyncRun EventbriteSlackDelivery ReservationSlackAnnouncement Reservation
       Shortcode Shop Card Group Invoice Member RentalType SlackUser Tool
       FixTicket FixTicketEvent FixTicketReveal ToolGroup CheckoutApproverRequest
       VolunteerCredit VolunteerTask VolunteerEvent
@@ -41,8 +43,10 @@ RSpec.describe 'volunteer reminder index rollout' do
       allow(model).to receive(:create_indexes)
     end
 
+    allow(Reservation).to receive(:index_specifications).and_return([specification_class.new({ status: 1, end_at: 1, start_at: 1 }, {})])
     allow(VolunteerTask).to receive(:index_specifications).and_return([
       specification_class.new(task_key, {}),
+      specification_class.new({ status: 1, claimed_at: 1 }, {}),
       specification_class.new({ task_number: 1 }, { unique: true })
     ])
     allow(VolunteerEvent).to receive(:index_specifications).and_return([
@@ -76,8 +80,9 @@ RSpec.describe 'volunteer reminder index rollout' do
     expect(@collections['VolunteerEvent'].indexes).to have_received(:create_one).with(event_key, {}).once
     [VolunteerTask, VolunteerEvent].each do |model|
       expect(model).not_to have_received(:create_indexes)
-      expect(model.collection.indexes).to have_received(:create_one).once
     end
+    expect(VolunteerTask.collection.indexes).to have_received(:create_one).twice
+    expect(VolunteerEvent.collection.indexes).to have_received(:create_one).once
   end
 
   it 'fails deployment if a reminder index declaration is missing' do

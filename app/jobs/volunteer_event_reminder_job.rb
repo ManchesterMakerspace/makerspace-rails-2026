@@ -3,6 +3,15 @@ class VolunteerEventReminderJob < ApplicationJob
 
   def perform
     now = Time.current
+    VolunteerTask.where(status: 'claimed', :claimed_at.lt => now - 5.hours, :claimed_by_id.ne => nil).each do |task|
+      VolunteerClaimReminder.run(task, now)
+    end
+    VolunteerTask.where('claimant_reminders.closed' => false).each do |task|
+      key = VolunteerClaimReview.token(task) if task.status == 'claimed'
+      if task.claimant_reminders.any? { |row| !row['closed'] && row['key'] != key }
+        VolunteerClaimReminder.run(task, now, deliver: false)
+      end
+    end
     VolunteerTask.where(status: 'pending', :completed_at.ne => nil, :shop_id.ne => nil).each do |task|
       VolunteerApproverNotification.notify!(task, now: now)
     end

@@ -1,6 +1,30 @@
 require "swagger_helper"
 
 describe "Slack commands API", type: :request do
+  path "/slack/commands/volunteer" do
+    post "Queue a volunteer slash command", operation: { servers: [{ url: "/" }] } do
+      tags "SlackCommands"
+      operationId "slackVolunteerCommand"
+      consumes "application/x-www-form-urlencoded"
+      produces "application/json"
+      parameter name: :"X-Slack-Signature", in: :header, type: :string, required: true
+      parameter name: :"X-Slack-Request-Timestamp", in: :header, type: :string, required: true
+      parameter name: :command_details, in: :body, schema: { type: :object, required: %w[user_id text response_url], properties: {
+        text: { type: :string, description: "release <task#> <reason> releases the member's own unfinished claim. Eligible reviewers can verify, release or reject a pending claim." },
+        user_id: { type: :string }, response_url: { type: :string, format: :uri }, channel_id: { type: :string }, channel_name: { type: :string } } }
+      response "200", "Command queued with an ephemeral acknowledgement" do
+        schema type: :object, required: %w[text response_type], properties: { text: { type: :string }, response_type: { type: :string, enum: ["ephemeral"] } }
+        it "preserves the origin channel and claim number for the volunteer job" do
+          allow_any_instance_of(Slack::CommandsController).to receive(:verify_slack_signature)
+          expect(SlackVolunteerJob).to receive(:perform_later).with(hash_including("channel_id" => "CORIGIN", "text" => "release 17 Other commitments"))
+          post "/slack/commands/volunteer", params: { user_id: "UCLAIM", channel_id: "CORIGIN", text: "release 17 Other commitments",
+            response_url: "https://example.test/response" }
+          expect(response.parsed_body).to include("response_type" => "ephemeral")
+        end
+      end
+    end
+  end
+
   path "/slack/commands/checkout" do
     post "Handles the Slack checkout slash command",
       operation: { servers: [{ url: "/", description: "Application root" }] } do

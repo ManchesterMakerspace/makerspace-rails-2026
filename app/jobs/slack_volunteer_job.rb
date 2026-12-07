@@ -12,15 +12,16 @@
 #   /volunteer events                        — list open volunteer events
 #   /volunteer checkin <E#>                  — check in to an open event
 #   /volunteer award @member <reason>        — admin/RM/board: award a one-off credit
-#   /volunteer verify <task#>                — admin/RM/board: verify a completed task
-#   /volunteer release <task#> <reason>      — admin/RM/board: release a stale claimed task
-#   /volunteer reject <task#> <reason>       — admin/RM/board: reject a pending task
+#   /volunteer verify <task#>                — eligible reviewer: verify a submitted claim
+#   /volunteer release <task#> <reason>      — release your unfinished claim or one you manage
+#   /volunteer reject <task#> <reason>       — eligible reviewer: reject a submitted claim
 #   /volunteer close <E#>                    — admin/RM/board: close event and issue credits
 #
 class SlackVolunteerJob < ApplicationJob
   queue_as :default
 
   def perform(params)
+    @origin_channel = params['channel_name'].to_s.match?(/\A(?:directmessage|mpim|mpdm-)/) ? nil : params['channel_id']
     response_url     = params['response_url']
     invoker_slack_id = params['user_id']
     text             = params['text'].to_s.strip
@@ -55,6 +56,8 @@ class SlackVolunteerJob < ApplicationJob
     else
       post_response(response_url, :ephemeral, usage_text)
     end
+  rescue Error::CustomError => error
+    post_response(response_url, :ephemeral, error.message)
   end
 
   private
@@ -212,12 +215,7 @@ class SlackVolunteerJob < ApplicationJob
       return
     end
 
-    task.mark_pending!(invoker)
-
-    ::Service::SlackConnector.send_slack_message(
-      "✅ *#{invoker.fullname}* completed task *#{task.title}* (#{task.display_number}) and is awaiting verification.",
-      VolunteerCredit.pending_slack_channel
-    )
+    VolunteerClaimReview.submit!(task, invoker)
 
     post_response(response_url, :ephemeral,
       "✅ Task *#{task.title}* marked as complete and is awaiting volunteer approver review.\n\n" \
@@ -358,11 +356,6 @@ class SlackVolunteerJob < ApplicationJob
   end
 
   def handle_verify(response_url, invoker, task_ref)
-    unless privileged?(invoker)
-      post_response(response_url, :ephemeral, '❌ Only admins, board members, and resource managers can verify tasks.')
-      return
-    end
-
     unless task_ref.present?
       post_response(response_url, :ephemeral, 'Usage: `/volunteer verify <task#>`')
       return
@@ -378,6 +371,11 @@ class SlackVolunteerJob < ApplicationJob
 
     unless task
       post_response(response_url, :ephemeral, "❌ Task not found: #{task_ref}.")
+      return
+    end
+
+    unless authorized_to_administer?(invoker, task)
+      post_response(response_url, :ephemeral, '❌ You are not authorized to administer volunteer tasks for this shop.')
       return
     end
 
@@ -398,65 +396,36 @@ class SlackVolunteerJob < ApplicationJob
       return
     end
 
-    unless authorized_to_administer?(invoker, task)
-      post_response(response_url, :ephemeral, '❌ You are not authorized to administer volunteer tasks for this shop.')
-      return
-    end
-
-    task.complete!(invoker)
+    VolunteerClaimReview.decide!(task, invoker, 'verify')
 
     post_response(response_url, :in_channel,
       "✅ *#{invoker.fullname}* verified task *#{task.title}* (#{task.display_number}) complete for *#{claimant&.fullname || 'member'}*. Credit issued!")
   end
 
   def handle_release(response_url, invoker, task_ref, reason)
-    unless privileged?(invoker)
-      post_response(response_url, :ephemeral, '❌ Only admins, board members, and resource managers can release tasks.')
-      return
-    end
-
     unless task_ref.present? && reason.present?
       post_response(response_url, :ephemeral, 'Usage: `/volunteer release <task#> <reason>`')
       return
     end
-
     task = find_task_by_ref(task_ref)
-
-    # For multi-use parents, release the oldest active child claim
     if task && VolunteerTask::MULTI_USE_STATUSES.include?(task.status)
-      claimed_child = VolunteerTask.where(parent_task_id: task.id, status: 'claimed')
-                                   .order_by(claimed_at: :asc).first
-      task = claimed_child if claimed_child
+      children = VolunteerTask.where(parent_task_id: task.id, status: 'claimed').order_by(claimed_at: :asc)
+      own = children.where(claimed_by_id: invoker.id).to_a
+      if own.size > 1
+        post_response(response_url, :ephemeral, "Choose your exact claim number: #{own.map(&:display_number).join(', ')}.")
+        return
+      end
+      task = own.first || (children.first if privileged?(invoker))
     end
-
-    unless task
-      post_response(response_url, :ephemeral, "❌ Task not found: #{task_ref}.")
+    unless task && (task.claimed_by_id == invoker.id || authorized_to_administer?(invoker, task))
+      post_response(response_url, :ephemeral, '❌ You are not authorized to release this claim.')
       return
     end
-
-    unless task.releasable?
-      post_response(response_url, :ephemeral, "❌ Task *#{task.title}* has no claim eligible for release.")
-      return
-    end
-
-    unless authorized_to_administer?(invoker, task)
-      post_response(response_url, :ephemeral, '❌ You are not authorized to administer volunteer tasks for this shop.')
-      return
-    end
-
-    task.release!(invoker, reason)
-    post_response(response_url, :in_channel,
-      "🔓 Task *#{task.title}* (#{task.display_number}) has been released. Reason: #{reason}")
-  rescue Error::Forbidden
-    post_response(response_url, :ephemeral, '❌ You cannot release your own claimed task.')
+    VolunteerClaimReview.decide!(task, invoker, 'release', reason: reason, channel: @origin_channel, allow_self_release: true)
+    post_response(response_url, :ephemeral, 'Claim released.')
   end
 
   def handle_reject(response_url, invoker, task_ref, reason)
-    unless privileged?(invoker)
-      post_response(response_url, :ephemeral, '❌ Only admins, board members, and resource managers can reject tasks.')
-      return
-    end
-
     unless task_ref.present? && reason.present?
       post_response(response_url, :ephemeral, 'Usage: `/volunteer reject <task#> <reason>`')
       return
@@ -476,17 +445,17 @@ class SlackVolunteerJob < ApplicationJob
       return
     end
 
-    unless task.status == 'pending'
-      post_response(response_url, :ephemeral, "❌ Task *#{task.title}* is not pending verification.")
-      return
-    end
-
     unless authorized_to_administer?(invoker, task)
       post_response(response_url, :ephemeral, '❌ You are not authorized to administer volunteer tasks for this shop.')
       return
     end
 
-    task.reject_pending!(invoker, reason)
+    unless task.status == 'pending'
+      post_response(response_url, :ephemeral, "❌ Task *#{task.title}* is not pending verification.")
+      return
+    end
+
+    VolunteerClaimReview.decide!(task, invoker, 'reject', reason: reason)
     post_response(response_url, :in_channel,
       "❌ Task *#{task.title}* (#{task.display_number}) rejected. Reason: #{reason}.")
   rescue Error::Forbidden
@@ -559,9 +528,9 @@ class SlackVolunteerJob < ApplicationJob
       `/volunteer events` — List open volunteer events
       `/volunteer checkin <E#>` — Check in to an event e.g. `/volunteer checkin E1`
       `/volunteer award @member <reason>` — _(admin/board/RM)_ Award a one-off credit
-      `/volunteer verify <task#>` — _(admin/board/RM)_ Verify a completed task
-      `/volunteer release <task#> <reason>` — _(admin/board/RM)_ Release a stale task
-      `/volunteer reject <task#> <reason>` — _(admin/board/RM)_ Reject a pending task
+      `/volunteer verify <task#>` — _(eligible reviewer)_ Verify a completed task
+      `/volunteer release <task#> <reason>` — Release your unfinished claim or a claim you manage
+      `/volunteer reject <task#> <reason>` — _(eligible reviewer)_ Reject a pending task
       `/volunteer close <E#>` — _(admin/board/RM)_ Close event and issue credits
     TEXT
   end
@@ -574,6 +543,7 @@ class SlackVolunteerJob < ApplicationJob
   end
 
   def authorized_to_administer?(member, record)
+    return VolunteerClaimReview.authorized?(member, record) if record.is_a?(VolunteerTask) && record.status == 'pending'
     VolunteerAdministrationAuthorization.allowed?(member, record.shop_id)
   end
 

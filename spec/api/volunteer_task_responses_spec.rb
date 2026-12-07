@@ -111,13 +111,15 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
         if endpoint.end_with?('/reject_pending')
           description 'Authorized reviewers may reject their own pending submission with a reason. Self-verification remains forbidden.'
         elsif endpoint.end_with?('/release')
-          description 'Release an active claim or reopen a verified one-time task for reuse while preserving the awarded credit.'
+          description 'Release an active or pending claim, or reopen a verified one-time task for reuse while preserving the awarded credit.'
         end
         tags 'Volunteer'
         security [sessionAuth: []]
         consumes 'application/json'
         produces 'application/json'
-        parameter name: :body, in: :body, schema: { type: :object, properties: { reason: { type: :string } } }
+        fields = { reason: { type: :string } }
+        fields[:claim_token] = { type: :string } if endpoint.match?(%r{/admin/.+/(complete|reject_pending|release)$})
+        parameter name: :body, in: :body, schema: { type: :object, properties: fields }
         let(:body) { { reason: 'Unable to finish' } }
         # Generic tasks run on standalone MongoDB too; linked lifecycle behavior
         # is covered separately by transaction-tagged service specs.

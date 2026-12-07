@@ -255,6 +255,7 @@ namespace :data do
     # index could introduce number uniqueness on legacy records with no number.
     [
       [VolunteerTask, { status: 1, completed_at: 1 }],
+      [VolunteerTask, { status: 1, claimed_at: 1 }],
       [VolunteerEvent, { status: 1, event_date: 1 }]
     ].each do |model, key|
       specification = model.index_specifications.find { |index| index.key.stringify_keys == key.stringify_keys }

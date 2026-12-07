@@ -1,0 +1,35 @@
+diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
+index 6bbd6bb..5b23042 100644
+--- a/digital-makerspace/troubleshooting.md
++++ b/digital-makerspace/troubleshooting.md
+@@ -88,2 +88,6 @@ Points are added after the work is reviewed. If you completed a task, mark it co
+
++### A volunteer claim link says I cannot review it
++
++Open **Volunteer** in the portal and look for the pending claim. Another reviewer may already have handled it. For a Slack review, use your linked account. If you review through checkout permissions, ask your shop Resource Manager to confirm your approvals cover every prerequisite tool for that task.
++
+ ## The portal itself
+diff --git a/volunteer-credit.md b/volunteer-credit.md
+index 3cd994b..11387d8 100644
+--- a/volunteer-credit.md
++++ b/volunteer-credit.md
+@@ -30,2 +30,6 @@ See [Bounties](/volunteer-credit/open-projects) for the kinds of jobs that come
+
++You can also finish a claim in Slack with `/volunteer done <task#>`. If you cannot finish it, use `/volunteer release <task#> <reason>` while it is still claimed. Use the number for your claim if the task repeats. Other members see that the task is available again. The channel announcement omits your reason.
++
++On the daily reminder run, Slack sends you a DM for an unfinished claim more than five hours old. It shows the task name, number, elapsed time and both commands. Later reminders update that same message.
++
+ ## Monthly volunteer and cleanup days
+diff --git a/volunteer-credit/management.md b/volunteer-credit/management.md
+index cdf92ec..c1f6905 100644
+--- a/volunteer-credit/management.md
++++ b/volunteer-credit/management.md
+@@ -58,2 +58,8 @@ When a member marks a task complete it shows **Pending Verification**. Tick it,
+
++### Review a claim in Slack
++
++Choose **Review claim** on a completion message. Check the task name and number, claimant, credit, and claim and submission times. Choose **Verify** to award credit, **Release** to free the claim without credit, or **Reject** to deny the submitted work. Enter a reason for release or rejection and choose **Save decision**.
++
++Admins and Board members can review across shops. Resource Managers can review their shops. A checkout approver can review tasks that require tools when they can approve every required tool. Each eligible shop RM or tool approver receives one review DM per submission across their roles. You cannot verify your own claim. Tool approvers can also open **Volunteer** in the portal to review eligible submissions.
++
+ ## Events

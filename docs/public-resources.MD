@@ -170,8 +170,8 @@ retaining existing reservations.
 
 The proposed volunteer review notification rollout uses authenticated React
 links `/volunteer?task=:id` and `/volunteer?event=:id`. They select the exact task
-claim (including a child claim) or event for staff review; login and existing
-shop-scoped review authorization still apply. They are handled by the portal
+claim (including a child claim) or event for review. Login and per-resource authorization apply.
+Checkout approvers use the scoped task review screen. `GET /api/volunteer/task_reviews` optionally filters by `task_id`. `POST /api/volunteer/task_reviews/:id/decision` accepts the displayed `claim_token`, a decision of `verify`, `release` or `reject`, and a reason for release or rejection. They are handled by the portal
 catch-all, add no public Rails endpoint, and do not allocate shortcode records.
 Background reviewer DMs build their absolute origin from `APP_DOMAIN` and require
 deploying the matching Rails notification service and React selection handling.

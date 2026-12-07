@@ -6,7 +6,7 @@ describe "Slack interactions API", type: :request do
       operation: { servers: [{ url: "/", description: "Application root" }] } do
       tags "SlackInteractions"
       operationId "slackInteractions"
-      description "Callbacks: checkout_modal accepts block_actions and view_submission; checkout_request_submit accepts legacy submissions; reservation_submit also accepts view_closed. Reservation block actions reservation_scope_changed, reservation_tools_changed, date, start_time and duration refresh the modal; tool choices, prerequisite warnings and duration options require checkouts valid through the computed reservation end. Checkout navigation calls views.update with the incoming view hash. Successful checkout submissions persist under the member/tool lock and enqueue request/cancellation announcements or approval invitations, DMs, success announcements and audit logging; request submissions also DM the linked requestor with the tool annotation or shop fallback; these Slack side effects, including volunteer-review and decision DMs, run in CheckoutNotificationJob outside the acknowledgement path. Submissions also enqueue replacement-first ephemeral outcome delivery and return response_action clear, even if enqueueing fails. The outcome job falls back to the submitting Slack user DM on replacement failure. Rejected submissions return response_action update with an explanatory modal, or errors keyed by input block ID. Checkout private_metadata is a signed, expiring contract containing member_id, optional shop_id, response_url, slack_user_id, step and optional record_id. Every transition reloads and authorizes these IDs. Display text is never an identifier. Checkout action IDs: checkout_menu_select, checkout_shop_select, checkout_tool_select, checkout_request_select, checkout_checkout_select, checkout_edit_note, checkout_cancel_request, checkout_approve_request, checkout_decline_request, checkout_approve_volunteer, checkout_decline_volunteer, checkout_back. Note input block/action ID: checkout_note. Declining a request requires a reason (at most 255 characters) in the required input with block/action ID checkout_reason; a missing or overlong reason returns errors keyed by checkout_reason, and a successful decline DMs the requester."
+      description "The volunteer_review_open message button opens an authorized claim review. volunteer_claim_decision submissions use signed private_metadata and require a reason for release or rejection. Callbacks: checkout_modal accepts block_actions and view_submission; checkout_request_submit accepts legacy submissions; reservation_submit also accepts view_closed. Reservation block actions reservation_scope_changed, reservation_tools_changed, date, start_time and duration refresh the modal; tool choices, prerequisite warnings and duration options require checkouts valid through the computed reservation end. Checkout navigation calls views.update with the incoming view hash. Successful checkout submissions persist under the member/tool lock and enqueue request/cancellation announcements or approval invitations, DMs, success announcements and audit logging; request submissions also DM the linked requestor with the tool annotation or shop fallback; these Slack side effects, including volunteer-review and decision DMs, run in CheckoutNotificationJob outside the acknowledgement path. Submissions also enqueue replacement-first ephemeral outcome delivery and return response_action clear, even if enqueueing fails. The outcome job falls back to the submitting Slack user DM on replacement failure. Rejected submissions return response_action update with an explanatory modal, or errors keyed by input block ID. Checkout private_metadata is a signed, expiring contract containing member_id, optional shop_id, response_url, slack_user_id, step and optional record_id. Every transition reloads and authorizes these IDs. Display text is never an identifier. Checkout action IDs: checkout_menu_select, checkout_shop_select, checkout_tool_select, checkout_request_select, checkout_checkout_select, checkout_edit_note, checkout_cancel_request, checkout_approve_request, checkout_decline_request, checkout_approve_volunteer, checkout_decline_volunteer, checkout_back. Note input block/action ID: checkout_note. Declining a request requires a reason (at most 255 characters) in the required input with block/action ID checkout_reason; a missing or overlong reason returns errors keyed by checkout_reason, and a successful decline DMs the requester."
       consumes "application/x-www-form-urlencoded"
       produces "application/json"
       parameter name: :"X-Slack-Signature", in: :header, type: :string,
@@ -71,7 +71,7 @@ describe "Slack interactions API", type: :request do
             errors: { type: :object, additionalProperties: { type: :string }, description: "Input block ID to validation message, including checkout_note" },
             view: { type: :object, properties: {
               type: { type: :string, enum: ["modal"] },
-              callback_id: { type: :string, enum: %w[checkout_modal checkout_request_submit reservation_submit] },
+              callback_id: { type: :string, enum: %w[checkout_modal checkout_request_submit reservation_submit volunteer_claim_decision volunteer_review_result] },
               private_metadata: { type: :string },
               blocks: { type: :array, items: { type: :object } }
             }, required: %w[type callback_id blocks] }
@@ -84,6 +84,13 @@ describe "Slack interactions API", type: :request do
           }
 
           expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to eq({})
+        end
+
+        it "routes signed volunteer review interactions without granting access through the button" do
+          expect(Service::SlackConnector).to receive(:open_modal).with('TVOL', hash_including(callback_id: 'volunteer_review_result'))
+          post "/slack/interactions", params: { payload: { type: 'block_actions', user: { id: 'UNLINKED' },
+            trigger_id: 'TVOL', actions: [{ action_id: 'volunteer_review_open', value: 'old claim' }] }.to_json }
           expect(response.parsed_body).to eq({})
         end
 

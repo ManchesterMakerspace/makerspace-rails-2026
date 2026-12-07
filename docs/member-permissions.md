@@ -307,3 +307,9 @@ The existing admin/board system-settings API permits changing
 slack_channel_upcoming_events. The portal retains its existing settings visibility.
 This adds no member permissions or status mutation paths. Slack publication includes
 only public listed events and aggregate inventory, never attendee/buyer identity.
+
+## Volunteer claim review
+
+Admins and Board members may review submitted tasks across shops. Resource Managers may review submissions for their assigned shops. A current member with a signed agreement and checkout approval authority for **every** prerequisite tool may review that task. Whole-shop and individual tool grants count, including tool grants from a group. Disabled or missing tools do not confer tool-based authority. A pending member needs tools that allow pending members. A task without prerequisites grants no tool-based review authority. A member cannot verify their own work.
+
+Slack review DMs go to the union of eligible shop RMs and all-tool approvers, once per recipient per submission. An admin or Board role alone grants review access through the channel. Members may use `/volunteer release <task#> <reason>` for their own unfinished claims. Tool-only approvers use the scoped Volunteer portal or Slack review modal for pending claims.

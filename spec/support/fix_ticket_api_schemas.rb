@@ -141,5 +141,6 @@ module FixTicketApiSchemas
       %i[id title description status creditValue ticketId capabilities])
   }.tap do |schemas|
     schemas[:VolunteerTask] = object.call(schemas[:FixBountyDetail][:properties].except(:capabilities))
+    schemas[:VolunteerTask][:properties][:claimToken] = string.merge(description: 'Current claim version for authorized review actions.')
   end.freeze
 end

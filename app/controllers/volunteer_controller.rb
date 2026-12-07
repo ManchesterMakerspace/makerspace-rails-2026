@@ -138,12 +138,7 @@ class VolunteerController < AuthenticationController
     task = VolunteerTask.find(params[:id])
     raise ::Mongoid::Errors::DocumentNotFound.new(VolunteerTask, { id: params[:id] }) if task.nil?
 
-    task.mark_pending!(current_member)
-
-    ::Service::SlackConnector.send_slack_message(
-      "✅ *#{current_member.fullname}* has completed task *#{task.title}* (#{task.display_number}) and is awaiting verification.",
-      VolunteerCredit.pending_slack_channel
-    )
+    VolunteerClaimReview.submit!(task, current_member)
 
     render json: task, serializer: VolunteerTaskSerializer, adapter: :attributes, scope: current_member
   rescue Error::Forbidden

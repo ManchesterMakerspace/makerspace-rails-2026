@@ -67,6 +67,8 @@ RSpec.describe 'Volunteer approval reminder job query selection' do
     closed_task = VolunteerTask.new(status: 'cancelled')
     closed_event = VolunteerEvent.new(status: 'closed')
     allow(Time).to receive(:current).and_return(now)
+    allow(VolunteerTask).to receive(:where).with(status: 'claimed', :claimed_at.lt => now - 5.hours, :claimed_by_id.ne => nil).and_return([])
+    allow(VolunteerTask).to receive(:where).with('claimant_reminders.closed' => false).and_return([])
     allow(VolunteerTask).to receive(:where)
       .with(status: 'pending', :completed_at.ne => nil, :shop_id.ne => nil).and_return([])
     allow(VolunteerEvent).to receive(:where)

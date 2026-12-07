@@ -40,7 +40,7 @@ RSpec.describe VolunteerEventReminderJob, type: :job do
 
     expect(Service::SlackConnector).to have_received(:send_slack_message).with(
       a_string_including(task.title, task.display_number, member.fullname, '6 days'),
-      'configured-admin'
+      'configured-admin', blocks: kind_of(Array)
     )
     expect(Service::SlackConnector).to have_received(:send_slack_message).with(
       a_string_including(event.title, event.display_number, '6 days', '2 checked-in attendees'),
@@ -88,7 +88,7 @@ RSpec.describe VolunteerEventReminderJob, type: :job do
 
     expect(Service::SlackConnector).to have_received(:send_slack_message).once
     expect(Service::SlackConnector).to have_received(:update_slack_message).with(
-      'CADMIN', '123.456', a_string_including(task.title, '7 days'), resolved_channel: true
+      'CADMIN', '123.456', a_string_including(task.title, '7 days'), resolved_channel: true, blocks: kind_of(Array)
     )
     expect(task.reload.approval_notification).to include('ts' => '123.456', 'channel' => 'CADMIN')
   end
@@ -109,7 +109,7 @@ RSpec.describe VolunteerEventReminderJob, type: :job do
     failing_task = pending_task(title: 'Fails to notify')
     other_event = open_event(title: 'Second opportunity')
     allow(Service::SlackConnector).to receive(:send_slack_message)
-      .with(a_string_including(failing_task.title), anything).and_raise(StandardError, 'Slack down')
+      .with(a_string_including(failing_task.title), anything, blocks: kind_of(Array)).and_raise(StandardError, 'Slack down')
 
     described_class.perform_now
 
