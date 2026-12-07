@@ -91,7 +91,7 @@ class Admin::VolunteerTasksController < AdminOrRmController
     @task.reject_pending!(current_member, params[:reason])
     render json: @task, serializer: VolunteerTaskSerializer, adapter: :attributes, scope: current_member
   rescue Error::Forbidden
-    render json: { error: 'You cannot reject your own task' }, status: :forbidden
+    render json: { error: 'Only pending tasks in your scope can be rejected' }, status: :forbidden
   end
 
   # POST /api/admin/volunteer_tasks/:id/cancel

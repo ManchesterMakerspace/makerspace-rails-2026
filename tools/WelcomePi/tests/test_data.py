@@ -187,6 +187,14 @@ class Reads(TestCase):
         self.assertEqual(self.ranked(None), ["A", "C", "B", "Event today", "Every day", "Undated", "D"])
         self.assertEqual(self.ranked(self.member, 1), ["A"])
 
+    def test_sunday_or_monday_recurring_task_reserves_a_weekday_slot_after_cooldown(self):
+        self.task("Cleanup", 1, "recurring", day_of_week=7)
+        self.task("Cooling", 4, "recurring", day_of_week=7, next_available=self.today + timedelta(days=7))
+        self.task("General", 5, "available")
+        for days, expected in [(0, ["Cleanup", "General"]), (1, ["Cleanup", "General"]), (2, ["General"])]:
+            rows = self.source.opportunities(None, self.now + timedelta(days=days), 10)
+            self.assertEqual([title for title, _ in rows], expected)
+
     def test_reusable_claims_pending_repeat_claims_and_event_attendance(self):
         for title, status, child in [("Once", "reusable", "completed"), ("Working", "repeatable", "pending"),
                                      ("Again", "repeatable", "completed"), ("Released", "reusable", "denied")]:

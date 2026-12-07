@@ -1606,9 +1606,15 @@ Ordinary task creation retains its configured credit cap; existing task edits
 and volunteer events retain their uncapped credit rules. These synchronous
 helpers add no recurring job, admin job key, or schedule.
 
+The portal and Slack both allow an authorized reviewer to reject their own pending
+task with a reason. Verification requires another reviewer. Releasing an approved
+one-time task reopens it for another claim and preserves its issued credit.
+New or edited task point values round upward to the next tenth before validation.
+
 Recurring tasks become claimable at Eastern midnight on their saved availability
-date, subject to their weekday restriction. Each new claim adds the recurrence
-interval to its Eastern calendar date.
+date, subject to their weekday restriction. **Sunday or Monday** accepts new
+claims on either Eastern day with one shared cooldown. Each new claim adds the
+recurrence interval to its Eastern calendar date.
 `Service::VolunteerSlackCanvas` uses the same weekday-aware claimable scope
 when rebuilding its saved Slack canvas. An already published canvas is a
 snapshot and adopts a weekday change on its next existing refresh; no new

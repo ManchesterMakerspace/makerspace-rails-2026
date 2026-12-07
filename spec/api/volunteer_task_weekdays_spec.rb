@@ -27,9 +27,9 @@ RSpec.describe 'Volunteer task weekday API contract', type: :request do
   it 'creates, serializes, updates, and clears an optional weekday through the Rails API' do
     sign_in admin
     post '/api/admin/volunteer_tasks', params: { title: 'Sunday cleanup', description: 'Organize supplies',
-      status: 'repeatable', dayOfWeek: 0, shopId: shop.id.to_s }, as: :json
+      status: 'recurring', days: 7, dayOfWeek: 7, shopId: shop.id.to_s }, as: :json
     expect(response).to have_http_status(:ok)
-    expect(response.parsed_body).to include('dayOfWeek' => 0)
+    expect(response.parsed_body).to include('dayOfWeek' => 7)
     id = response.parsed_body.fetch('id')
 
     put "/api/admin/volunteer_tasks/#{id}", params: { dayOfWeek: 4 }, as: :json

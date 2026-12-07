@@ -53,7 +53,7 @@ class MemberHome
     opportunities = (tasks + events).uniq { |opportunity| [opportunity.class.name, opportunity.id.to_s] }
     weekday_tasks, other_opportunities = opportunities.partition do |opportunity|
       opportunity.is_a?(VolunteerTask) && VolunteerTask::MULTI_USE_STATUSES.include?(opportunity.status) &&
-        opportunity.day_of_week == today.wday
+        opportunity.day_of_week.present? && opportunity.weekday_available?(date: today)
     end
     ranking = ->(opportunity) { [-opportunity.credit_value.to_f, opportunity.title.to_s.downcase,
       opportunity.id.to_s, opportunity.class.name] }

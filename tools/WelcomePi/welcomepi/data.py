@@ -250,10 +250,12 @@ class RailsData:
         }
 
     def _claimable_tasks(self, date_key, weekday, fields, member=None):
+        # Rails stores the recurring Sunday-or-Monday option as 7.
+        recurring_days = [None, weekday, 7] if weekday in (0, 1) else [None, weekday]
         tasks_query = {"parent_task_id": None, "$or": [
             {"status": "available"},
             {"status": {"$in": ["reusable", "repeatable"]}, "day_of_week": {"$in": [None, weekday]}},
-            {"status": "recurring", "day_of_week": {"$in": [None, weekday]},
+            {"status": "recurring", "day_of_week": {"$in": recurring_days},
              "$or": [{"next_available": None}, {"next_available": {"$lte": date_key}}]}]}
         tasks = list(self.db.volunteer_tasks.find(tasks_query, fields + ["status", "day_of_week", "ticket_id"]))
         ticket_ids = [t["ticket_id"] for t in tasks if t.get("ticket_id") is not None]
@@ -320,7 +322,8 @@ class RailsData:
             blocked = claimed_once if task["status"] == "reusable" else in_progress
             if task["_id"] in blocked or not qualified(task, bounty=linked):
                 continue
-            priority = task["status"] != "available" and task.get("day_of_week") == weekday
+            # The query has already matched the configured weekday and cooldown.
+            priority = task["status"] != "available" and task.get("day_of_week") is not None
             candidates.append((task, "task", priority))
         for event in self.db.volunteer_events.find(events_query, fields + ["event_date"]):
             if qualified(event):

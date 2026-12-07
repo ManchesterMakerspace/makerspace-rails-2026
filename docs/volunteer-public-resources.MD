@@ -115,9 +115,9 @@ from multi-use claims and recurring tasks that are cooling down are excluded.
 Each new recurring claim sets its next available date to the Eastern claim date
 plus the configured number of calendar days. The task reopens at midnight
 in New York on that date if its weekday also matches.
-An optional weekday on reusable, repeatable, or recurring parents further
-restricts the feed to that weekday in `America/New_York`; null or a missing
-legacy value permits any day. This filtering applies to HTML, JSON, and XML.
+The feed checks the selected weekdays in `America/New_York`. A recurring task
+set to **Sunday or Monday** appears on either day once its cooldown has elapsed.
+A null or missing weekday permits any day. This applies to HTML, JSON, and XML.
 Results are ordered by task number. JSON and XML expose these public task
 fields:
 
@@ -131,7 +131,7 @@ fields:
 - `prerequisite_tools`
 - `claimed_at`
 - `next_available`
-- `day_of_week` — nullable integer `0` (Sunday) through `6` (Saturday)
+- `day_of_week` — nullable integer `0` (Sunday) through `6` (Saturday), or `7` for Sunday or Monday on recurring tasks
 
 An empty set is a successful response, not a not-found error. Task descriptions
 and shop/tool associations are public through these feeds, so private volunteer

@@ -93,6 +93,22 @@ RSpec.describe VolunteerTask, 'weekday availability', type: :model do
     expect(task.claim!(member).parent_task_id).to eq(task.id)
   end
 
+  it 'offers a recurring Sunday-or-Monday task on both Eastern weekdays with one shared cooldown' do
+    task = described_class.create!(attributes.merge(status: 'recurring', days: 7, day_of_week: '7'))
+    travel_to(Time.utc(2026, 12, 6, 4, 59)) # Saturday evening
+    expect(described_class.claimable).not_to include(task)
+    expect { task.claim!(member) }.to raise_error(Error::Forbidden)
+    travel_to(Time.utc(2026, 12, 6, 5)) # Sunday midnight
+    expect(described_class.claimable).to include(task)
+    task.claim!(member)
+    travel_to(Time.utc(2026, 12, 7, 5)) # Monday, still cooling down
+    expect(described_class.claimable).not_to include(task)
+    expect { task.claim!(member) }.to raise_error(Error::CoolingDown)
+    travel_to(Time.utc(2026, 12, 14, 5)) # Following Monday
+    expect(described_class.claimable).to include(task)
+    expect(task.claim!(member).parent_task_id).to eq(task.id)
+  end
+
   it 'honors a saved any-day cooldown through the last second of the preceding Eastern date' do
     task = described_class.create!(attributes.merge(status: 'recurring', days: 7, next_available: Date.new(2026, 12, 14)))
     travel_to(Time.utc(2026, 12, 14, 4, 59, 59))

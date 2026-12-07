@@ -53,7 +53,7 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
         consumes 'application/json'
         produces 'application/json'
         parameter name: :body, in: :body, schema: { '$ref' => '#/components/schemas/VolunteerTaskWrite' }
-        let(:body) { { title: 'Repair', description: 'Replace switch', credit_value: 1 } }
+        let(:body) { { title: 'Repair', description: 'Replace switch', credit_value: 1.21 } }
         response '422', 'Friendly task validation errors; the creation credit maximum does not cap edits' do
           schema type: :object, required: %w[status error message errors], properties: {
             status: { type: :integer, enum: [422] }, error: { type: :string, enum: ['unprocessable_content'] },
@@ -78,7 +78,10 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
         end
         response '200', 'Saved task with nullable ticketId (source linkage is not generically editable)' do
           schema '$ref' => '#/components/schemas/VolunteerTask'
-          run_test! { |response| expect(JSON.parse(response.body)).to have_key('ticketId') }
+          run_test! do |response|
+            expect(response.parsed_body).to have_key('ticketId')
+            expect(response.parsed_body.fetch('creditValue')).to eq(1.3)
+          end
           unless verb == :post
             %w[admin board_member].each do |role|
               context "uncapped credit edit by #{role}" do
@@ -105,6 +108,11 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
     path endpoint do
       parameter name: :id, in: :path, type: :string
       post 'Apply authorized volunteer task lifecycle action' do
+        if endpoint.end_with?('/reject_pending')
+          description 'Authorized reviewers may reject their own pending submission with a reason. Self-verification remains forbidden.'
+        elsif endpoint.end_with?('/release')
+          description 'Release an active claim or reopen a verified one-time task for reuse while preserving the awarded credit.'
+        end
         tags 'Volunteer'
         security [sessionAuth: []]
         consumes 'application/json'
@@ -116,6 +124,7 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
         let(:ticket_id) { nil }
         before { task.update!(status: state, days: state == 'recurring' ? 7 : nil, claimed_by_id: endpoint == '/volunteer/tasks/{id}/complete' ? member.id : claimant.id) }
         response '200', 'Task after action, including nullable ticketId' do
+          before { task.set(claimed_by_id: member.id) } if endpoint.end_with?('/reject_pending')
           schema '$ref' => '#/components/schemas/VolunteerTask'
           run_test! { |response| expect(JSON.parse(response.body)).to have_key('ticketId') }
         end
