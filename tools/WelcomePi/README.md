@@ -159,7 +159,7 @@ The MQTT rows show when nonempty messages reached this process, including retain
 
 ## Camera snapshots
 
-To enable snapshot overlays, set `SNAPSHOT_TOPIC=camera/snapshots` in `/etc/welcomepi.env`, grant the kiosk read access to both topic spellings, and restart `welcomepi.service`. Set `SNAPSHOT_MAX_BYTES` to a positive integer to override the default of 1,048,576 bytes. [Publisher format and filters](MQTT.MD#camera-snapshot-messages)
+To enable snapshot overlays, set `SNAPSHOT_TOPIC=camera/snapshots` in `/etc/welcomepi.env`, grant the kiosk read access to both topic spellings, and restart `welcomepi.service`. Set `SNAPSHOT_MAX_BYTES` to a positive integer to override the default of 1,048,576 bytes. The Pi also checks the dimensions before decoding and accepts up to 2,073,600 pixels, including 1920 × 1080 or 1080 × 1920. If the statistics page reports a pixel-limit error, lower the camera resolution. [Publisher format and filters](MQTT.MD#camera-snapshot-messages)
 
 A verified photo waits up to 30 seconds for the portal QR on the physical public board or the final agenda page. The kiosk stays asleep or disconnected until its usual wake or reconnect. The first display starts a fresh 30 seconds. The captioned photo follows the QR across visits and redraws. Another photo can replace it once that photo reaches HDMI.
 

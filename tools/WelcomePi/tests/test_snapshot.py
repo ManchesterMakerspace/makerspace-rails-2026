@@ -12,6 +12,7 @@ from PIL import Image
 from welcomepi.app import Kiosk
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt, subscriptions
+from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.render import snapshot_tile
 from welcomepi.snapshot import download, load_snapshot, parse
 from welcomepi.state import UTC
@@ -37,6 +38,32 @@ class SnapshotIntake(unittest.TestCase):
         for bad in ("file:///photo", "http://", "http://example.org:99999/x", "http://host/bad%2Z"):
             with self.assertRaises(ValueError):
                 parse(bad.encode(), NOW)
+
+    def test_oversized_dimensions_report_failure_before_decode_then_accept_full_hd(self):
+        settings = Settings.load(ENV)
+        kiosk = Kiosk(settings, Mock(), Mock(), Mock(output=None))
+        self.addCleanup(kiosk.close)
+        payload = b"http://camera/snapshot"
+        receipt = MessagePreview.from_payload("camera/snapshots", payload, NOW, 0)
+
+        def send_png(size):
+            data = BytesIO()
+            with Image.new("RGB", size, "red") as source:
+                source.save(data, "PNG")
+            self.assertLess(len(data.getvalue()), settings.snapshot_max_bytes)
+            with patch("welcomepi.snapshot.download", return_value=data.getvalue()):
+                kiosk.emit("camera_snapshot", receipt, payload)
+                kiosk.snapshot_work.submit(lambda: None).result(5)
+
+        with patch("PIL.PngImagePlugin.PngImageFile.load", side_effect=AssertionError("decoded oversized PNG")) as decode:
+            send_png((1921, 1080))
+            decode.assert_not_called()
+        self.assertIn("1921x1080 exceeds the 2,073,600-pixel limit", kiosk.stats.stats_html().decode())
+        self.assertFalse(kiosk.snapshot_slot.locked())
+
+        send_png((1920, 1080))
+        kind, (photo, _caption), _deadline = kiosk.events.get_nowait()
+        self.assertEqual((kind, photo.size, photo.getpixel((0, 0))), ("photo_ready", (1920, 1080), (255, 0, 0)))
 
     def test_transparent_pixels_are_matted_inside_the_opaque_square(self):
         data = BytesIO()

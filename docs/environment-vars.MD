@@ -33,7 +33,7 @@ job to check the release bytes a second time. Both are workflow-local.
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | Password | Optional credentials for the broker's subscribe-only kiosk account. |
 | `MQTT_CLIENT_ID` | No | Defaults to `welcomepi-<hostname>`. Use a unique ID for each running kiosk. |
 | `SNAPSHOT_TOPIC` | No | WelcomePi snapshot MQTT root or subtree filter. Blank or unset disables it. Uses floorplan filter expansion, both leading-slash spellings, and QoS 2. |
-| `SNAPSHOT_MAX_BYTES` | No | Positive whole-number HTTP image size limit in bytes. Defaults to 1,048,576. Oversized images are rejected. |
+| `SNAPSHOT_MAX_BYTES` | No | Positive whole-number HTTP image size limit in bytes. Defaults to 1,048,576. The independent decoded-image limit is fixed at 2,073,600 pixels. |
 | `FLOORPLAN_TOPICS` | No | Comma-separated MQTT roots or subtree filters. Defaults to `floorplan/#`. Each root includes its descendants and both leading-slash spellings. An empty list disables floorplan subscriptions. |
 | `FLOORPLAN_DECAY_INTERVAL_SECONDS` | No | Positive whole seconds between lamp decay checks, default 60. Each check subtracts 30 percentage points from each topic that has gone at least 60 seconds without a valid reading. |
 | `FLOORPLAN_SVG_PATH` | No | A bare filename selects artwork beside the bundled `shop_indicators_strip_named.svg`. A full path selects a local file readable by the service. Unset or empty uses the bundled default. A missing file produces an error in the configured log and on stderr and the kiosk tries the default. Restart after changing the setting. Run `sudo systemctl reload welcomepi` after editing or restoring the file. |

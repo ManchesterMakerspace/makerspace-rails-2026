@@ -49,7 +49,7 @@ index 6bbd6bb..9c87243 100644
 +
 +### The entrance display did not show a camera snapshot
 +
-+Look for a QR on the public board or the last page of a loaded agenda. A photo waits up to 30 seconds for one. On the kiosk LAN, open `/stats.html` and check **Recent Unparsed messages** for the topic, original payload and error. To see a public photo on your phone, reload `/index.image` during its 30-second window. The viewer refreshes automatically every three minutes.
++Look for a QR on the public board or the last page of a loaded agenda. A photo waits up to 30 seconds for one. On the kiosk LAN, open `/stats.html` and check **Recent Unparsed messages** for the topic, original payload and error. For a pixel-limit error, lower the camera resolution to 1920 × 1080 or smaller and send a fresh snapshot. To see a public photo on your phone, reload `/index.image` during its 30-second window. The viewer refreshes automatically every three minutes.
 +
 +### A workshop lamp stays monochrome
 +

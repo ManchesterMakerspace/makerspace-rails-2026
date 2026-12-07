@@ -12,6 +12,9 @@ from urllib.parse import unquote_to_bytes, urljoin, urlsplit
 
 URL_CHAR = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
 DEADLINE = 8
+# One full-HD frame is under 8 MiB at four bytes per pixel. Leave room on the
+# 512 MB Pi for orientation, alpha compositing, and the active display buffers.
+MAX_SNAPSHOT_PIXELS = 1920 * 1080
 
 
 def validate(url):
@@ -111,6 +114,8 @@ def load_snapshot(payload, when, limit):
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(BytesIO(data)) as image:
+                if image.width * image.height > MAX_SNAPSHOT_PIXELS:
+                    raise ValueError(f"{image.width}x{image.height} exceeds the {MAX_SNAPSHOT_PIXELS:,}-pixel limit")
                 image.verify()
         with Image.open(BytesIO(data)) as image:
             photo = ImageOps.exif_transpose(image)
@@ -118,7 +123,9 @@ def load_snapshot(payload, when, limit):
                 rgba = photo.convert("RGBA")
                 photo = Image.new("RGB", rgba.size, "black")
                 photo.paste(rgba, mask=rgba.getchannel("A"))
-            return photo.convert("RGB"), caption
+            if photo.mode != "RGB":
+                photo = photo.convert("RGB")
+            return photo, caption
     except (OSError, ValueError, SyntaxError) as error:
         raise ValueError(f"Invalid snapshot image: {error}") from error
 
