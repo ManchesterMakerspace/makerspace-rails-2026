@@ -28,7 +28,7 @@ class VolunteerTask
   # reusable   — can be claimed by any member once; original stays untouched, child task created
   # repeatable — like reusable but the same member may claim it multiple times
   # recurring  — like repeatable; also carries a recurrence interval (days field).
-  #              Parent status is set to 'claimed' while cooling down, clears on next_available date.
+  #              The parent stays recurring. New claims reopen on its Eastern next_available date.
   field :status,         type: String, default: 'available'
 
   # Recurrence interval in days (recurring tasks only)
@@ -65,12 +65,17 @@ class VolunteerTask
   end
   validates_inclusion_of :status, in: VALID_STATUSES
   validates :days, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
-  validates :day_of_week, inclusion: { in: 0..6 }, allow_nil: true
+  SUNDAY_OR_MONDAY = 7
+  validates :day_of_week, inclusion: { in: 0..SUNDAY_OR_MONDAY }, allow_nil: true
   validate do
-    errors.add(:day_of_week, 'must be a whole number from 0 (Sunday) to 6 (Saturday)') if @invalid_day_of_week
+    errors.add(:day_of_week, 'must be a whole number from 0 through 7') if @invalid_day_of_week
+    if day_of_week == SUNDAY_OR_MONDAY && status != 'recurring' && (day_of_week_changed? || MULTI_USE_STATUSES.include?(status))
+      errors.add(:day_of_week, 'Sunday or Monday is only available for recurring tasks')
+    end
   end
 
   validate :days_required_for_recurring
+  before_validation :round_credit_value, if: :credit_value_changed?
   validate :credit_value_within_max, on: :create
   validate :prerequisites_belong_to_shop
 
@@ -92,15 +97,16 @@ class VolunteerTask
   # Weekday filtering affects new claims on multi-use parents only. Existing
   # child claims keep their lifecycle regardless of the parent's current day.
   scope :claimable, -> {
+    today = business_date
     any_of(
       { :status.in => %w[available reusable repeatable] },
-      { status: 'recurring', :next_available.lte => Date.today },
+      { status: 'recurring', :next_available.lte => today },
       { status: 'recurring', next_available: nil }
     ).and('$or' => [
       { :status.nin => MULTI_USE_STATUSES },
       { :parent_task_id.ne => nil },
       { day_of_week: nil },
-      { day_of_week: business_date.wday }
+      { :day_of_week.in => matching_weekdays(today) }
     ])
   }
 
@@ -123,11 +129,15 @@ class VolunteerTask
     time.in_time_zone('America/New_York').to_date
   end
 
+  def self.matching_weekdays(date)
+    date.sunday? || date.monday? ? [date.wday, SUNDAY_OR_MONDAY] : [date.wday]
+  end
+
   def day_of_week=(value)
     candidate = value.is_a?(String) ? value.strip : value
     blank = candidate.nil? || candidate == ''
-    valid = blank || (candidate.is_a?(Integer) && (0..6).cover?(candidate)) ||
-      (candidate.is_a?(String) && candidate.match?(/\A[0-6]\z/))
+    valid = blank || (candidate.is_a?(Integer) && (0..SUNDAY_OR_MONDAY).cover?(candidate)) ||
+      (candidate.is_a?(String) && candidate.match?(/\A[0-7]\z/))
     # Validate before Mongoid's Integer coercion can silently truncate fractions.
     @invalid_day_of_week = !valid
     write_attribute(:day_of_week, valid && !blank ? candidate : nil)
@@ -143,12 +153,12 @@ class VolunteerTask
     VolunteerTask.find(parent_task_id) if parent_task_id
   end
 
-  def currently_cooling_down?
-    status == 'recurring' && next_available.present? && next_available > Date.today
+  def currently_cooling_down?(date: self.class.business_date)
+    status == 'recurring' && next_available.present? && next_available > date
   end
 
   def weekday_available?(date: self.class.business_date)
-    child_task? || !MULTI_USE_STATUSES.include?(status) || day_of_week.nil? || day_of_week == date.wday
+    child_task? || !MULTI_USE_STATUSES.include?(status) || day_of_week.nil? || self.class.matching_weekdays(date).include?(day_of_week)
   end
 
   # ── Instance Methods ──────────────────────────────────────────────────────
@@ -216,7 +226,9 @@ class VolunteerTask
   def claim!(member, sync_canvas: true)
     reload
     raise Error::Forbidden.new unless member.status == "activeMember"
-    raise Error::Forbidden.new unless weekday_available?
+    claim_time = Time.current
+    claim_date = self.class.business_date(time: claim_time)
+    raise Error::Forbidden.new unless weekday_available?(date: claim_date)
     raise Error::Forbidden.new unless eligible_for?(member)
 
     result = case status
@@ -240,14 +252,14 @@ class VolunteerTask
       create_child_task!(member)
 
     when 'recurring'
-      raise Error::CoolingDown.new if currently_cooling_down?
+      raise Error::CoolingDown.new if currently_cooling_down?(date: claim_date)
 
       child = create_child_task!(member)
       # Update the parent's cooldown fields
       update!(
-        claimed_at:     Time.now,
+        claimed_at:     claim_time,
         status:         'recurring',    # stays recurring; next_available drives visibility
-        next_available: Date.today + (days || 1).days
+        next_available: claim_date + (days || 1)
       )
       child
 
@@ -319,9 +331,14 @@ class VolunteerTask
     end
   end
 
-  # Release a claimed task back to available (or deny a child task).
+  def releasable?
+    status == 'claimed' || (status == 'completed' && !child_task? && verified_by_id.present?)
+  end
+
+  # Release a one-time task for another claim, or deny an active child claim.
   def release!(admin, reason, notify: true)
-    raise Error::Forbidden.new unless status == 'claimed'
+    reload
+    raise Error::Forbidden.new unless releasable?
     raise Error::Forbidden.new if admin.id == claimed_by_id
 
     former_claimant_id = claimed_by_id
@@ -333,6 +350,8 @@ class VolunteerTask
         status:           'available',
         claimed_by_id:    nil,
         claimed_at:       nil,
+        completed_at:     nil,
+        verified_by_id:   nil,
         rejection_reason: reason
       )
     end
@@ -347,7 +366,9 @@ class VolunteerTask
   def reject_pending!(admin, reason, notify: true)
     reload
     raise Error::Forbidden.new unless status == 'pending'
-    raise Error::Forbidden.new if admin.id == claimed_by_id
+    if admin.id == claimed_by_id && !VolunteerAdministrationAuthorization.allowed?(admin, shop_id)
+      raise Error::Forbidden.new
+    end
 
     former_claimant_id = claimed_by_id
     notification = Service::VolunteerApprovalReminder.outcome_attributes(
@@ -421,6 +442,10 @@ class VolunteerTask
   end
 
   private
+
+  def round_credit_value
+    self.credit_value = credit_value.ceil(1) if credit_value&.finite?
+  end
 
   def retire_approval_reminders_before_destruction
     return unless persisted? && ticket_id.blank?

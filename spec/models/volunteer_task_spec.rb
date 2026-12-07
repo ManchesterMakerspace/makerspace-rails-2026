@@ -47,6 +47,17 @@ describe VolunteerTask, type: :model do
       expect(VolunteerTask.new(valid_attrs.merge(credit_value: 0.5))).to be_valid
     end
 
+    it 'rounds submitted task credits upward before enforcing the creation cap' do
+      task = VolunteerTask.create!(valid_attrs.merge(credit_value: 0.01))
+      expect(task.reload.credit_value).to eq(0.1)
+      task.update!(credit_value: 1.21)
+      expect(task.reload.credit_value).to eq(1.3)
+      task.update!(credit_value: 1.1)
+      expect(task.reload.credit_value).to eq(1.1)
+      allow(VolunteerTask).to receive(:max_credit_value).and_return(1.25)
+      expect(VolunteerTask.new(valid_attrs.merge(credit_value: 1.24))).not_to be_valid
+    end
+
     it 'rejects credit_value above max on create' do
       task = VolunteerTask.new(valid_attrs.merge(credit_value: 3.0))
       expect(task).not_to be_valid
@@ -204,7 +215,7 @@ describe VolunteerTask, type: :model do
       task.claim!(member)
       task.reload
       expect(task.claimed_at).not_to be_nil
-      expect(task.next_available).to eq(Date.today + 7.days)
+      expect(task.next_available).to eq(VolunteerTask.business_date + 7.days)
     end
 
     it 'hides the parent while next_available is in the future' do
@@ -214,7 +225,7 @@ describe VolunteerTask, type: :model do
     end
 
     it 'makes the parent claimable again once next_available has passed' do
-      task.update!(next_available: Date.yesterday)
+      task.update!(next_available: VolunteerTask.business_date.yesterday)
       expect(task.currently_cooling_down?).to be false
       expect(VolunteerTask.claimable.to_a).to include(task)
     end
@@ -226,7 +237,7 @@ describe VolunteerTask, type: :model do
     end
 
     it 'allows a new claim once the cooldown has expired' do
-      task.update!(next_available: Date.yesterday)
+      task.update!(next_available: VolunteerTask.business_date.yesterday)
       expect { task.claim!(member) }.to change { VolunteerTask.count }.by(1)
     end
 
@@ -306,6 +317,17 @@ describe VolunteerTask, type: :model do
       expect(task.rejection_reason).to eq('No response from member')
     end
 
+    it 'reopens an approved one-time task for a new claim while preserving the earned credit' do
+      task.mark_pending!(member)
+      task.complete!(admin)
+      credit = VolunteerCredit.find_by(task_id: task.id)
+      expect { task.release!(admin, 'Ready for another round') }.not_to change(VolunteerCredit, :count)
+      expect(task.reload).to have_attributes(status: 'available', verified_by_id: nil, completed_at: nil)
+      expect(credit.reload).to have_attributes(member_id: member.id, status: 'approved', credit_value: 1.0)
+      task.claim!(member)
+      expect(task.reload.status).to eq('claimed')
+    end
+
     it 'raises Forbidden if task is not claimed' do
       task.update!(status: 'available', claimed_by_id: nil)
       expect { task.release!(admin, 'reason') }.to raise_error(Error::Forbidden)
@@ -369,9 +391,11 @@ describe VolunteerTask, type: :model do
       expect { task.reject_pending!(admin, 'reason') }.to raise_error(Error::Forbidden)
     end
 
-    it 'raises Forbidden if admin is the claimer' do
+    it 'allows an admin to reject their own submission without awarding credit' do
       task.update!(claimed_by_id: admin.id)
-      expect { task.reject_pending!(admin, 'reason') }.to raise_error(Error::Forbidden)
+      expect { task.complete!(admin) }.to raise_error(Error::Forbidden)
+      expect { task.reject_pending!(admin, 'reason') }.not_to change(VolunteerCredit, :count)
+      expect(task.reload.status).to eq('available')
     end
 
     it 'attempts to DM the former claimant when Slack linked' do
@@ -440,12 +464,12 @@ describe VolunteerTask, type: :model do
     end
 
     it 'includes recurring tasks whose next_available is today or earlier' do
-      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: Date.today))
+      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: VolunteerTask.business_date))
       expect(VolunteerTask.claimable).to include(task)
     end
 
     it 'excludes recurring tasks still in cooldown' do
-      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: Date.tomorrow))
+      task = VolunteerTask.create!(valid_attrs.merge(status: 'recurring', days: 7, next_available: VolunteerTask.business_date.tomorrow))
       expect(VolunteerTask.claimable).not_to include(task)
     end
 

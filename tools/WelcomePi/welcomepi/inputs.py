@@ -14,6 +14,7 @@ import paho.mqtt.client as mqtt
 from .checkin_payload import CheckinFormatError, parse_checkin
 from .logs import FLOORPLAN_SUBSCRIPTION_LOG, driver_detail
 from .mqtt_receipt import MessagePreview
+from .occupancy import appearance
 from .recent import COPY_INTERVAL, Checkin, compatible_names
 from .state import CARD_FIELDS, MEMBER_FIELDS, PERSONAL_SECONDS, UTC, uid_key
 
@@ -282,12 +283,14 @@ def start_mqtt(settings, emit, stats=None):
         if stats is not None:
             stats.received(msg.topic, now, at)
         preview = None
+        parsed_location = False
         if any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
             preview = MessagePreview.from_payload(msg.topic, msg.payload, now, at)
-            emit("floorplan", preview, msg.payload)
+            parsed_location = settings.matches_location(msg.topic) and appearance(msg.payload) is not None
+            emit("floorplan", preview, msg.payload, parsed_location)
 
         def report_malformed():
-            if stats is not None and msg.topic in MONGO_TOPICS:
+            if stats is not None and msg.topic in MONGO_TOPICS and not parsed_location:
                 stats.unparsed(preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at), msg.payload)
 
         try:
@@ -295,7 +298,8 @@ def start_mqtt(settings, emit, stats=None):
         except (BSONError, ValueError, KeyError, TypeError, OverflowError, AttributeError, OSError, RecursionError) as error:
             # BSON decode errors can quote field values. These are payload errors, not driver errors.
             reason = str(error) if isinstance(error, CheckinFormatError) else type(error).__name__
-            LOG.warning("Ignored malformed MQTT message on %s (%s)", msg.topic, reason)
+            if not parsed_location:
+                LOG.warning("Ignored malformed MQTT message on %s (%s)", msg.topic, reason)
             report_malformed()
             event = ("resync",) if msg.topic.split("/")[0] in DIRECTORY_COLLECTIONS else None
         if event:

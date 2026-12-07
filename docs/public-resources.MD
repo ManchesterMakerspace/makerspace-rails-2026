@@ -74,13 +74,14 @@ credential or private provider payload is added. See the executable
 ## Volunteer task weekdays and Home opportunities
 
 Authenticated task JSON adds nullable integer `dayOfWeek` (`0` Sunday through
-`6` Saturday). Admin task create/update accepts `day_of_week` (or normal camel
+`6` Saturday, or `7` for Sunday or Monday on recurring tasks). Admin task create/update accepts `day_of_week` (or normal camel
 JSON input); omission preserves the existing value on update, while null/blank
 clears it. The restriction applies only to new claims on multi-use parent tasks
 and uses `America/New_York`; role authorization, CSRF, prerequisites, and
 existing-claim actions are unchanged. The public `/volunteer/bounties` JSON/XML
 feeds add snake-case `day_of_week` and omit tasks unavailable on the current
-Eastern weekday. See [public volunteer feeds](volunteer-public-resources.MD).
+Eastern weekday. Recurring cooldowns expire at midnight Eastern on the saved
+next available date. See [public volunteer feeds](volunteer-public-resources.MD).
 
 `GET /api/home` still requires the current member's completed session/TOTP and
 returns `private, no-store`. `availableVolunteerOpportunities` is one flat array

@@ -194,6 +194,30 @@ def body_size(w, h):
     return max(14, min(44, w // 36, h // 32))
 
 
+def scan_reminder(size, insets, stroke):
+    left, top, right, bottom = insets
+    w, h = size[0] - left - right, size[1] - top - bottom
+    width, height = max(1, w // 2), max(1, h // 2)
+    panel = Image.new("RGB", (width, height), DARK.paper)
+    draw = ImageDraw.Draw(panel)
+    border = max(1, min(width, height) // 55)
+    draw.rectangle((0, 0, width - 1, height - 1), outline="white", width=border)
+    message = "Scan fob below for personalized recommendations"
+    padding = border * 3
+    point_size = max(1, min(width // 8, height // 4))
+    while True:
+        face = font(point_size, True)
+        lines = "\n".join(wrap(message, face, width - 2 * padding, break_words=False))
+        bounds = draw.multiline_textbbox((0, 0), lines, font=face, align="center", stroke_width=stroke)
+        if (bounds[2] - bounds[0] <= width - 2 * padding and
+                bounds[3] - bounds[1] <= height - 2 * padding) or point_size == 1:
+            break
+        point_size = max(1, point_size * 9 // 10)
+    xy = ((width - bounds[0] - bounds[2]) // 2, (height - bounds[1] - bounds[3]) // 2)
+    draw.multiline_text(xy, lines, font=face, fill="white", align="center", stroke_width=stroke)
+    return panel, (left + (w - width) // 2, top + (h - height) // 2)
+
+
 def palette_for(variant, dimmed):
     return ((DIM_LIGHT, DIM_DARK) if dimmed else (LIGHT, DARK))[variant % 2]
 

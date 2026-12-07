@@ -36,7 +36,15 @@ in `/etc/welcomepi.env` and restart `welcomepi.service`. WelcomePi looks for tho
 names anywhere in each monitored topic, ignoring case. List each alias you want to match.
 A payload of decimal digits from 1 through 100, allowing surrounding whitespace, resets
 `WELCOMEPI_DIM_AFTER_MINUTES` on receipt and brightens a dimmed board. This also applies
-to retained readings. The four-hour sleep timer still follows its usual scan rules.
+to retained readings. WelcomePi accepts any valid sensor payload in the table below on a
+matching location topic, even without a shop tile. Values such as `0` and `off` count
+as parsed and leave the dim timer alone. Only rejected readings appear in
+**Recent Unparsed messages**. The four-hour sleep timer still follows its usual scan rules.
+
+The same integer readings can show **Scan fob below for personalized recommendations**
+on the awake public board when a local reader is connected. Set
+`MIN_SCAN_NFC_REMINDER_INTERVAL` to the minimum seconds after a displayed reminder,
+local tap, or displayed welcome before another reading can show the prompt (default 180).
 
 | Sensor payload | This topic's contribution |
 | --- | --- |
@@ -100,6 +108,18 @@ A new door arrival on either feed ends an open information-card screen immediate
 The kiosk opens a clean session and requests subscriptions at QoS 2 on each connection. It accepts broker grants of QoS 0, 1 or 2 and retries a missing subscription acknowledgment after 20 seconds. Existing door and directory grants support normal welcomes. If the broker refuses any additional information-card topics, the kiosk logs the missing grants and continues scheduled refreshes. Granted topics can still trigger early reads.
 
 ## Minimal Mosquitto ACL
+
+WelcomePi itself requires only read access so it can subscribe to the appropriate set of topics, the simplest set of ACLs covering this would be:
+
+```user welcomepi
+topic read activity/checkins/#
+topic read +/insert
+topic read +/update
+topic read +/replace
+topic read +/delete
+topic read floorplan/#
+topic read motion/#
+```
 
 The following shell snippet prints a Mosquitto ACL fragment for the subscriptions above. Use the deployed broker usernames and replace `reader-01` with the door's actual topic suffix. Add the printed entries to the broker's existing `acl_file` under the corresponding users. This example assumes password authentication and `allow_anonymous false`. [Mosquitto ACL reference](https://mosquitto.org/man/mosquitto-conf-5.html)
 

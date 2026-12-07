@@ -14,6 +14,7 @@ from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.inputs import DoorFeed, start_mqtt, subscriptions
 from welcomepi.ledger import Avatar, Details
+from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.reader import CardPresence
 from welcomepi.recent import Checkin
 from welcomepi.state import CardMatch, Directory, INFORMATION_SECONDS, Screen, UTC
@@ -683,6 +684,78 @@ class Controller(unittest.TestCase):
         for sequence in variants.values():
             self.assertEqual(set(sequence), set(range(4)))
         self.assertEqual(len({variants[view][0] for view in ("welcome", "agenda", "details")}), 3)
+
+    def location_reading(self, at, payload=b"1"):
+        self.at = at
+        message = MessagePreview.from_payload("sensors/lobby", payload, self.k.wall(), at)
+        self.k.handle(("floorplan", message, payload, True))
+
+    def test_scan_reminder_requires_reader_and_full_interval_since_last_interaction(self):
+        self.k.settings = replace(self.k.settings, location_names=("lobby",))
+        self.location_reading(0)
+        self.k.tick()
+        self.assertIsNone(self.k.visible_reminder)
+        self.k.handle(("reader_connected", True))
+        self.location_reading(0)
+        self.k.tick()
+        self.assertIsNotNone(self.k.visible_reminder)
+        self.k.handle(("reader_connected", False))
+        self.k.tick()
+        self.assertIsNone(self.k.visible_reminder)
+        self.k.handle(("reader_connected", True))
+        self.location_reading(179)
+        self.k.tick()
+        self.assertIsNone(self.k.visible_reminder)
+        self.location_reading(180)
+        self.k.tick()
+        self.assertEqual(self.k.last_reminder_activity, 180)
+        self.location_reading(360)
+        self.scan("UNKNOWN")  # A local tap in the same batch supersedes the eligible reminder.
+        self.assertEqual(self.k.last_reminder_activity, 361)
+        self.location_reading(540)
+        self.assertFalse(self.k.reminder_requested)
+        self.location_reading(541, b"12.5")
+        self.assertFalse(self.k.reminder_requested)
+        self.location_reading(541)
+        self.k.tick()
+        self.assertEqual(self.k.last_reminder_activity, 541)
+
+    def test_welcome_presentations_restart_reminder_interval(self):
+        self.k.settings = replace(self.k.settings, location_names=("lobby",))
+        self.k.handle(("reader_connected", True))
+        self.at = 200
+        self.named_checkin("Mara")
+        self.assertEqual(self.k.last_reminder_activity, 200)
+        self.location_reading(330)
+        self.k.tick()
+        self.assertIsNone(self.k.visible_reminder)
+        self.preload()
+        self.scan("BB", local=False)
+        self.assertTrue(self.k.screen.greeting)
+        self.assertEqual(self.k.last_reminder_activity, self.at)
+        self.at += 2
+        self.k.tick()  # The enriched greeting has just been displayed.
+        self.assertEqual(self.k.last_reminder_activity, self.at)
+
+    def test_reminder_discards_failed_or_hidden_presentations(self):
+        self.k.settings = replace(self.k.settings, location_names=("lobby",))
+        self.k.handle(("reader_connected", True))
+        for page in ("sleep", "tasks", "welcome", "agenda", "details"):
+            self.k.screen.show(page, 0)
+            self.location_reading(0)
+            self.assertFalse(self.k.reminder_requested, page)
+        self.k.screen.show("board", 0)
+        self.display.output.present.side_effect = OSError("No signal")
+        self.location_reading(0)
+        self.k.tick()
+        self.assertIsNone(self.k.visible_reminder)
+        self.display.output.present.side_effect = None
+        self.at = 2
+        self.k.tick()
+        self.assertIsNone(self.k.visible_reminder)
+        self.location_reading(2)
+        self.k.tick()
+        self.assertIsNotNone(self.k.visible_reminder)
 
     def test_floorplan_location_readings_extend_the_dim_timer_and_brighten_the_awake_board(self):
         cfg = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker",

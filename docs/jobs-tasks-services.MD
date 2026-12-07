@@ -10,7 +10,8 @@ topic with no valid reading for at least 60 seconds and drops readings at zero. 
 highest remaining value sets opacity, and active reds take color priority. On
 `/stats.html` each shop retains its latest topic and 24-byte payload preview, even
 after decay. The kiosk also keeps the six most recent malformed Mongo change messages
-or rejected floorplan messages, including unmatched topics. An identical topic and full payload
+or rejected floorplan messages. A valid `LOCATION_NAME` reading counts as parsed even
+without a matching shop tile. An identical topic and full payload
 share one entry with the latest receipt time. The kiosk ignores zero-byte MQTT
 deliveries before recording receipts or dispatching events. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
@@ -127,6 +128,11 @@ stay fixed while the member reads. Only the public board dims, by default after
 15 minutes without a fresh check-in, distinct local fob tap or qualifying floorplan reading.
 A whole-number reading of 1–100 on a monitored topic containing a configured
 `LOCATION_NAME` substring resets the dim timer, including on retained delivery.
+With a connected local NFC reader, that reading can also show a scan reminder
+on the awake public board. The first reading is eligible immediately. A displayed
+reminder, local tap, or displayed welcome starts the cooldown again (180 seconds
+by default). The HDMI overlay lasts until the next full redraw. The cached LAN
+image continues to show the underlying public board.
 These readings, a fresh arrival at any door, or a local tap (including an unrecognized fob)
 restore normal brightness on the awake board. Background refreshes and replayed arrivals
 leave the dimming timer alone. A recognized information card can also wake
@@ -1600,6 +1606,15 @@ Ordinary task creation retains its configured credit cap; existing task edits
 and volunteer events retain their uncapped credit rules. These synchronous
 helpers add no recurring job, admin job key, or schedule.
 
+The portal and Slack both allow an authorized reviewer to reject their own pending
+task with a reason. Verification requires another reviewer. Releasing an approved
+one-time task reopens it for another claim and preserves its issued credit.
+New or edited task point values round upward to the next tenth before validation.
+
+Recurring tasks become claimable at Eastern midnight on their saved availability
+date, subject to their weekday restriction. **Sunday or Monday** accepts new
+claims on either Eastern day with one shared cooldown. Each new claim adds the
+recurrence interval to its Eastern calendar date.
 `Service::VolunteerSlackCanvas` uses the same weekday-aware claimable scope
 when rebuilding its saved Slack canvas. An already published canvas is a
 snapshot and adopts a weekday change on its next existing refresh; no new

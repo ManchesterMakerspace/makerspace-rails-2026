@@ -21,7 +21,7 @@ from .logs import driver_detail
 from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
-from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render
+from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render, scan_reminder
 from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
 from .web import WebState, serve
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
@@ -67,6 +67,10 @@ class Kiosk:
         self.local_tap = None
         self.day = wall().astimezone(EASTERN).date()
         self.last_local_scan = float("-inf")
+        self.last_reminder_activity = float("-inf")
+        self.reader_connected = False
+        self.reminder_requested = False
+        self.visible_reminder = None
         self.drawn_generation = -1
         self.data = {}
         self.board_data = {}
@@ -356,6 +360,8 @@ class Kiosk:
         self.local_tap = None
         if local:
             self.last_local_scan = at
+            self.last_reminder_activity = max(at, self.last_reminder_activity)
+            self.reminder_requested = False
             self.last_display_activity = max(at, self.last_display_activity)
             if self.screen.info_uid is not None:
                 self.screen.tick(at, self.wall())
@@ -433,13 +439,22 @@ class Kiosk:
             self.scan(uid, True, at, source, ndef_request=request)
         elif kind == "card_command":
             self.card_command(*args)
+        elif kind == "reader_connected":
+            self.reader_connected, = args
+            if not self.reader_connected:
+                self.reminder_requested = False
+                if self.visible_reminder:
+                    self.dirty = True
         elif kind == "checkin":
             self.checkin(*args)
         elif kind == "floorplan":
-            message, payload = args
-            if self.settings.is_location_activity(message.topic, payload):
+            message, payload, parsed_location = args
+            if parsed_location and self.settings.is_location_activity(message.topic, payload):
                 self.last_display_activity = max(self.last_display_activity, message.tick)
-            accepted = self.occupancy.receive(message, payload)
+                if (self.reader_connected and self.screen.page == "board" and
+                        message.tick - self.last_reminder_activity >= self.settings.min_scan_nfc_reminder_interval):
+                    self.reminder_requested = True
+            accepted = self.occupancy.receive(message, payload, parsed_location)
             if not accepted:
                 self.stats.unparsed(message, payload)
             self.update_lamps(accepted)
@@ -532,6 +547,8 @@ class Kiosk:
         return self.data.get("layout_pages")
 
     def paint(self, at, now):
+        show_reminder = self.reminder_requested and self.screen.page == "board"
+        self.reminder_requested = False
         if at < self.retry_paint_at:
             return
         reusable_board = None
@@ -549,14 +566,19 @@ class Kiosk:
                         self.screen.greeting = False
                         self.dirty = True
                 self.update_appearance(at)
-            if not output or not (self.dirty or self.strip_dirty):
+            if not output or not (self.dirty or self.strip_dirty or show_reminder):
                 return
             strip = lamp_strip(output.size, self.screen, self.variant, self.dimmed, self.settings.insets, self.lamps)
-            if not self.dirty:
+            if not self.dirty and not show_reminder:
                 if strip:
+                    if self.visible_reminder:
+                        panel, (x, y) = self.visible_reminder
+                        band, (left, top) = strip
+                        band.paste(panel, (x - left, y - top))
                     output.present_strip(*strip)
                 self.strip_dirty = False
                 return
+            self.visible_reminder = None
             if standby:
                 output.standby()
             elif idle:
@@ -569,12 +591,22 @@ class Kiosk:
                                                 variant=self.variant, dimmed=self.dimmed,
                                                 insets=self.settings.insets, stroke=self.settings.font_stroke,
                                                 information_layout=self.information_layout, strip=strip)
-                output.present(image)
                 if board and not self.dimmed and output.size == FULL_HD:
                     reusable_board = image
+                if show_reminder:
+                    panel = scan_reminder(output.size, self.settings.insets, self.settings.font_stroke)
+                    if reusable_board is not None:
+                        image = image.copy()
+                    image.paste(*panel)
+                    output.present(image)
+                    self.visible_reminder = panel
+                    self.last_reminder_activity = self.clock()
+                else:
+                    output.present(image)
                 if self.screen.info_uid is not None and previous_count == 1 and self.page_count > 1:
                     self.next_page = at + 8  # Give the first populated page its full reading time.
                 if self.screen.page == "welcome" or self.screen.greeting:
+                    self.last_reminder_activity = self.clock()
                     if self.screen.welcome_presented_at is None:
                         self.screen.welcome_presented_at = self.clock()
                     elif self.screen.greeting:

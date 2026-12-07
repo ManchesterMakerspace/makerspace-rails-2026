@@ -3482,7 +3482,7 @@
             "type": "number",
             "exclusiveMinimum": true,
             "minimum": 0,
-            "description": "Positive credit value. Creation is capped; admin/board updates have no upper limit and credit changes are audited."
+            "description": "Positive credit value rounded up to the nearest tenth. The creation cap applies after rounding. Admin and board updates have no upper limit, and credit changes are audited."
           },
           "shop_id": {
             "type": "string",
@@ -3510,8 +3510,8 @@
             "type": "integer",
             "nullable": true,
             "minimum": 0,
-            "maximum": 6,
-            "description": "Optional day for new multi-use parent claims in America/New_York: 0 Sunday through 6 Saturday; null means any day. Existing child claims remain usable on other days."
+            "maximum": 7,
+            "description": "Optional day for new multi-use parent claims in America/New_York: 0 Sunday through 6 Saturday, 7 Sunday or Monday for recurring tasks only; null means any day. Existing child claims remain usable on other days."
           },
           "prerequisite_tool_ids": {
             "type": "array",
@@ -5187,8 +5187,8 @@
             "type": "integer",
             "nullable": true,
             "minimum": 0,
-            "maximum": 6,
-            "description": "Eastern weekday restriction for new multi-use parent claims; null means any day."
+            "maximum": 7,
+            "description": "Eastern weekday for new multi-use claims: 0 Sunday through 6 Saturday, 7 Sunday or Monday for recurring tasks only; null means any day."
           },
           "nextAvailable": {
             "type": "string",
@@ -5333,8 +5333,8 @@
             "type": "integer",
             "nullable": true,
             "minimum": 0,
-            "maximum": 6,
-            "description": "Eastern weekday restriction for new multi-use parent claims; null means any day."
+            "maximum": 7,
+            "description": "Eastern weekday for new multi-use claims: 0 Sunday through 6 Saturday, 7 Sunday or Monday for recurring tasks only; null means any day."
           },
           "nextAvailable": {
             "type": "string",
@@ -8943,7 +8943,7 @@
           "Volunteer"
         ],
         "security": [],
-        "description": "Hidden shop names and prerequisite tools (including tools inside hidden shops) are omitted. Shop filtering only matches visible shop names. Multi-use parents with day_of_week appear only on that weekday in America/New_York, and recurring cooldowns still apply. An optional deployment-configured feed token may be required.",
+        "description": "Hidden shop names and prerequisite tools (including tools inside hidden shops) are omitted. Shop filtering only matches visible shop names. Multi-use parents with day_of_week appear only on their selected Eastern weekdays (7 allows Sunday or Monday for recurring tasks), and recurring tasks reopen at Eastern midnight on their next available date. An optional deployment-configured feed token may be required.",
         "parameters": [
           {
             "name": "shop",
@@ -8992,7 +8992,7 @@
                         "type": "integer",
                         "nullable": true,
                         "minimum": 0,
-                        "maximum": 6
+                        "maximum": 7
                       },
                       "prerequisite_tools": {
                         "type": "array",
@@ -9030,7 +9030,7 @@
                         "type": "integer",
                         "nullable": true,
                         "minimum": 0,
-                        "maximum": 6
+                        "maximum": 7
                       },
                       "prerequisite_tools": {
                         "type": "array",
@@ -21393,6 +21393,7 @@
       ],
       "post": {
         "summary": "Apply authorized volunteer task lifecycle action",
+        "description": "Release an active claim or reopen a verified one-time task for reuse while preserving the awarded credit.",
         "tags": [
           "Volunteer"
         ],
@@ -21443,6 +21444,7 @@
       ],
       "post": {
         "summary": "Apply authorized volunteer task lifecycle action",
+        "description": "Authorized reviewers may reject their own pending submission with a reason. Self-verification remains forbidden.",
         "tags": [
           "Volunteer"
         ],

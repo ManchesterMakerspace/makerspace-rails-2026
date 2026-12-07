@@ -41,7 +41,7 @@ RSpec.describe VolunteerTask, 'weekday availability', type: :model do
     %w[reusable repeatable recurring].each do |status|
       described_class.create!(attributes.merge(status: status, days: status == 'recurring' ? 7 : nil, day_of_week: 5))
     end
-    described_class.create!(attributes.merge(status: 'recurring', days: 7, day_of_week: 4, next_available: Date.today + 1))
+    described_class.create!(attributes.merge(status: 'recurring', days: 7, day_of_week: 4, next_available: VolunteerTask.business_date + 1))
 
     expect(described_class.business_date).to eq(Date.new(2026, 11, 19))
     expect(described_class.claimable.pluck(:id)).to match_array([always, standard, any_day, *matching].map(&:id))
@@ -71,11 +71,52 @@ RSpec.describe VolunteerTask, 'weekday availability', type: :model do
   end
 
   it 'preserves recurring cooldown and reusable once-per-member checks on matching days' do
-    recurring = described_class.create!(attributes.merge(status: 'recurring', days: 7, day_of_week: 4, next_available: Date.today + 1))
+    recurring = described_class.create!(attributes.merge(status: 'recurring', days: 7, day_of_week: 4, next_available: VolunteerTask.business_date + 1))
     expect { recurring.claim!(member) }.to raise_error(Error::CoolingDown)
     reusable = described_class.create!(attributes.merge(status: 'reusable', day_of_week: 4))
     reusable.claim!(member)
     expect { reusable.claim!(member) }.to raise_error(Error::AlreadyClaimed)
+  end
+
+  it 'reopens a Monday evening claim at Eastern midnight the following Monday across DST' do
+    travel_to(Time.utc(2026, 3, 3, 1)) # Monday, March 2 at 8 PM EST
+    task = described_class.create!(attributes.merge(status: 'recurring', days: 7, day_of_week: 1))
+    task.claim!(member)
+    expect(task.reload.next_available).to eq(Date.new(2026, 3, 9))
+
+    travel_to(Time.utc(2026, 3, 9, 3, 59, 59))
+    expect(task).to be_currently_cooling_down
+    expect(described_class.claimable).not_to include(task)
+    travel_to(Time.utc(2026, 3, 9, 4)) # Monday, March 9 at midnight EDT
+    expect(task).not_to be_currently_cooling_down
+    expect(described_class.claimable).to include(task)
+    expect(task.claim!(member).parent_task_id).to eq(task.id)
+  end
+
+  it 'offers a recurring Sunday-or-Monday task on both Eastern weekdays with one shared cooldown' do
+    task = described_class.create!(attributes.merge(status: 'recurring', days: 7, day_of_week: '7'))
+    travel_to(Time.utc(2026, 12, 6, 4, 59)) # Saturday evening
+    expect(described_class.claimable).not_to include(task)
+    expect { task.claim!(member) }.to raise_error(Error::Forbidden)
+    travel_to(Time.utc(2026, 12, 6, 5)) # Sunday midnight
+    expect(described_class.claimable).to include(task)
+    task.claim!(member)
+    travel_to(Time.utc(2026, 12, 7, 5)) # Monday, still cooling down
+    expect(described_class.claimable).not_to include(task)
+    expect { task.claim!(member) }.to raise_error(Error::CoolingDown)
+    travel_to(Time.utc(2026, 12, 14, 5)) # Following Monday
+    expect(described_class.claimable).to include(task)
+    expect(task.claim!(member).parent_task_id).to eq(task.id)
+  end
+
+  it 'honors a saved any-day cooldown through the last second of the preceding Eastern date' do
+    task = described_class.create!(attributes.merge(status: 'recurring', days: 7, next_available: Date.new(2026, 12, 14)))
+    travel_to(Time.utc(2026, 12, 14, 4, 59, 59))
+    expect(described_class.claimable).not_to include(task)
+    expect { task.claim!(member) }.to raise_error(Error::CoolingDown)
+    travel_to(Time.utc(2026, 12, 14, 5))
+    expect(described_class.claimable).to include(task)
+    expect(task.claim!(member).parent_task_id).to eq(task.id)
   end
 
   it 'allows cancelling a scheduled parent without invalidating its saved weekday metadata' do

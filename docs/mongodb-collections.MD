@@ -228,12 +228,13 @@ conditions are included where they are part of the index contract.
 is embedded inside `earned_membership__report` documents.
 
 `volunteer_tasks.day_of_week` is an optional integer, `0` (Sunday) through `6`
-(Saturday), defaulting to null. Missing legacy values also mean any day. It
+(Saturday), or `7` for Sunday or Monday on recurring tasks, defaulting to null. Missing legacy values also mean any day. It
 restricts new claims only on top-level `reusable`, `repeatable`, and `recurring`
 tasks, using the date in `America/New_York`. Child claims do not inherit the
 restriction. Retained metadata on single-use or cancelled tasks is ignored, so
-existing claims and lifecycle updates remain available. This adds no collection,
-index, backfill, or change to the existing recurring cooldown fields.
+existing claims and lifecycle updates remain available. A new recurring claim
+sets the parent's date-only `next_available` to the Eastern claim date plus
+`days`. Existing saved dates are preserved and become eligible at Eastern midnight.
 
 ## Volunteer approval reminder receipts
 

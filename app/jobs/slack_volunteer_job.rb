@@ -434,8 +434,8 @@ class SlackVolunteerJob < ApplicationJob
       return
     end
 
-    unless task.status == 'claimed'
-      post_response(response_url, :ephemeral, "❌ Task *#{task.title}* is not currently claimed.")
+    unless task.releasable?
+      post_response(response_url, :ephemeral, "❌ Task *#{task.title}* has no claim eligible for release.")
       return
     end
 
@@ -490,7 +490,7 @@ class SlackVolunteerJob < ApplicationJob
     post_response(response_url, :in_channel,
       "❌ Task *#{task.title}* (#{task.display_number}) rejected. Reason: #{reason}.")
   rescue Error::Forbidden
-    post_response(response_url, :ephemeral, '❌ You cannot reject your own task.')
+    post_response(response_url, :ephemeral, '❌ Only pending tasks in your scope can be rejected.')
   end
 
   def handle_close(response_url, invoker, event_ref)

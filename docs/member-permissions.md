@@ -261,12 +261,16 @@ admin/board reinstatement. Superseded history grants no checkout-derived rights.
 
 ## Volunteer task weekdays
 
+Admins, board members, and resource managers acting within their shop scope
+may reject their own pending volunteer task submission with a reason. A different
+authorized reviewer must verify the completion to award credit.
+
 An optional weekday limits new claims on top-level reusable, repeatable, and
 recurring tasks to that weekday in `America/New_York`. The server checks the
 current date again when claiming, including for Admin, Board, and Resource
 Manager roles; a privileged prerequisite exemption does not bypass the weekday.
 Existing membership, shop, prerequisite, repair-ticket, and cooldown rules still
-apply. A blank weekday permits any day.
+apply. A blank weekday permits any day. Recurring tasks can also allow Sunday or Monday, with one cooldown shared across both weekdays.
 
 Task lists, public bounty feeds, Home recommendations, and Slack listings use
 the same claimable scope. Existing claims may still be completed, released, and
