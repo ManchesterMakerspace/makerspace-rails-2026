@@ -109,6 +109,18 @@ The kiosk opens a clean session and requests subscriptions at QoS 2 on each conn
 
 ## Minimal Mosquitto ACL
 
+WelcomePi itself requires only read access so it can subscribe to the appropriate set of topics, the simplest set of ACLs covering this would be:
+
+```user welcomepi
+topic read activity/checkins/#
+topic read +/insert
+topic read +/update
+topic read +/replace
+topic read +/delete
+topic read floorplan/#
+topic read motion/#
+```
+
 The following shell snippet prints a Mosquitto ACL fragment for the subscriptions above. Use the deployed broker usernames and replace `reader-01` with the door's actual topic suffix. Add the printed entries to the broker's existing `acl_file` under the corresponding users. This example assumes password authentication and `allow_anonymous false`. [Mosquitto ACL reference](https://mosquitto.org/man/mosquitto-conf-5.html)
 
 ```sh
