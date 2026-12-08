@@ -33,18 +33,22 @@ SETTINGS = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST":
 
 
 class AdminStatistics(unittest.TestCase):
-    def test_all_addresses_on_up_non_loopback_interfaces_and_independent_fallback(self):
+    def test_only_ipv4_addresses_on_up_non_loopback_interfaces_and_independent_fallback(self):
         def interface(name, flags):
             addresses = [dict(family="inet", local="192.0.2.1"), dict(family="inet6", local="fe80::1")]
             return dict(ifname=name, flags=flags, addr_info=addresses)
         payload = [interface("wlan0", ["UP"]), interface("eth0", []), interface("lo1", ["UP"]),
                    interface("localtest", ["LOOPBACK", "UP"]), interface("eth1", ["UP"])]
+        payload[0]["addr_info"].append(dict(family="inet", local="192.0.2.2"))
         with patch("welcomepi.web.system_uptime", return_value="3 days"), \
                 patch("welcomepi.web.main_script_updated", return_value="2026-12-08 17:04:00 EST"), \
                 patch("welcomepi.web.subprocess.run", return_value=SimpleNamespace(stdout=json.dumps(payload))) as command:
             self.assertEqual(system_statistics(), [("System uptime", "3 days"), ("wlan0", "192.0.2.1"),
-                ("wlan0", "fe80::1"), ("eth1", "192.0.2.1"), ("eth1", "fe80::1"),
+                ("wlan0", "192.0.2.2"), ("eth1", "192.0.2.1"),
                 ("Updated at: 2026-12-08 17:04:00 EST", "")])
+            command.return_value.stdout = json.dumps([dict(ifname="eth2", flags=["UP"],
+                                                           addr_info=[dict(family="inet6", local="fe80::2")])])
+            self.assertEqual(system_statistics()[1], ("IP addresses", "None"))
             command.side_effect = FileNotFoundError()
             self.assertEqual(system_statistics()[1], ("IP addresses", "Unavailable"))
 
