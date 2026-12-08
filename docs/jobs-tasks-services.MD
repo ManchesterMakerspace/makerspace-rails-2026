@@ -4,6 +4,8 @@
 
 When `SNAPSHOT_TOPIC` is configured, the MQTT callback reserves one slot for a camera image. A background worker runs a cancellable HTTP(S) GET with an eight-second deadline and byte cap. It checks the image header against the Pi’s fixed 2,073,600-pixel budget before verification and decoding with Pillow. A decoded image can wait 30 seconds for a physical QR. Its first HDMI presentation starts a separate 30-second overlay and frees the slot. Later public-board presentations enable a full-brightness LAN overlay for the remainder of that window. Expired and superseded PNG encodes are discarded. All image data stays in RAM. [Snapshot operation](../tools/WelcomePi/README.md#camera-snapshots)
 
+The service writes each matching snapshot topic to stderr. For nonempty deliveries, a receipt number ties the topic to the failed URL check, fetch error or downloaded byte count, and any image rejection. For a decoded image, the log identifies the first HDMI presentation, any reason the kiosk is waiting for a QR, and whether the wait expired. Ignored deliveries also record their reason. Operators can follow these entries with `journalctl -b -u welcomepi.service -f` even when a remote collector handles syslog.
+
 The kiosk tracks workshop occupancy in RAM from its configured floorplan MQTT
 subscriptions. It updates the strip on the public board and all public information
 cards, and the independently cached LAN board. Decay continues during member visits
@@ -13,8 +15,8 @@ highest remaining value sets opacity, and active reds take color priority. On
 `/stats.html` each shop retains its latest topic and 24-byte payload preview, even
 after decay. The kiosk also keeps the six most recent failures across Mongo changes, floorplan messages and camera snapshots. A valid `LOCATION_NAME` reading counts as parsed even
 without a matching shop tile. An identical topic and full payload
-share one entry with the latest receipt time. The kiosk ignores zero-byte MQTT
-deliveries before recording receipts or dispatching events. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
+share one entry with the latest receipt time. The kiosk skips zero-byte MQTT
+deliveries before updating statistics or dispatching events. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
 state. Each load retries the configured artwork. If it is missing, the service logs
 an error to the configured log and stderr and tries the bundled default. An initial

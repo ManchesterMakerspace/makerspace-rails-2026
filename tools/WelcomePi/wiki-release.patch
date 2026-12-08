@@ -36,10 +36,10 @@ index e7dea43..35710d4 100644
 
  Admins can open the tab on a member's profile. For admins it also lists **Additional Details** for each scan, such as the **Card Holder**, plus the validity and location. Use it to help a member whose fob does not work: find their recent scans and read the validity of the refused ones. Open it only for a real need, such as a member asking for help, and do not share what you see with others.
 diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
-index 6bbd6bb..9c87243 100644
+index 6bbd6bb..f515733 100644
 --- a/digital-makerspace/troubleshooting.md
 +++ b/digital-makerspace/troubleshooting.md
-@@ -42,6 +42,32 @@ A fob works only while your membership is active and not expired, and only if it
+@@ -42,6 +42,34 @@ A fob works only while your membership is active and not expired, and only if it
 
  Look at **Subscriptions** in the portal menu. If you pay by subscription, the date moves forward after each successful payment. If something does not look right, tell the board.
 
@@ -50,6 +50,8 @@ index 6bbd6bb..9c87243 100644
 +### The entrance display did not show a camera snapshot
 +
 +Look for a QR on the public board or the last page of a loaded agenda. A photo waits up to 30 seconds for one. On the kiosk LAN, open `/stats.html` and check **Recent Unparsed messages** for the topic, original payload and error. For a pixel-limit error, lower the camera resolution to 1920 × 1080 or smaller and send a fresh snapshot. To see a public photo on your phone, reload `/index.image` during its 30-second window. The viewer refreshes automatically every three minutes.
++
++If the photo never appeared, tell the kiosk operator when you expected it and which page was showing. On the Pi, the operator can run `sudo journalctl -b -u welcomepi.service` and follow the MQTT topic and receipt number. The entries show which URL check failed, whether the camera returned an image, and whether the kiosk displayed it or ran out of time waiting for a QR.
 +
 +### A workshop lamp stays monochrome
 +

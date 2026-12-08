@@ -165,6 +165,13 @@ A verified photo waits up to 30 seconds for the portal QR on the physical public
 
 Once a photo appears on the physical public board, open `/index.image` or reload `/index.html` during its display window to see it on the LAN. A photo shown only on an agenda stays local. The viewer's automatic refresh is every three minutes. The ordinary QR returns at expiry.
 
+To trace a delivery on the Pi, run `sudo journalctl -b -u welcomepi.service -f`. WelcomePi writes snapshot diagnostics to stderr for every syslog configuration. Follow the receipt number and MQTT topic across the entries.
+
+- **is unparsable** names the URL check that failed, such as a missing host or an invalid percent escape.
+- **parsed, fetch failed** gives the HTTP status, timeout or other download error. **parsed and fetched** gives the byte count. If the image then fails validation or decoding, **was fetched but cannot be displayed** gives the reason.
+- **display deferred** identifies what is keeping the photo off HDMI, such as a personalized page without a QR, a sleeping display or a disconnected cable. The next entry reports a change in that condition, the first successful display, or expiry after 30 seconds.
+- An **ignored** entry identifies an empty payload, a topic ending in `test`, or a delivery that arrived while the preceding photo was still being processed or waiting for a QR.
+
 ## Workshop occupancy lamps
 
 The strip opposite the title bar shows current sensor readings on the public board and the six public information screens. Inactive workshops use the page's primary text color. Active workshops show the artwork's original colors at the strongest sensor's opacity. Any active red shade takes color priority. Each exact topic fades independently by 30 percentage points per check after 60 seconds without a valid reading. Member greetings, agendas and details use the full screen. The public board shows the latest values when it returns. The LAN board includes the lamps throughout and its browser viewer refreshes every three minutes.

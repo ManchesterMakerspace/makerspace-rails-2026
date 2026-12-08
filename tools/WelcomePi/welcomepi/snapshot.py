@@ -18,13 +18,24 @@ MAX_SNAPSHOT_PIXELS = 1920 * 1080
 
 
 def validate(url):
-    if not re.fullmatch(f"[{URL_CHAR}]+", url) or re.search(r"%(?![0-9a-fA-F]{2})", url):
-        raise ValueError("Illegal character or escape in snapshot URL")
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError("Expected an HTTP(S) URL with a host")
+    if not url:
+        raise ValueError("Missing snapshot URL")
+    if not re.fullmatch(f"[{URL_CHAR}]+", url):
+        raise ValueError("Illegal character in snapshot URL")
+    if re.search(r"%(?![0-9a-fA-F]{2})", url):
+        raise ValueError("Invalid percent escape in snapshot URL")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise ValueError("Invalid host in snapshot URL") from None
+    if parts.scheme not in ("http", "https"):
+        raise ValueError("Snapshot URL scheme must be HTTP or HTTPS")
+    if not parts.hostname:
+        raise ValueError("Missing host in snapshot URL")
     credentials, _, host = parts.netloc.rpartition("@")
-    if "@" in credentials or not re.fullmatch(r"(?:\[[0-9a-fA-F:.%\w-]+\]|[A-Za-z0-9._~-]+)(?::[0-9]+)?", host):
+    if "@" in credentials:
+        raise ValueError("Unescaped @ in snapshot URL credentials")
+    if not re.fullmatch(r"(?:\[[0-9a-fA-F:.%\w-]+\]|[A-Za-z0-9._~-]+)(?::[0-9]+)?", host):
         raise ValueError("Invalid host or port in snapshot URL")
     if parts.port == 0:
         raise ValueError("Invalid port in snapshot URL")
@@ -56,19 +67,30 @@ def get(url, limit):
                 credentials = unquote_to_bytes(parts.username) + b":" + unquote_to_bytes(parts.password or "")
                 headers["Authorization"] = "Basic " + b64encode(credentials).decode("ascii")
             conn.request("GET", target, headers=headers)
-            response = conn.getresponse()
+            try:
+                response = conn.getresponse()
+            except http.client.RemoteDisconnected:
+                raise
+            except (http.client.BadStatusLine, http.client.UnknownProtocol):
+                # A broken camera may echo the request target, including a signed query.
+                raise ValueError("Invalid HTTP response status line") from None
             if response.status in (301, 302, 303, 307, 308):
                 location = response.getheader("Location")
                 if not location or not re.fullmatch(f"[{URL_CHAR}]+", location):
                     raise ValueError("Invalid snapshot redirect location")
-                if urlsplit(location).scheme:
+                try:
+                    scheme = urlsplit(location).scheme
+                except ValueError:
+                    raise ValueError("Invalid host in snapshot redirect location") from None
+                if scheme:
                     validate(location)
                 elif location.startswith("//"):
                     validate(parts.scheme + ":" + location)
                 url = urljoin(url, location)
                 continue
             if not 200 <= response.status < 300:
-                raise ValueError(f"HTTP {response.status} {response.reason}")
+                reason = http.client.responses.get(response.status, "unsuccessful response")
+                raise ValueError(f"HTTP {response.status} {reason}")
             length = response.getheader("Content-Length")
             if length is not None:
                 if not re.fullmatch(r"[0-9]+", length):
@@ -105,11 +127,9 @@ def download(url, limit):
     return data
 
 
-def load_snapshot(payload, when, limit):
-    from PIL import Image, ImageOps
+def decode_image(data):
+    from PIL import Image, ImageOps, UnidentifiedImageError
 
-    url, caption = parse(payload, when)
-    data = download(url, limit)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -125,9 +145,28 @@ def load_snapshot(payload, when, limit):
                 photo.paste(rgba, mask=rgba.getchannel("A"))
             if photo.mode != "RGB":
                 photo = photo.convert("RGB")
-            return photo, caption
+            return photo
+    except UnidentifiedImageError:
+        raise ValueError("Invalid snapshot image: unrecognized image format") from None
     except (OSError, ValueError, SyntaxError) as error:
         raise ValueError(f"Invalid snapshot image: {error}") from error
+
+
+def load_snapshot(payload, when, limit, source="Snapshot"):
+    # The HTTP subprocess runs this file directly. Only the kiosk configures logging.
+    from .logs import SNAPSHOT_LOG
+
+    failure = "is unparsable"
+    try:
+        url, caption = parse(payload, when)
+        failure = "parsed, fetch failed"
+        data = download(url, limit)
+        SNAPSHOT_LOG.info("%s parsed and fetched %d bytes", source, len(data))
+        failure = "was fetched but cannot be displayed"
+        return decode_image(data), caption
+    except Exception as error:
+        SNAPSHOT_LOG.warning("%s %s (%s)", source, failure, str(error) or type(error).__name__)
+        raise
 
 
 if __name__ == "__main__":

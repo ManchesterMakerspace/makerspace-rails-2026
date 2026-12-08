@@ -17,7 +17,7 @@ from .data import RailsData, database_provider
 from .impact import WeeklyImpact, read_impact
 from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
 from .ledger import Details, LedgerData
-from .logs import driver_detail
+from .logs import SNAPSHOT_LOG, driver_detail
 from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
@@ -52,6 +52,7 @@ class Kiosk:
         self.snapshot_slot = Lock()
         self.snapshot_work = ThreadPoolExecutor(1, "camera-snapshot")
         self.pending_photo = self.active_photo = self.public_photo_token = None
+        self.snapshot_source = self.photo_wait_reason = None
         self.pending_until = self.active_until = 0
         self.photo_dirty = False
         self.work = ThreadPoolExecutor(3, "agenda")
@@ -122,27 +123,60 @@ class Kiosk:
 
     def emit(self, *event):
         if event[0] == "camera_snapshot":
-            if self.snapshot_slot.acquire(blocking=False):
-                try:
-                    self.snapshot_work.submit(self.fetch_photo, *event[1:])
-                except RuntimeError:  # Broker shutdown can overlap executor shutdown.
-                    self.snapshot_slot.release()
+            _, message, payload = event
+            source = f"Snapshot #{message.order} on {message.topic!r}"
+            if not self.snapshot_slot.acquire(blocking=False):
+                SNAPSHOT_LOG.info("%s ignored (another snapshot is still processing or waiting for a QR)", source)
+                return
+            self.snapshot_source = source
+            try:
+                self.snapshot_work.submit(self.fetch_photo, message, payload)
+            except RuntimeError:  # Broker shutdown can overlap executor shutdown.
+                SNAPSHOT_LOG.info("%s ignored (snapshot worker is shutting down)", source)
+                self.release_snapshot()
             return
         self.events.put(event)
 
+    def release_snapshot(self):
+        # Clear the receipt before the MQTT thread can claim the slot for its successor.
+        self.snapshot_source = None
+        self.snapshot_slot.release()
+
     def fetch_photo(self, message, payload):
         try:
-            photo = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes)
+            photo = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source)
         except Exception as error:
             self.stats.unparsed(message, payload, str(error) or type(error).__name__)
-            self.snapshot_slot.release()
+            self.release_snapshot()
         else:
             self.emit("photo_ready", photo, self.clock() + 30)
 
+    def report_photo_wait(self, at):
+        if self.pending_photo is None:
+            return
+        if self.screen.page == "sleep":
+            reason = "display is asleep"
+        elif at < self.retry_paint_at:
+            reason = "HDMI presentation failed, retry pending"
+        elif not self.display.output or self.display.lost_signal:
+            reason = "HDMI is disconnected"
+        elif self.visible_reminder:
+            reason = "scan prompt covers the QR"
+        else:
+            page = "greeting" if self.screen.greeting else self.screen.page
+            if page in ("agenda", "details", "greeting", "welcome"):
+                page = f"personalized {page}"
+            reason = f"no visible QR on the {page} page"
+        if reason != self.photo_wait_reason:
+            SNAPSHOT_LOG.info("%s display deferred (%s)", self.snapshot_source, reason)
+            self.photo_wait_reason = reason
+
     def expire_photos(self, at):
         if self.pending_photo is not None and at >= self.pending_until:
+            SNAPSHOT_LOG.info("%s not displayed within 30 seconds (%s)", self.snapshot_source,
+                              self.photo_wait_reason or "no successful HDMI presentation")
             self.pending_photo = None
-            self.snapshot_slot.release()
+            self.release_snapshot()
         if self.active_photo is not None and at >= self.active_until:
             self.active_photo = self.public_photo_token = None
             self.stats.select_snapshot(None, 0)
@@ -466,6 +500,7 @@ class Kiosk:
         kind, *args = event
         if kind == "photo_ready":
             self.pending_photo, self.pending_until = args
+            self.photo_wait_reason = None
             if self.screen.page in ("board", "agenda") and not self.display.lost_signal:
                 self.photo_dirty = True
         elif kind == "scan":
@@ -666,7 +701,9 @@ class Kiosk:
                     if photo is self.pending_photo:
                         self.active_photo, self.pending_photo = photo, None
                         self.active_until = self.clock() + 30
-                        self.snapshot_slot.release()
+                        SNAPSHOT_LOG.info("%s displayed on HDMI (%s)", self.snapshot_source,
+                                          "public board" if board else "personal agenda")
+                        self.release_snapshot()
                         self.public_photo_token = None
                         self.stats.select_snapshot(None, 0)
                     if board and self.public_photo_token is None:
@@ -729,6 +766,7 @@ class Kiosk:
             self.next_page = at + 8
         # Present the first-name greeting before scheduling any agenda reads.
         image = self.paint(at, now)
+        self.report_photo_wait(at)
         visible = None
         if self.screen.page == "board" and self.display.output and not self.dirty and not self.display.lost_signal:
             visible = DisplayedBoard(self.page, self.variant, self.display.output.size, self.page_count, image)
@@ -766,6 +804,8 @@ class Kiosk:
         self.work.shutdown(wait=False, cancel_futures=True)
         self.identity_work.shutdown(wait=False, cancel_futures=True)
         self.snapshot_work.shutdown(wait=True, cancel_futures=True)
+        if self.snapshot_source is not None:
+            SNAPSHOT_LOG.info("%s not displayed (kiosk is shutting down)", self.snapshot_source)
         self.web_board.close()
         if self.display.output:
             try:

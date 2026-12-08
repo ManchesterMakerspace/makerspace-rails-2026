@@ -1,6 +1,7 @@
+from contextlib import closing, redirect_stderr
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
+from io import BytesIO, StringIO
 from threading import Event, Thread
 from types import SimpleNamespace
 import time
@@ -12,6 +13,7 @@ from PIL import Image
 from welcomepi.app import Kiosk
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt, subscriptions
+from welcomepi.logs import kiosk_logging
 from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.render import snapshot_tile
 from welcomepi.snapshot import download, load_snapshot, parse
@@ -35,8 +37,10 @@ class SnapshotIntake(unittest.TestCase):
                                  ('>"\r\n', "2026-12-07 13:00:00 EST"), (", ", "2026-12-07 13:00:00 EST")]:
             self.assertEqual(parse((url + suffix).encode(), NOW), (url, expected))
         self.assertEqual(parse(url.encode() + b"\xff\x00", NOW)[0], url)
-        for bad in ("file:///photo", "http://", "http://example.org:99999/x", "http://host/bad%2Z"):
-            with self.assertRaises(ValueError):
+        for bad, reason in [(", caption", "Missing snapshot URL"), ("file:///photo", "scheme"),
+                            ("http://", "Missing host"), ("http://example.org:99999/x", "[Pp]ort"),
+                            ("http://host/bad%2Z", "percent escape"), ("http://host/a<b", "Illegal character")]:
+            with self.subTest(url=bad), self.assertRaisesRegex(ValueError, reason):
                 parse(bad.encode(), NOW)
 
     def test_oversized_dimensions_report_failure_before_decode_then_accept_full_hd(self):
@@ -141,9 +145,12 @@ class SnapshotHTTP(unittest.TestCase):
                                                   "/missing-host": "http:///photo", "/bad-redirect": "ftp://host/photo"}[self.path])
                     self.end_headers()
                     return
-                denied = self.path == "/denied" or (self.path == "/camera" and
-                                                    self.headers.get("Authorization") != "Basic dXNlcjpwdw==")
-                self.send_response(403 if denied else 200)
+                if self.path.startswith("/bad-status"):
+                    self.wfile.write(self.path.encode() + b"\r\n")
+                    return
+                denied = self.path.startswith("/denied") or (
+                    self.path == "/camera" and self.headers.get("Authorization") != "Basic dXNlcjpwdw==")
+                self.send_response(403 if denied else 200, message=self.path if denied else None)
                 if self.path in ("/exact", "/declared"):
                     self.send_header("Content-Length", str(len(png) + int(self.path == "/declared")))
                 self.end_headers()
@@ -177,6 +184,58 @@ class SnapshotHTTP(unittest.TestCase):
     def test_camera_url_with_credentials(self):
         url = self.base.replace("://", "://user:pw@") + "/camera"
         self.assertEqual(download(url, len(self.png)), self.png)
+
+    def test_snapshot_outcomes_on_stderr_with_every_log_destination(self):
+        for destination in ("stderr", "local syslog", "remote syslog"):
+            config = dict(ENV, SNAPSHOT_TOPIC="camera/snapshots", FLOORPLAN_TOPICS="")
+            if destination == "remote syslog":
+                config.update(WELCOMEPI_SYSLOG_HOST="192.0.2.1", WELCOMEPI_SYSLOG_PORT="514")
+            settings = Settings.load(config)
+            kiosk = Kiosk(settings, Mock(), Mock(), Mock(output=None))
+            with patch("welcomepi.inputs.mqtt.Client") as factory:
+                factory.return_value.loop_start.return_value = 0
+                client = start_mqtt(settings, kiosk.emit, kiosk.stats)
+
+            def receive(suffix, text):
+                client.on_message(client, None, SimpleNamespace(topic="/camera/snapshots/" + suffix,
+                                                                payload=text.encode(), retain=True))
+                kiosk.snapshot_work.submit(lambda: None).result(10)
+
+            stderr = StringIO()
+            with self.subTest(destination=destination), redirect_stderr(stderr), \
+                    patch("welcomepi.logs.LOCAL_SYSLOG") as local, patch("welcomepi.logs.SysLogHandler") as syslog:
+                local.is_socket.return_value = destination == "local syslog"
+                with kiosk_logging(settings), closing(kiosk):
+                    receive("empty", "")
+                    receive("CamTeST", "ignored")
+                    receive("bad", self.base + "/bad%2Z, private caption")
+                    receive("denied", self.base + "/denied?token=private-token")
+                    receive("bad-status", self.base + "/bad-status?token=private-token")
+                    receive("invalid", self.base + "/invalid")
+                    receive("front", self.base.replace("://", "://user:private-password@") + "/exact?token=private-token")
+                    receive("busy", self.base + "/exact")
+                log = stderr.getvalue()
+                self.assertEqual(log.count("Received MQTT snapshot"), 8)
+                self.assertIn("ignored empty payload", log)
+                self.assertIn("ignored test suffix", log)
+                self.assertIn("retained=True", log)
+                self.assertIn("on '/camera/snapshots/bad' is unparsable (Invalid percent escape", log)
+                self.assertIn("on '/camera/snapshots/denied' parsed, fetch failed (ValueError: HTTP 403 Forbidden)", log)
+                self.assertIn("on '/camera/snapshots/bad-status' parsed, fetch failed "
+                              "(ValueError: Invalid HTTP response status line)", log)
+                self.assertIn("on '/camera/snapshots/invalid' parsed and fetched 7 bytes", log)
+                self.assertIn("on '/camera/snapshots/invalid' was fetched but cannot be displayed "
+                              "(Invalid snapshot image: unrecognized image format)", log)
+                self.assertIn(f"on '/camera/snapshots/front' parsed and fetched {len(self.png)} bytes", log)
+                self.assertIn("on '/camera/snapshots/busy' ignored (another snapshot", log)
+                self.assertIn("on '/camera/snapshots/front' not displayed (kiosk is shutting down)", log)
+                for private in ("private-password", "private-token", "private caption"):
+                    self.assertNotIn(private, log)
+                if destination == "stderr":
+                    syslog.assert_not_called()
+                else:
+                    records = [call.args[0] for call in syslog.return_value.handle.call_args_list]
+                    self.assertFalse(any(record.name == "welcomepi.snapshot" for record in records))
 
     def test_rejections(self):
         for path, reason in [("/declared", "Content-Length"), ("/overflow", "body exceeds"),
