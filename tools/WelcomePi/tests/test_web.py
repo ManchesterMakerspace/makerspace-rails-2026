@@ -20,6 +20,7 @@ from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt
 from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.render import DARK, LIGHT, lamp_strip, render
+from welcomepi.snapshot import Snapshot
 from welcomepi.state import Screen, UTC
 from welcomepi.web import BoardServer, WebState, serve, system_statistics
 from welcomepi.web_board import FULL_HD, WebBoard, encode_board
@@ -395,7 +396,7 @@ class PublicFrames(unittest.TestCase):
     def offer_photo(self, color, caption="Camera at noon"):
         self.assertTrue(self.k.snapshot_slot.acquire(False))
         self.k.snapshot_source = "Snapshot #7 on 'camera/snapshots'"
-        photo = Image.new("RGB", (160, 80), color), caption
+        photo = Snapshot(Image.new("RGB", (160, 80), color), caption)
         self.k.handle(("photo_ready", photo, self.at + 30))
         return photo
 

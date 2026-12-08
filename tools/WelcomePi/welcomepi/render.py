@@ -776,12 +776,17 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
 
 
 def snapshot_tile(side, snapshot, dimmed=False):
-    photo, caption = snapshot
+    photo, caption = snapshot.image, snapshot.caption
     face = font(12, True)
-    # Two lines fit an Eastern date and time even at the smallest scannable QR.
-    lines = wrap(caption[:side * 2], face, side - 6)
+    width = side - 6
+    # Only measure bounded strings. The entire prefixed caption must fit the actual tile.
+    if snapshot.camera and len(snapshot.camera) + 1 + len(caption) <= side * 2:
+        candidate = f"{snapshot.camera} {' '.join(caption.split())}"
+        if face.getlength(candidate) <= width:
+            caption = candidate
+    lines = wrap(caption[:side * 2], face, width)
     if len(lines) > 2:
-        lines = [lines[0], fit(" ".join(lines[1:]), face, side - 6)]
+        lines = [lines[0], fit(" ".join(lines[1:]), face, width)]
     heights = [face.getbbox(line, anchor="mt")[3] for line in lines]
     band = sum(heights) + max(0, len(lines) - 1) + 4
     square = Image.new("RGB", (side, side), "black")

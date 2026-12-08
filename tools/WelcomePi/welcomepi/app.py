@@ -22,7 +22,7 @@ from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
 from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
-from .snapshot import load_snapshot
+from .snapshot import Snapshot, camera_name, load_snapshot
 from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
 from .web import WebState, serve, system_statistics
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
@@ -145,13 +145,13 @@ class Kiosk:
 
     def fetch_photo(self, message, payload):
         try:
-            photo = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source,
-                                  insecure=self.settings.snapshot_insecure)
+            image, caption = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source,
+                                           insecure=self.settings.snapshot_insecure)
         except Exception as error:
             self.stats.unparsed(message, payload, str(error) or type(error).__name__)
             self.release_snapshot()
         else:
-            self.emit("photo_ready", photo, self.clock() + 30)
+            self.emit("photo_ready", Snapshot(image, caption, camera_name(message.topic)), self.clock() + 30)
 
     def report_photo_wait(self, at):
         if self.pending_photo is None:

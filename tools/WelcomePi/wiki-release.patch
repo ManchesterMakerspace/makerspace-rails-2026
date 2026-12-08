@@ -1,5 +1,5 @@
 diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspace/members/check-in-activity.md
-index e7dea43..f401016 100644
+index e7dea43..85b8706 100644
 --- a/digital-makerspace/members/check-in-activity.md
 +++ b/digital-makerspace/members/check-in-activity.md
 @@ -22,6 +22,32 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
@@ -22,7 +22,7 @@ index e7dea43..f401016 100644
 +
 +The public board changes colors and moves the portal QR through all four corners to reduce monitor burn-in. The QR can extend past the colored title bar into a clear corner. It stays steady as the lists page, so you can keep your phone aimed at it. A fresh door check-in or a tap on the display's reader brightens a dim board. Greetings, agendas and details stay at normal brightness and use a different layout the next time you open them.
 +
-+A camera photo with a timestamp can cover the portal QR for 30 seconds. The QR returns when the photo expires. A photo first shown on your agenda appears on the LAN board only after the entrance display shows it on the public board.
++A camera photo with a timestamp can cover the portal QR for 30 seconds. A label such as **Garage 12-07 12:45 EST** gives the camera name when it fits. Smaller tiles show the timestamp alone. The QR returns when the photo expires. A photo first shown on your agenda appears on the LAN board only after the entrance display shows it on the public board.
 +
 +### Using an information card
 +

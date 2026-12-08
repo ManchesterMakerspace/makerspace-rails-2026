@@ -1,5 +1,6 @@
 """Bounded HTTP snapshot retrieval. The subprocess owns all network resources."""
 from base64 import b64encode
+from dataclasses import dataclass
 import http.client
 from io import BytesIO
 from pathlib import Path
@@ -8,14 +9,35 @@ import ssl
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING
 import warnings
 from urllib.parse import unquote_to_bytes, urljoin, urlsplit
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 URL_CHAR = r"A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-"
 DEADLINE = 8
 # One full-HD frame is under 8 MiB at four bytes per pixel. Leave room on the
 # 512 MB Pi for orientation, alpha compositing, and the active display buffers.
 MAX_SNAPSHOT_PIXELS = 1920 * 1080
+
+
+@dataclass(frozen=True, eq=False)
+class Snapshot:
+    image: "Image.Image"
+    caption: str
+    camera: str = ""
+
+
+def camera_name(topic):
+    # The final two levels of a camera event are <camera>/<event>.
+    levels = topic.strip("/").rsplit("/", 2)
+    if len(levels) >= 2:
+        first = re.match(r"[^\W\d_]+", levels[-2])
+        if first:
+            return first.group()
+    return ""
 
 
 def validate(url):
@@ -51,7 +73,11 @@ def parse(payload, when):
     url = fields[0] if len(fields) == 2 else re.sub(f"[^{URL_CHAR}]+$", "", value)
     validate(url)
     caption = fields[1].strip() if len(fields) == 2 else ""
-    return url, caption or when.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S %Z")
+    if not caption:
+        return url, when.astimezone(EASTERN).strftime("%m-%d %H:%M %Z")
+    caption = re.sub(r"(?<!\w)\d{4}-(?=\d{1,2}-\d{1,2}(?!\d))", "", caption, count=1)
+    caption = re.sub(r"(?<![\d:])(\d{1,2}:[0-5]\d):[0-5]\d(?:[.,]\d+)?(?![\d:])", r"\1", caption, count=1)
+    return url, caption
 
 
 def get(url, limit, *, insecure=False):

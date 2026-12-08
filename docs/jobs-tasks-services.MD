@@ -102,7 +102,9 @@ reaches HDMI, a worker reads actionable individual-tool requests within the memb
 assigned shops and tools. Missing or failed results leave volunteer opportunities visible.
 Assignment changes invalidate cached results. Admins have maroon local screens and see
 host uptime, active interface addresses and the installed script timestamp on their agenda.
-HDMI and LAN snapshot captions use the same 12-pixel font beneath the photo.
+HDMI and LAN snapshot captions use the same 12-pixel font beneath the photo. Both shorten
+timestamps to month, day, hours and minutes, preserving the supplied time zone. Each tile
+adds the camera's leading name from the MQTT topic when the entire label fits on one line.
 
 An unassigned local NFC tag can open a public information screen. WelcomePi
 reads NDEF URI records in order, or Text records when there are no URIs, and
