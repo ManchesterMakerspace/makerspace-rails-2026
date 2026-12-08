@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
+from urllib.response import addinfourl
 
 import paho.mqtt.client as mqtt
 from pymongo import MongoClient
@@ -87,7 +88,8 @@ class SyslogTests(unittest.TestCase):
                     patch("welcomepi.ledger.build_opener") as opener:
                 local.is_socket.return_value = destination == "local"
                 opener.return_value.open.side_effect = [BytesIO(b'{"ok":false,"error":"missing_scope"}'),
-                    BytesIO(metadata), HTTPError(url, 403, url, {}, None), BytesIO(metadata), BytesIO(b"invalid")]
+                    BytesIO(metadata), HTTPError(url, 403, url, {}, None), BytesIO(metadata),
+                    addinfourl(BytesIO(b"invalid"), {}, url)]
                 with kiosk_logging(config):
                     for token in ("", "test-bearer-token", "test-bearer-token", "test-bearer-token"):
                         self.assertIsNone(fetch_avatar(token, ref))
@@ -102,6 +104,44 @@ class SyslogTests(unittest.TestCase):
                                       if "ERROR Custom Ledger avatar" in line], records)
                 self.assertNotIn("test-private-signature", messages)
                 self.assertNotIn("test-bearer-token", messages)
+
+    def test_slack_html_status_and_complete_body_reach_stderr_and_configured_syslog(self):
+        file_id = "F123"
+        token = "test-bearer-token"
+        url = "https://files.slack.com/private?signature=test-private-signature"
+        metadata = json.dumps({"ok": True, "file": {"id": file_id, "mimetype": "image/jpeg",
+                                                     "url_private_download": url}}).encode()
+        escaped_url = url.replace("/", r"\/")
+        source = f'<html>\r\n<p>Accès refusé</p><a href="{url}">Help</a><script>file="{escaped_url}"</script>'
+        source += "x" * 980 + token + "</html>"
+        headers = {"Content-Type": "text/html; charset=iso-8859-1", "Set-Cookie": "test-session-cookie"}
+        expected = source.replace(url, "[private Slack URL]").replace(escaped_url, "[private Slack URL]").replace(token, "[redacted]")
+        for destination in ("local", "remote", "stderr"):
+            options = {"WELCOMEPI_SYSLOG_HOST": "192.0.2.1", "WELCOMEPI_SYSLOG_PORT": "514"} if destination == "remote" else {}
+            with self.subTest(destination=destination), redirect_stderr(StringIO()) as stderr, \
+                    patch("welcomepi.logs.LOCAL_SYSLOG") as local, patch("welcomepi.logs.SysLogHandler") as syslog, \
+                    patch("welcomepi.ledger.build_opener") as build:
+                local.is_socket.return_value = destination == "local"
+                body = source.encode("iso-8859-1")
+                build.return_value.open.side_effect = [BytesIO(metadata), addinfourl(BytesIO(body), headers, url, 200),
+                                                       BytesIO(metadata), HTTPError(url, 403, "Forbidden", headers, BytesIO(body))]
+                with kiosk_logging(settings(WELCOMEPI_SLACK_TOKEN=token, **options)):
+                    for _ in range(2):
+                        self.assertIsNone(fetch_avatar(token, Avatar(file_id, "r1", "")))
+                lines = [line.split("ERROR ", 1)[1] for line in stderr.getvalue().splitlines() if "), body " in line]
+                for code in (200, 403):
+                    prefix = f"Custom Ledger avatar {file_id}: Slack returned HTML (HTTP {code}), body "
+                    parts = [line.removeprefix(prefix) for line in lines if line.startswith(prefix)]
+                    self.assertGreater(len(parts), 1)
+                    for index, part in enumerate(parts, 1):
+                        self.assertTrue(part.startswith(f"{index}/{len(parts)}: "))
+                    self.assertEqual(json.loads("".join(part.split(": ", 1)[1] for part in parts)), expected)
+                if destination == "stderr":
+                    syslog.assert_not_called()
+                else:
+                    records = [c.args[0].getMessage() for c in syslog.return_value.handle.call_args_list]
+                    self.assertEqual([message for message in records if "), body " in message], lines)
+                self.assertNotIn("test-session-cookie", stderr.getvalue())
 
     def test_hdmi_cable_events_reach_stderr_once_with_every_log_destination(self):
         remote = settings(WELCOMEPI_SYSLOG_HOST="192.0.2.1", WELCOMEPI_SYSLOG_PORT="514")

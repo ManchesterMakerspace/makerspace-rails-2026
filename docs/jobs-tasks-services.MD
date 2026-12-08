@@ -58,9 +58,15 @@ produces one warning naming the port. Reconnection produces an INFO entry.
 Both also go to stderr, visible in `journalctl -b -u welcomepi.service`,
 including when syslog goes to a remote collector. Local taps only
 control the display. Database access is read-only. The optional Slack credential
-reads the current Ledger avatar into RAM. If a custom avatar fails to load,
-stderr and the configured syslog report the failing step. The character sheet
-uses its rank icon when the private image is unavailable.
+reads the current Ledger avatar into RAM. When the 512-pixel download fails
+content validation, the kiosk tries Slack's other private URL if available,
+then the same revision's 1254-pixel JPEG if it has a recorded checksum.
+It verifies that checksum before resizing and rechecks consent and the current
+revision before display. For each image request that receives HTML, stderr and
+the configured syslog record the Slack file ID, HTTP status and HTML source
+before any fallback. Long responses span numbered records up to the existing
+download limit. The character sheet uses its rank icon when the private image
+is unavailable.
 
 The kiosk lays out every page within the configured `WELCOMEPI_INSET` margins,
 with individual edge overrides for monitor overscan. The LAN image uses the same
