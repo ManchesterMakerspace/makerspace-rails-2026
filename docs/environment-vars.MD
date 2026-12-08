@@ -26,7 +26,7 @@ job to check the release bytes a second time. Both are workflow-local.
 
 | Variable | Secret? | Requirement and default |
 | --- | --- | --- |
-| `MLAB_URI`, `LEDGER_URI` | Yes | Both required. Include the Rails source database and Ledger database names in their respective MongoDB URIs. |
+| `MLAB_URI`, `LEDGER_URI` | Yes | Both required. Include the Rails source database and Ledger database names in their respective MongoDB URIs. For local checkout screens, the `MLAB_URI` account also needs `find` on `checkout_approvers`, `tool_checkout_requests` and `tool_groups`. |
 | `MQTT_HOST` | No | Required broker hostname. |
 | `MQTT_TLS`, `MQTT_PORT` | No | TLS defaults to `true` and port 8883. Setting TLS to `false` uses port 1883 by default. Set the port explicitly to override either default. |
 | `MQTT_CAFILE` | No | Optional path on the Pi to a readable PEM CA bundle for verifying the MQTT broker. Unset or empty uses system trust. Applies when MQTT TLS and broker verification are enabled. |

@@ -17,7 +17,7 @@ from welcomepi.ledger import Avatar, Details
 from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.reader import CardPresence
 from welcomepi.recent import Checkin
-from welcomepi.state import CardMatch, Directory, INFORMATION_SECONDS, Screen, UTC
+from welcomepi.state import ApprovalScope, CardMatch, Directory, INFORMATION_SECONDS, Screen, UTC
 
 
 NOW = datetime(2026, 11, 22, 15, tzinfo=UTC)
@@ -45,23 +45,50 @@ class Transitions(unittest.TestCase):
         self.mara, self.lee, self.jo = [self.cache.lookup(uid, NOW) for uid in ["01", "02", "03"]]
         self.s = Screen(0)
 
-    def test_three_scans_with_either_initial_source_and_door_echo(self):
+    def test_only_same_local_card_advances_the_member_sequence(self):
         for local in (True, False):
             screen = Screen(0)
             screen.scan(self.mara, local, 1)
             self.assertEqual(screen.page, "agenda")
             screen.scan(self.mara, False, 2)
             self.assertEqual(screen.page, "agenda")
+            if not local:
+                screen.scan(self.mara, True, 2.5)
+                self.assertEqual(screen.page, "agenda")
             screen.scan(self.mara, True, 3)
             screen.scan(self.mara, False, 4)
-            self.assertEqual(screen.page, "details")
+            self.assertEqual(screen.page, "checkouts")
             screen.scan(self.mara, True, 5)
+            self.assertEqual(screen.page, "details")
+            screen.scan(self.mara, True, 6)
             self.assertEqual((screen.page, screen.member), ("board", None))
 
+    def test_rapid_taps_wait_for_assignment_and_another_uid_starts_a_new_visit(self):
+        signed = replace(self.mara, signed=True)
+        self.s.scan(signed, True, 1)
+        self.s.scan(signed, True, 2)
+        self.assertEqual(self.s.waiting_taps, 1)
+        self.s.set_scope(ApprovalScope(tools=frozenset(["lathe"])), 3)
+        self.assertEqual(self.s.page, "details")
+        self.s.scan(replace(signed, uid="09"), True, 4)
+        self.assertEqual((self.s.page, self.s.member.uid, self.s.scope), ("agenda", "09", None))
+
+    def test_board_member_sequence_uses_own_assignments(self):
+        board = replace(self.mara, role="board_member")
+        for scope, second in [(ApprovalScope(), "checkouts"), (ApprovalScope(frozenset(["wood"])), "details"),
+                              (ApprovalScope(assignment_verified=False), "details")]:
+            screen = Screen(0)
+            screen.scan(board, True, 1)
+            screen.set_scope(scope, 2)
+            screen.scan(board, True, 3)
+            self.assertEqual(screen.page, second)
+
     def test_newest_door_arrival_handoff_and_local_preemption(self):
-        self.s.scan(self.mara, False, 1)
+        self.s.scan(self.mara, True, 1)
         self.s.scan(self.mara, True, 5)
         self.s.scan(self.lee, False, 20)
+        self.s.scan(self.mara, True, 22)
+        self.assertEqual((self.s.page, self.s.pending), ("details", self.lee))
         self.s.scan(self.jo, False, 33)
         self.s.tick(34.99, NOW)
         self.assertEqual(self.s.member, self.mara)
@@ -77,6 +104,7 @@ class Transitions(unittest.TestCase):
         self.s.scan(self.mara, True, 2)
         self.s.scan(self.lee, False, 24)
         self.s.scan(self.mara, True, 25)
+        self.s.scan(self.mara, True, 26)
         self.s.tick(90, NOW)
         self.assertEqual((self.s.page, self.s.member, self.s.pending), ("board", None, None))
 
@@ -94,7 +122,7 @@ class Transitions(unittest.TestCase):
         self.assertEqual((self.s.page, self.s.member), ("agenda", self.lee))
 
     def test_reassignment_invalidates_pending_and_current_page(self):
-        self.s.scan(self.mara, False, 1)
+        self.s.scan(self.mara, True, 1)
         self.s.scan(self.mara, True, 2)
         self.s.scan(self.lee, False, 3)
         self.cache.update("cards", "update", {**self.pairs[1][1], "member_id": self.jo.member_id})
@@ -676,6 +704,8 @@ class Controller(unittest.TestCase):
             self.k.tick()
             variants["agenda"].append(self.frames[-1].variant)
             self.scan("AA")
+            self.assertEqual(self.k.screen.page, "checkouts")
+            self.scan("AA")
             variants["details"].append(self.frames[-1].variant)
             self.finish("details", Details([("Character sheet", [("Example", "")])]))
             self.assertEqual(self.frames[-1].variant, variants["details"][-1])
@@ -869,6 +899,9 @@ class Controller(unittest.TestCase):
         self.assertFalse(self.frames[-1].greeting)
         self.assertEqual(set(self.frames[-1].data), {"reservations"})
         self.scan("AA")
+        self.assertEqual(self.k.screen.page, "agenda")
+        self.scan("AA")
+        self.scan("AA")
         self.assertFalse(self.frames[-1].greeting)
         ref = Avatar("F1", "rev", "")
         self.finish("details", Details([], 2, ref))
@@ -879,6 +912,34 @@ class Controller(unittest.TestCase):
         self.assertNotIn("avatar", self.k.data)
         self.assertEqual(self.k.screen.member.first, "Lee")
         self.assertTrue(self.frames[-1].greeting)
+
+    def test_admin_local_queue_waits_for_hdmi_and_late_rows_cannot_follow_grant_changes(self):
+        self.pairs[0][0]["role"] = "admin"
+        self.preload()
+        self.scan("AA", False)
+        self.assertFalse(any(name in ("checkout_scope", "request_queue", "system_statistics") for name, _ in self.k.jobs))
+        self.scan("AA")
+        self.finish("checkout_scope", ApprovalScope(tools=frozenset(["lathe"])))
+        self.finish("opportunities", [("Sweep", "1 pt")])
+        self.assertFalse(any(name == "request_queue" for name, _ in self.k.jobs))
+        self.at += 3
+        with patch.object(self.display.output, "present", side_effect=OSError("unplugged")):
+            self.k.tick()
+        self.assertFalse(any(name == "request_queue" for name, _ in self.k.jobs))
+        self.at += 2
+        self.k.tick()
+        tag = self.k.screen_tag()
+        self.assertFalse(self.frames[-1].greeting)
+        self.assertNotIn(("request_queue", tag), self.frames[-1].jobs)
+        self.k.jobs["request_queue", tag].set_running_or_notify_cancel()
+        self.k.handle(("information_change", "checkout_approvers", self.at))
+        self.k.tick()
+        self.finish("checkout_scope", ApprovalScope())
+        self.finish("request_queue", [("Private", "Lathe · Wood")], tag=tag)
+        self.assertNotIn("request_queue", self.k.data)
+        self.assertNotIn("request_queue", self.k.board_data)
+        self.scan("AA")
+        self.assertEqual(self.k.screen.page, "details")
 
     def test_web_board_keeps_receiving_public_results_through_private_and_card_sessions(self):
         self.preload()
@@ -893,6 +954,8 @@ class Controller(unittest.TestCase):
             self.at += 3
             self.k.tick()
             self.assertFalse(self.frames[-1].greeting)
+            self.scan("AA")
+            self.finish("checkout_columns", ([("Wood", "Member request")], []))
             self.scan("AA")
             self.finish("details", Details([("Kudos received", [("Private thanks", "")])]))
             self.information_card("CC", "eventbrite")
@@ -1053,6 +1116,10 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertEqual((self.frames[-1].greeting, self.frames[-1].data["reservations"]), (False, rows))
         self.scan("BB")
+        self.assertEqual((self.k.screen.page, self.k.screen.member.uid), ("agenda", "BB"))
+        self.scan("BB")
+        self.assertEqual(self.k.screen.page, "checkouts")
+        self.scan("BB")
         self.assertEqual((self.k.screen.page, self.k.screen.member.uid), ("details", "BB"))
 
     def test_cold_uid_lookup_starts_after_first_frame_and_uses_card_instead_of_recorded_name(self):
@@ -1160,9 +1227,10 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.screen.page, "board")
         self.scan("AA")
         self.scan("AA")
+        self.assertEqual(self.k.screen.page, "checkouts")
         self.k.handle(("checkin", record, self.at, "activity/checkins/#", True))
         self.k.tick()
-        self.assertEqual((self.k.screen.page, self.k.screen.member.first), ("details", "Mara"))
+        self.assertEqual((self.k.screen.page, self.k.screen.member.first), ("checkouts", "Mara"))
 
     def test_startup_seed_merges_with_mqtt_and_board_refreshes_from_memory(self):
         with patch.object(self.k, "submit", wraps=self.k.submit) as submit:
@@ -1202,6 +1270,7 @@ class Controller(unittest.TestCase):
 
     def test_ledger_failure_is_visible_only_on_requested_page(self):
         self.preload()
+        self.scan("AA")
         self.scan("AA")
         self.scan("AA")
         with self.assertLogs("welcomepi.app"):

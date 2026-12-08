@@ -116,7 +116,7 @@ A fresh change on one of the following collection topics triggers a read of the 
 | Reservations | `reservations`, `members`, `shops`, `tools` |
 | Impact | `tool_checkouts`, `volunteer_credits`, `volunteer_tasks`, `volunteer_events`, `eventbrite_events`, `members` |
 
-The bridge watches makerauth. The impact card reads kudos and group quest totals directly from Ledger on each data refresh. Its one-minute spotlight rotates locally.
+The bridge watches makerauth. A fresh `checkout_approvers` change invalidates the current local visitor's approval scope and triggers a fresh read. Personal pages also refresh every 15 seconds. The impact card reads kudos and group quest totals directly from Ledger on each data refresh. Its one-minute spotlight rotates locally.
 
 Messages start with an operation and its Unix publication time in seconds, followed by the document body. Change-stream messages use a `{"document": …}` envelope and the operation from the topic. Door activity also accepts a bare check-in document. The kiosk uses both the publication time and the check-in time to decide whether to wake the display. Both must be less than two minutes old and at most ten seconds ahead of the Pi. Retained check-ins do not trigger a greeting. Retained or incomplete directory updates trigger a directory refresh from MongoDB. [Message handling](welcomepi/inputs.py) · [Check-in parser](welcomepi/checkin_payload.py)
 
@@ -144,7 +144,7 @@ The following shell snippet prints a Mosquitto ACL fragment for the subscription
 collection_grants() {
     for collection in members cards checkins eventbrite_events invoice_options \
                       volunteer_tasks fix_tickets shops tools reservations \
-                      tool_checkouts volunteer_credits volunteer_events
+                      tool_checkouts checkout_approvers volunteer_credits volunteer_events
     do
         for operation in insert update replace delete
         do

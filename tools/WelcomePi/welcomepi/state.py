@@ -21,7 +21,8 @@ INFORMATION_TITLES = {
 }
 HANDOFF_SECONDS = 30
 SLEEP_SECONDS = 4 * 3600
-MEMBER_FIELDS = ("_id", "firstname", "lastname", "status", "role", "expirationTime", "merged_at")
+MEMBER_FIELDS = ("_id", "firstname", "lastname", "status", "role", "expirationTime", "merged_at",
+                 "resource_manager_shop_ids", "member_contract_signed_date")
 CARD_FIELDS = ("_id", "uid", "member_id", "validity")
 
 
@@ -74,6 +75,16 @@ def checkin_time(doc):
 
 
 @dataclass(frozen=True)
+class ApprovalScope:
+    shops: frozenset = frozenset()
+    tools: frozenset = frozenset()
+    assignment_verified: bool = True
+
+    def __bool__(self):
+        return bool(self.shops or self.tools)
+
+
+@dataclass(frozen=True)
 class Identity:
     member_id: object
     card_id: object
@@ -82,6 +93,12 @@ class Identity:
     role: str
     expires_ms: int
     last: str = ""
+    managed_shops: frozenset = frozenset()
+    signed: bool = False
+
+    @property
+    def reads_approver_assignment(self):
+        return self.signed or self.role in ("admin", "board_member")
 
     def valid(self, now):
         return self.expires_ms > now.timestamp() * 1000
@@ -95,9 +112,10 @@ def identify(card, member, now):
     expiry = member.get("expirationTime")
     if not isinstance(expiry, int) or expiry <= now.timestamp() * 1000:
         return None
-    return Identity(member["_id"], card["_id"], card["uid"],
-                    member.get("firstname") or "member", member.get("role") or "member", expiry,
-                    member.get("lastname") or "")
+    role = member.get("role") or "member"
+    shops = member.get("resource_manager_shop_ids") if role in ("resource_manager", "admin", "board_member") else ()
+    return Identity(member["_id"], card["_id"], card["uid"], member.get("firstname") or "member", role, expiry,
+                    member.get("lastname") or "", frozenset(shops or ()), bool(member.get("member_contract_signed_date")))
 
 
 class Directory:
@@ -146,6 +164,9 @@ class Screen:
         self.record_first = ""
         self.info_uid = None
         self.member = None
+        self.local = False
+        self.scope = None
+        self.waiting_taps = 0
         self.pending = None
         self.generation = 0
         self.visit = 0  # Stable across data invalidation and greeting enrichment.
@@ -153,9 +174,12 @@ class Screen:
         self.dated_welcome_presented = False
         self.entered = self.last_activity = started
 
-    def show(self, page, at, member=None, *, record_first=""):
+    def show(self, page, at, member=None, *, record_first="", local=False, scope=None):
         self.page, self.member, self.entered = page, member, at
         self.record_first = record_first
+        self.local, self.scope, self.waiting_taps = local, scope, 0
+        if local and scope is None and not member.reads_approver_assignment:
+            self.scope = ApprovalScope(member.managed_shops)
         self.info_uid = None
         self.greeting = page == "agenda"
         self.pending = None
@@ -171,7 +195,7 @@ class Screen:
 
     def greet_record(self, name, at):
         first = name.split()[0]
-        if self.page == "details":
+        if self.page in ("checkouts", "details"):
             return False
         self.last_activity = max(at, self.last_activity)
         if self.page != "welcome" or self.record_first != first:
@@ -185,23 +209,65 @@ class Screen:
     def scan(self, member, local, at):
         self.last_activity = max(at, self.last_activity)
         same = self.member is not None and member.member_id == self.member.member_id
-        if same:
-            if local and self.page == "agenda":
-                self.show("details", at, member)
-            elif local:
-                self.show("board", at)
+        if same and not local:
             return
-        if not local and self.page == "details" and at < self.entered + HANDOFF_SECONDS:
+        if local and self.local and same and uid_key(member.uid) == uid_key(self.member.uid):
+            if member != self.member:
+                visit = self.visit
+                self.update_member(member, at)
+                if visit != self.visit:
+                    return
+            if self.sequence:
+                self.advance(at)
+            else:
+                self.waiting_taps += 1
+            return
+        if not local and self.page in ("checkouts", "details") and at < self.entered + HANDOFF_SECONDS:
             self.pending = member
             return
-        self.show("agenda", at, member)
+        self.show("agenda", at, member, local=local)
+
+    @property
+    def sequence(self):
+        if not self.local:
+            return ()
+        if self.member.role in ("admin", "resource_manager") or self.member.managed_shops or self.scope:
+            return ("agenda", "details")
+        if self.scope is None:
+            return ()  # Await the scoped read before choosing a second screen.
+        if not self.scope.assignment_verified:
+            return ("agenda", "details")  # Keep the existing private details available during a read failure.
+        return ("agenda", "checkouts", "details")
+
+    def advance(self, at):
+        sequence = self.sequence
+        index = sequence.index(self.page) + 1
+        if index == len(sequence):
+            self.show("board", at)
+        else:
+            waiting, entered = self.pending, self.entered
+            self.show(sequence[index], at, self.member, local=True, scope=self.scope)
+            if waiting:
+                # Turning another personal page does not restart a waiting door arrival's deadline.
+                self.pending, self.entered = waiting, entered
+
+    def set_scope(self, scope, at):
+        previous, self.scope = self.scope, scope
+        if self.page not in self.sequence:
+            self.show("agenda", at, self.member, local=True, scope=scope)
+        elif previous is not None and previous != scope:
+            self.generation += 1  # Discard rows fetched with the old grants.
+        taps, self.waiting_taps = self.waiting_taps, 0
+        for _ in range(taps):
+            if self.local:
+                self.advance(at)
 
     def tick(self, at, now):
         idle = at - self.last_activity
         if idle >= SLEEP_SECONDS:
             if self.page != "sleep":
                 self.show("sleep", at)
-        elif ((self.page in ("welcome", "agenda", "details") and idle >= PERSONAL_SECONDS)
+        elif ((self.page in ("welcome", "agenda", "checkouts", "details") and idle >= PERSONAL_SECONDS)
               or (self.info_uid is not None and at - self.entered >= INFORMATION_SECONDS)
               or (self.member and not self.member.valid(now))):
             self.show("board", at)
@@ -219,5 +285,12 @@ class Screen:
             if not current or current.member_id != self.member.member_id:
                 self.show("board", at)
             elif current != self.member:
-                self.member = current
-                self.generation += 1
+                self.update_member(current, at)
+
+    def update_member(self, current, at):
+        old = self.member
+        if self.local and (old.role, old.managed_shops, old.signed) != (current.role, current.managed_shops, current.signed):
+            self.show("agenda", at, current, local=True)
+        else:
+            self.member = current
+            self.generation += 1

@@ -13,7 +13,7 @@ from pymongo.errors import ServerSelectionTimeoutError
 from welcomepi.data import RailsData
 from welcomepi.impact import Metric, WeeklyImpact, read_impact
 from welcomepi.ledger import LedgerData
-from welcomepi.state import CardMatch, EASTERN, UTC, day_bounds
+from welcomepi.state import ApprovalScope, CardMatch, EASTERN, UTC, day_bounds
 
 
 class Reads(TestCase):
@@ -154,6 +154,66 @@ class Reads(TestCase):
         self.assertIn("Pending", rows[0][1])
         self.assertIn("Mon 1:00 AM · Unpaid", rows[1][1])
         self.assertIn("Mon 9:00 AM", rows[2][1])
+
+    def test_personal_checkout_columns_sort_each_shop_and_include_own_open_groups(self):
+        art, wood = ObjectId(), ObjectId()
+        self.db.shops.insert_many([{"_id": art, "name": "art"}, {"_id": wood, "name": "Wood"}])
+        saw, lathe, pen = ObjectId(), ObjectId(), ObjectId()
+        self.db.tools.insert_many([{"_id": saw, "name": "Saw", "shop_id": wood},
+                                  {"_id": lathe, "name": "Lathe", "shop_id": wood},
+                                  {"_id": pen, "name": "Pen", "shop_id": art}])
+        group = self.db.tool_groups.insert_one({"name": "Bench tools", "shop_id": art}).inserted_id
+        self.db.tool_checkout_requests.insert_many([
+            {"member_id": self.id, "status": "open", "tool_id": saw},
+            {"member_id": self.id, "status": "open", "tool_group_id": group},
+            {"member_id": self.id, "status": "declined", "tool_id": lathe},
+            {"member_id": ObjectId(), "status": "open", "tool_id": pen}])
+        for tool, fields in [(lathe, {}), (pen, {"expires_on": self.today}),
+                             (saw, {"expires_on": self.today - timedelta(days=1)})]:
+            self.db.tool_checkouts.insert_one(dict(member_id=self.id, tool_id=tool, **fields))
+        self.assertEqual(self.source.checkout_columns(self.member, self.now),
+                         ([("art", "Bench tools"), ("Wood", "Saw")], [("art", "Pen"), ("Wood", "Lathe")]))
+
+    def test_scoped_queue_ranks_latest_identifiable_arrival_then_oldest_request(self):
+        shop, other = ObjectId(), ObjectId()
+        self.db.shops.insert_many([{"_id": shop, "name": "Wood"}, {"_id": other, "name": "Metal"}])
+        def tool(name, owner, **fields):
+            return self.db.tools.insert_one(dict(name=name, shop_id=owner, **fields)).inserted_id
+        lathe = tool("Lathe", shop)
+        mill = tool("Mill", other, allow_pending=True)
+        blocked = [tool("Grinder", other), tool("Hidden", shop, disabled=True), tool("Open", shop, open=True),
+                   tool("Advanced", shop, prerequisite_ids=[str(lathe)])]
+        self.db.checkout_approvers.insert_one({"member_id": self.id, "tool_ids": [str(mill)]})
+        scope = self.source.checkout_scope(replace(self.member, managed_shops=frozenset([str(shop)]), signed=True))
+        self.assertEqual(scope, ApprovalScope(frozenset([str(shop)]), frozenset([str(mill)])))
+        def request(name, tool_id, days, **fields):
+            person = dict(firstname=name, status="activeMember", expirationTime=self.member.expires_ms)
+            person.update(fields)
+            owner = self.db.members.insert_one(person).inserted_id
+            self.db.tool_checkout_requests.insert_one(dict(member_id=owner, tool_id=tool_id, status="open",
+                                                          request_date=self.now - timedelta(days=days)))
+            return owner
+        def arrive(owner, ago):
+            self.db.checkins.insert_one({"member_id": owner, "timeOf": self.now - ago})
+        oldest = request("Old", lathe, 10)
+        arrive(oldest, timedelta(hours=3, seconds=1))
+        arrive(request("Boundary", lathe, 1), timedelta(hours=3))
+        recent = request("Recent", mill, 2, status="pending")
+        for minutes in (179, 5):
+            arrive(recent, timedelta(minutes=minutes))
+        for _ in range(12):  # Beyond the size of the board's recent-arrival cache.
+            arrive(ObjectId(), timedelta(minutes=1))
+        for target in blocked:
+            request("Ineligible", target, 20)
+        request("Expired", lathe, 20, expirationTime=1)
+        request("Pending", lathe, 20, status="pending")
+        for fields in ({}, {"revoked_at": self.now}):
+            owner = request("Conflict", lathe, 3)
+            self.db.tool_checkouts.insert_one({"member_id": owner, "tool_id": lathe, **fields})
+        request("Waiting", mill, 2)
+        self.assertEqual(self.source.approvable_requests(scope, self.now),
+                         [("Recent", "Mill · Metal"), ("Boundary", "Lathe · Wood"),
+                          ("Old", "Lathe · Wood"), ("Waiting", "Mill · Metal")])
 
     def test_valid_checkouts_grace_through_eastern_day(self):
         for name, fields in [("Lathe", {"expires_on": self.today}), ("Saw", {}),

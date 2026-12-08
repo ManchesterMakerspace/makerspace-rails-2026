@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
-from itertools import zip_longest
+from itertools import groupby, zip_longest
 from math import ceil, sqrt
 from random import randint
 from threading import get_ident
@@ -33,6 +33,8 @@ LIGHT = Palette("#E8E4D7", "#192E30", "#435852", "#196154", "#24393D", "#EEF3E9"
 DARK = Palette("#18252C", "#E0E9E7", "#ABBEBF", "#91C9CB", "#253B47", "#F0E4CC", "#CBD5D9", "#526972")
 DIM_LIGHT = Palette("#91968B", "#101E1C", "#192B24", "#153027", "#14211E", "#A0A99B", "#93A698", "#637367")
 DIM_DARK = Palette("#0A1015", "#9BA9AB", "#829296", "#82A1A2", "#111D25", "#A9A69A", "#94A2A4", "#3A4B53")
+MAROON = Palette("#800000", "#FFFFFF", "#FFE1DB", "#FFE2AA", "#590000", "#FFFFFF", "#FFE1DB", "#E8A39B")
+QR_PAPER = "white"
 
 
 def font(size, bold=False):
@@ -93,7 +95,7 @@ def fit(text, face, width):
 def qr_modules(dimmed=False):
     code = qrcode.QRCode(box_size=1, border=4, error_correction=qrcode.constants.ERROR_CORRECT_M)
     code.add_data(HOME)
-    return code.make_image(fill_color="black", back_color="#AAAAAA" if dimmed else "white").convert("RGB")
+    return code.make_image(fill_color="black", back_color="#AAAAAA" if dimmed else QR_PAPER).convert("RGB")
 
 
 def qr_image(space, dimmed=False):
@@ -261,14 +263,14 @@ def lamp_strip(size, screen, variant, dimmed, insets, snapshot):
 
 
 class Canvas:
-    def __init__(self, size, *, variant=0, dimmed=False, stroke=0):
+    def __init__(self, size, *, variant=0, dimmed=False, stroke=0, admin=False):
         self.w, self.h = size
         self.stroke = stroke
         # Top-right, bottom-left, top-left, bottom-right for the QR or avatar.
         self.lower_header = variant % 2 == 1
         self.media_left = variant % VARIANT_COUNT in (1, 2)
         self.dimmed = dimmed
-        self.palette = palette_for(variant, dimmed)
+        self.palette = MAROON if admin else palette_for(variant, dimmed)
         self.image = Image.new("RGB", size, self.palette.paper)
         self.draw = ImageDraw.Draw(self.image)
         size = body_size(self.w, self.h)
@@ -383,11 +385,11 @@ class Canvas:
         height = min(self.title.size + self.small.size + 3 * self.pad, max(80, self.h // 3))
         return max(height, qr_modules(self.dimmed).width * 3 + self.pad) if board else height
 
-    def header(self, screen, today, date, details=None, avatar=None, *, spare=0):
+    def header(self, screen, today, date, details=None, avatar=None, *, spare=0, corner_width=0):
         board = screen.page == "board"
         height = self.header_height(board)
         board_qr = None
-        available = self.width
+        available = self.width - corner_width
         if board:
             modules = qr_modules(self.dimmed).width
             qr_side = (height - self.pad) // modules * modules
@@ -638,15 +640,77 @@ class Canvas:
                       anchor="rb")
         return count
 
-    def personal(self, page_name, data, bounds, page):
-        cue = ("Tap again to show your character or your private kudos and checkouts here."
-               if page_name == "agenda" else "Tap again to clear this screen.")
-        cue_lines = wrap(cue, self.small, self.width - 4 * self.small.size)
-        top, bottom, cue_y = self.reserve_footer(bounds, len(cue_lines) * (self.small.size + 3), self.pad // 2)
+    def tap_badge(self, screen):
+        sequence = screen.sequence
+        if not sequence or screen.page == sequence[-1]:
+            return None
+        lines = (f"{sequence.index(screen.page) + 1}/{len(sequence)}", "Tap Again")
+        face = self.small
+        padding = max(3, face.size // 4) + self.stroke
+        boxes = [face.getbbox(line, anchor="mt", stroke_width=self.stroke) for line in lines]
+        width = max(right - left for left, _, right, _ in boxes) + 2 * padding
+        heights = [bottom - top for _, top, _, bottom in boxes]
+        badge = Image.new("RGB", (width, sum(heights) + 2 * padding + 2), QR_PAPER)
+        draw = ImageDraw.Draw(badge)
+        y = padding
+        for line, box, height in zip(lines, boxes, heights):
+            draw.text((width // 2, y - box[1]), line, font=face, anchor="mt", fill=DARK.paper, stroke_width=self.stroke)
+            y += height + 2
+        return badge
+
+    def checkout_columns(self, columns, top, bottom, page):
+        gap = self.pad
+        width = (self.width - gap) // 2
+        face = self.bold
+        titles = ("Checkouts Requested", "Checkouts Held")
+        while face.size > 10 and max(face.getlength(t) for t in titles) + 2 * self.stroke > width:
+            face = font(face.size - 1, True)
+        capacity = max(2, (bottom - top) // self.line - 1)
+        layouts = []
+        for rows in columns if columns is not None else (None, None):
+            if rows:
+                sections = [(shop, [(name, "") for _, name in items]) for shop, items in groupby(rows, key=lambda r: r[0])]
+                layouts.append(section_pages(sections, self.body, width - 2 * self.stroke, capacity))
+            else:
+                layouts.append([[("text", "None" if rows is not None else "Loading…")]])
+        count = max(map(len, layouts))
+        for index, (title, pages) in enumerate(zip(titles, layouts)):
+            x = self.pad + index * (gap + width)
+            self.text(x, top, title, face, self.palette.accent)
+            y = top + self.line
+            for kind, label in pages[min(page % count, len(pages) - 1)]:
+                if label:
+                    body = self.bold if kind == "heading" else self.body
+                    self.text(x, y, fit(label, body, width - 2 * self.stroke), body)
+                y += self.line
+        return count
+
+    def personal(self, screen, data, bounds, page, badge):
+        if badge:
+            cue = "Next: character or private kudos" if screen.sequence[-2] == screen.page else ""
+        elif screen.page == "details":
+            cue = "Tap again to clear this screen."
+        else:
+            cue = "" if screen.local else "Tap your fob here to open your personal agenda."
+        side_room = max(badge.width + self.pad if badge else 0, 4 * self.small.size)
+        cue_width = max(1, self.width - 2 * side_room)
+        cue_lines = wrap(cue, self.small, cue_width)
+        footer = max(len(cue_lines) * (self.small.size + 3), badge.height if badge else self.small.size)
+        top, bottom, cue_y = self.reserve_footer(bounds, footer, self.pad // 2)
+        for line in cue_lines:
+            self.text(self.w // 2, cue_y, line, self.small, self.palette.muted, anchor="mt")
+            cue_y += self.small.size + 3
+        if screen.page == "checkouts":
+            return self.checkout_columns(data.get("checkout_columns"), top, bottom, page)
         capacity = max(2, (bottom - top) // self.line)
-        if page_name == "agenda":
-            sections = [("Your reservations", data.get("reservations", [])),
-                        ("Volunteer opportunities", data.get("opportunities", []))]
+        queue = data.get("request_queue") if screen.local else None
+        if screen.page == "agenda":
+            sections = []
+            if screen.local and screen.member.role == "admin":
+                sections.append(("System statistics", data.get("system_statistics", [("Loading…", "")])))
+            sections.append(("Your reservations", data.get("reservations", [])))
+            if not queue:
+                sections.append(("Volunteer opportunities", data.get("opportunities", [])))
         else:
             details = data.get("details")
             sections = details.sections if details else []
@@ -656,6 +720,13 @@ class Canvas:
         x = self.pad + (inset if self.media_left else 0)
         width = self.width - inset
         pages = section_pages(sections, self.body, width, capacity)
+        if queue:
+            if capacity - len(pages[-1]) < 2:
+                pages.append([])
+            last = pages[-1]
+            last.append(("heading", "Checkout Requests"))
+            for row in queue[:capacity - len(last)]:
+                last.append(("text", fit(paired(row), self.body, width)))
         p = page % len(pages)
         y = top
         for kind, line in pages[p]:
@@ -664,7 +735,7 @@ class Canvas:
             else:
                 self.text(x, y, line, self.body)
             y += self.line
-        if page_name == "agenda" and p == len(pages) - 1 and agenda_complete(data):
+        if screen.page == "agenda" and p == len(pages) - 1 and agenda_complete(data):
             events = data["events"]
             if events and bottom - y >= 2 * self.line:
                 self.heading(x, y, "Today on Eventbrite", width)
@@ -678,9 +749,6 @@ class Canvas:
             if qr:
                 qr_x = self.w - self.pad - qr.width if self.media_left else self.pad
                 self.paste_qr(qr, qr_x, bottom - qr.height if self.lower_header else y)
-        for line in cue_lines:
-            self.aligned_text(self.pad, cue_y, self.width, line, self.small, self.palette.muted)
-            cue_y += self.small.size + 3
         return len(pages)
 
 
@@ -689,7 +757,8 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
     left, top = insets[:2]
     viewport = drawable_size(size, insets)
     strip_height = strip[0].height if strip else 0
-    canvas = Canvas((viewport[0], viewport[1] - strip_height), variant=variant, dimmed=dimmed, stroke=stroke)
+    canvas = Canvas((viewport[0], viewport[1] - strip_height), variant=variant, dimmed=dimmed, stroke=stroke,
+                    admin=screen.local and screen.member.role == "admin")
     canvas.qr_position = None
     count = draw_page(canvas, screen, now, data, page, information_layout)
     if qr_bounds is not None and canvas.qr_position:
@@ -708,21 +777,23 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
 
 def snapshot_tile(side, snapshot, dimmed=False):
     photo, caption = snapshot
-    face = font(max(12, min(30, side // 10)), True)
-    line_height = face.size + 3
+    face = font(12, True)
     # Two lines fit an Eastern date and time even at the smallest scannable QR.
     lines = wrap(caption[:side * 2], face, side - 6)
     if len(lines) > 2:
         lines = [lines[0], fit(" ".join(lines[1:]), face, side - 6)]
-    band = len(lines) * line_height + 4
+    heights = [face.getbbox(line, anchor="mt")[3] for line in lines]
+    band = sum(heights) + max(0, len(lines) - 1) + 4
     square = Image.new("RGB", (side, side), "black")
     scale = min(side / photo.width, (side - band) / photo.height)
     size = (max(1, round(photo.width * scale)), max(1, round(photo.height * scale)))
     image = photo.resize(size, Image.Resampling.LANCZOS, reducing_gap=2)
     square.paste(image, ((side - image.width) // 2, (side - band - image.height) // 2))
     draw = ImageDraw.Draw(square)
-    for i, line in enumerate(lines):
-        draw.text((side // 2, side - band + 2 + i * line_height), line, anchor="mt", font=face, fill="white")
+    y = side - band + 2
+    for line, height in zip(lines, heights):
+        draw.text((side // 2, y), line, anchor="mt", font=face, fill="white")
+        y += height + 1
     if dimmed:
         square = square.point(lambda value: value * 2 // 3)
     return square
@@ -746,11 +817,22 @@ def draw_page(canvas, screen, now, data, page, information_layout=information_pa
         bounds, _ = canvas.header(screen, today, date)
         count = canvas.information(data.get("information"), bounds, page, information_layout)
     else:
-        bounds, _ = canvas.header(screen, today, date, data.get("details"), data.get("avatar"))
-        count = canvas.personal(screen.page, data, bounds, page)
+        badge = canvas.tap_badge(screen)
+        bounds, _ = canvas.header(screen, today, date, data.get("details"), data.get("avatar"),
+                                  corner_width=badge.width + canvas.pad if badge else 0)
+        count = canvas.personal(screen, data, bounds, page, badge)
+        if badge:
+            qr_above = canvas.lower_header
+            if canvas.qr_position:
+                _, y, side = canvas.qr_position
+                qr_above = y + side / 2 < canvas.h / 2
+            x = canvas.pad if canvas.media_left else canvas.w - canvas.pad - badge.width
+            y = canvas.h - canvas.pad - badge.height if qr_above else canvas.pad
+            canvas.image.paste(badge, (x, y))
     if count > 1:
-        x = canvas.pad if canvas.media_left else canvas.w - canvas.pad
+        left = not canvas.media_left if screen.local else canvas.media_left
+        x = canvas.pad if left else canvas.w - canvas.pad
         y = canvas.pad if canvas.lower_header else canvas.h - canvas.pad
-        anchor = ("l" if canvas.media_left else "r") + ("t" if canvas.lower_header else "b")
+        anchor = ("l" if left else "r") + ("t" if canvas.lower_header else "b")
         canvas.text(x, y, f"{page % count + 1}/{count}", canvas.small, canvas.palette.muted, anchor=anchor)
     return count

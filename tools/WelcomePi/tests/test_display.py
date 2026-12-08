@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import Request
 
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageChops, ImageColor, ImageDraw
 
 from welcomepi.config import Settings
 from welcomepi.display import Display, Output, orientation, scanout
@@ -337,6 +337,57 @@ class Layout(unittest.TestCase):
                 _, count = render((480, 320), s, self.now, data, variant=variant)
                 self.assertGreater(count, 1)
             qr.assert_not_called()
+
+    def test_tap_badge_opposes_agenda_qr_or_expected_corner_until_last_local_screen(self):
+        member = Identity(1, 2, "01", "Test", "member", 10**15)
+        s = Screen(0)
+        s.scan(member, True, 0)
+        s.greeting = False
+        insets = (11, 14, 9, 8)
+        data = {"reservations": [], "opportunities": [], "events": []}
+        for step in ("agenda", "checkouts", "details"):
+            self.assertEqual(s.page, step)
+            for size, variant in product(((1280, 720), (800, 480), (360, 640)), range(4)):
+                bounds = []
+                frame, _ = render(size, s, self.now, data, variant=variant, insets=insets, qr_bounds=bounds, stroke=1)
+                if step == "agenda" and size == (1280, 720):
+                    self.assertTrue(bounds)
+                left, top, right, bottom = insets
+                canvas = Canvas((size[0] - left - right, size[1] - top - bottom), variant=variant, stroke=1)
+                badge = canvas.tap_badge(s)
+                if step == "details":
+                    self.assertIsNone(badge)
+                    continue
+                qr_above = canvas.lower_header
+                if bounds:
+                    x, y, side = bounds[0]
+                    qr_above = y - top + side / 2 < canvas.h / 2
+                    self.assertEqual(x - left + side / 2 > canvas.w / 2, canvas.media_left)
+                x = left + (canvas.pad if canvas.media_left else canvas.w - canvas.pad - badge.width)
+                y = top + (canvas.h - canvas.pad - badge.height if qr_above else canvas.pad)
+                self.assertEqual(badge.getpixel((0, 0)), (255, 255, 255))
+                self.assertIsNone(ImageChops.difference(badge, frame.crop((x, y, x + badge.width, y + badge.height))).getbbox())
+            s.scan(member, True, 1)
+
+    def test_admin_palette_and_queue_only_on_local_agenda_with_rows_clipped(self):
+        member = Identity(1, 2, "01", "Test", "admin", 10**15)
+        s = Screen(0)
+        data = dict(reservations=[], opportunities=[("Sweep", "")], events=[],
+                    request_queue=[(f"Person{i}", "Lathe · Wood") for i in range(100)])
+        for local in (False, True):
+            s.scan(member, local, 0)
+            s.greeting = False
+            with patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as labels:
+                frame, count = render((800, 480), s, self.now, data)
+                for page in range(1, count):
+                    render((800, 480), s, self.now, data, page)
+                lines = [c.args[3] for c in labels.call_args_list]
+            self.assertEqual("System statistics" in lines, local)
+            self.assertEqual("Checkout Requests" in lines, local)
+            self.assertEqual("Person0  ·  Lathe · Wood" in lines, local)
+            self.assertFalse(any("Person99" in line for line in lines))
+            self.assertEqual("Volunteer opportunities" in lines, not local)
+            self.assertEqual((128, 0, 0) in frame.getdata(), local)
 
     def test_all_private_text_survives_wrapping_and_pagination(self):
         text = "A long thank you for your time and effort " * 20

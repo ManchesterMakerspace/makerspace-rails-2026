@@ -20,7 +20,7 @@ from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.logs import kiosk_logging
 from welcomepi.mqtt_receipt import MessagePreview
-from welcomepi.render import snapshot_tile
+from welcomepi.render import font, snapshot_tile
 from welcomepi.snapshot import download, load_snapshot, parse
 from welcomepi.state import UTC
 
@@ -86,6 +86,16 @@ class SnapshotIntake(unittest.TestCase):
             tile = snapshot_tile(111, (Image.new("RGB", size, "lime"), "2026-12-07 13:00:00 EST"))
             self.assertEqual(tile.size, (111, 111))
             self.assertIn((0, 255, 0), {rgb for _, rgb in tile.getcolors(20000)})
+
+    def test_caption_keeps_the_minimum_size_even_for_a_large_qr(self):
+        for side in (111, 481):
+            with patch("welcomepi.render.font", wraps=font) as face:
+                tile = snapshot_tile(side, (Image.new("RGB", (32, 32), "green"), "2026-12-07 13:00:00 EST"))
+                face.assert_called_once_with(12, True)
+            text = tile.convert("L").point(lambda v: 255 if v > 180 else 0).getbbox()
+            self.assertIsNotNone(text)
+            self.assertGreater(text[1], side - 30)
+            self.assertLess(text[3], side)
 
     def test_mqtt_matches_receipt_topic_overlaps_and_reserves_one_slot(self):
         settings = Settings.load(dict(ENV, SNAPSHOT_TOPIC="camera/snapshots", FLOORPLAN_TOPICS="camera"))

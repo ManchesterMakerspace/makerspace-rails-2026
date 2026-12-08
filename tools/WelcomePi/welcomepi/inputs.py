@@ -33,6 +33,7 @@ INFORMATION_SCREENS_BY_COLLECTION = {
     "volunteer_credits": ("impact",),
     "volunteer_events": ("impact",),
     "tool_checkouts": ("impact",),
+    "checkout_approvers": (),  # Assignment changes invalidate a local member's approval scope.
     "fix_tickets": ("tasks",),
     "shops": ("tasks", "reservations"),
     "tools": ("tasks", "reservations"),
