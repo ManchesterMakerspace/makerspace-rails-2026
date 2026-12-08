@@ -1,5 +1,4 @@
 from datetime import datetime
-from hashlib import sha256
 from io import BytesIO
 from itertools import product
 import json
@@ -765,10 +764,10 @@ class PrivateImage(unittest.TestCase):
     def metadata(self, file):
         return BytesIO(json.dumps({"ok": True, "file": file}).encode())
 
-    def test_authenticated_jpeg_decode_hash_and_host(self):
+    def test_authenticated_jpeg_decode_and_host(self):
         data = self.jpeg()
-        file = {"id": "F1", "mimetype": "image/jpeg", "url_private_download": "https://files.slack.com/private"}
-        ref = Avatar("F1", "r1", sha256(data).hexdigest())
+        file = {"id": "F1", "mimetype": "image/jpeg", "size": len(data), "url_private_download": "https://files.slack.com/private"}
+        ref = Avatar("F1", "r1")
         with patch("welcomepi.ledger.build_opener") as build:
             fetch = build.return_value.open
             fetch.side_effect = [self.metadata(file), self.response(data)]
@@ -780,21 +779,16 @@ class PrivateImage(unittest.TestCase):
             with self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
                 self.assertIsNone(fetch_avatar("test-token", ref))
             self.assertIn("untrusted private download URL", log.output[0])
-            file["url_private_download"] = "https://files.slack.com/private"
-            fetch.side_effect = [self.metadata(file), self.response(self.jpeg(color="blue"))]
-            with self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
-                self.assertIsNone(fetch_avatar("test-token", ref))
-            self.assertIn("checksum mismatch", log.output[0])
         redirect = PrivateFileRedirect()
         self.assertIsNone(redirect.redirect_request(Request("https://files.slack.com/private"),
                           None, 302, "", {}, "https://example.invalid/"))
 
-    def test_second_original_url_recovers_after_html_or_changed_jpeg(self):
+    def test_second_original_url_recovers_after_html_or_short_download(self):
         data = self.jpeg()
-        ref = Avatar("F1", "r1", sha256(data).hexdigest())
-        file = {"id": "F1", "mimetype": "image/jpeg", "url_private_download": "https://files.slack.com/download",
+        ref = Avatar("F1", "r1")
+        file = {"id": "F1", "mimetype": "image/jpeg", "size": len(data), "url_private_download": "https://files.slack.com/download",
                 "url_private": "https://files.slack.com/original"}
-        for first in (b"<html>sign in</html>", self.jpeg(color="blue")):
+        for first in (b"<html>sign in</html>", data[:-20]):
             with self.subTest(first_size=len(first)), patch("welcomepi.ledger.build_opener") as build:
                 fetch = build.return_value.open
                 fetch.side_effect = [self.metadata(file), self.response(first), self.response(data)]
@@ -818,10 +812,9 @@ class PrivateImage(unittest.TestCase):
                 fetch = build.return_value.open
                 fetch.side_effect = [self.metadata(file), self.response(b"<p>Sign in</p>", "text/html; charset=utf-8")]
                 with self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
-                    self.assertIsNone(fetch_avatar("token", Avatar("F1", "r1", "0" * 64)))
+                    self.assertIsNone(fetch_avatar("token", Avatar("F1", "r1")))
                 self.assertIn("Slack returned HTML", log.output[0])
                 self.assertIn('HTTP 200), body 1/1: "<p>Sign in</p>"', log.output[0])
-                self.assertNotIn("checksum mismatch", log.output[0])
                 self.assertEqual(fetch.call_count, 2)
 
     def test_html_over_the_download_limit_logs_the_captured_source_and_limit(self):
@@ -829,28 +822,67 @@ class PrivateImage(unittest.TestCase):
         with patch("welcomepi.ledger.build_opener") as build, patch("welcomepi.ledger.AVATAR_DOWNLOAD_LIMIT", 10):
             build.return_value.open.side_effect = [self.metadata(file), self.response(b"<html>longer body</html>")]
             with self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
-                self.assertIsNone(fetch_avatar("token", Avatar("F1", "r1", "")))
+                self.assertIsNone(fetch_avatar("token", Avatar("F1", "r1")))
         self.assertIn('truncated at 10 bytes), body 1/1: "<html>long"', log.output[0])
 
-    def test_full_size_fallback_requires_its_own_matching_checksum_and_dimensions(self):
+    def test_authenticated_hosted_jpeg_can_differ_from_ledger_upload(self):
+        upload = BytesIO()
+        metadata = Image.Exif()
+        metadata[0x010E] = "Synthetic upload"
+        Image.new("RGB", (512, 512), "orange").save(upload, "JPEG", quality=95, exif=metadata)
+        reencoded = BytesIO()
+        with Image.open(upload) as original:
+            original.save(reencoded, "JPEG", quality=80)
+        hosted = reencoded.getvalue()
+        self.assertNotEqual(upload.getvalue(), hosted)
+        ref = Avatar("F1", "r1", full_file_id="F2")
+        file = {"id": "F1", "mimetype": "image/jpeg", "size": len(hosted),
+                "url_private_download": "https://files.slack.com/small", "url_private": "https://files.slack.com/other"}
+        with patch("welcomepi.ledger.build_opener") as build, self.assertNoLogs("welcomepi.ledger.avatar", "WARNING"):
+            fetch = build.return_value.open
+            fetch.side_effect = [self.metadata(file), self.response(hosted)]
+            image = fetch_avatar("test-token", ref)
+        self.assertEqual(image.size, (512, 512))
+        self.assertEqual(fetch.call_count, 2)
+        self.assertTrue(all(c.args[0].get_header("Authorization") == "Bearer test-token" for c in fetch.call_args_list))
+
+    def test_hosted_jpeg_requires_matching_id_size_dimensions_and_complete_decode(self):
+        hosted = self.jpeg(color="blue")
+        wrong_dimensions = self.jpeg(side=256)
+        ref = Avatar("F1", "r1")
+        for file_id, body, size, reason in (
+                ("F_OTHER", hosted, len(hosted), "file ID missing or mismatched"),
+                ("F1", hosted, len(hosted) - 1, "file size mismatch"),
+                ("F1", hosted, str(len(hosted)), "no valid byte count"),
+                ("F1", wrong_dimensions, len(wrong_dimensions), "expected a 512 × 512 JPEG"),
+                ("F1", hosted[:-100], len(hosted) - 100, "image decoding")):
+            with self.subTest(reason=reason), patch("welcomepi.ledger.build_opener") as build:
+                file = {"id": file_id, "mimetype": "image/jpeg", "size": size, "url_private": "https://files.slack.com/small"}
+                fetch = build.return_value.open
+                fetch.side_effect = [self.metadata(file), self.response(body)]
+                with self.assertLogs("welcomepi.ledger.avatar", "INFO") as log:
+                    self.assertIsNone(fetch_avatar("token", ref))
+                self.assertEqual([record.levelname for record in log.records], ["ERROR"])
+                self.assertIn(reason, log.output[0])
+                self.assertEqual(fetch.call_count, 1 if file_id != ref.file_id else 2)
+
+    def test_full_size_fallback_validates_its_own_slack_size_and_dimensions(self):
         wrong = self.jpeg(color="blue")
         full = self.jpeg(1254)
         small_file = {"id": "F1", "mimetype": "image/jpeg", "url_private": "https://files.slack.com/small",
-                      "size": len(wrong)}
+                      "size": len(wrong) + 1}
         full_file = {"id": "F2", "mimetype": "image/jpeg", "url_private": "https://files.slack.com/full"}
-        for digest, body, expected_error in ((sha256(full).hexdigest(), full, None),
-                (sha256(wrong).hexdigest(), full, "checksum mismatch"),
-                (sha256(wrong).hexdigest(), wrong, "1254 × 1254"), ("", None, "checksum mismatch")):
-            with self.subTest(error=expected_error, digest=digest), patch("welcomepi.ledger.build_opener") as build:
-                ref = Avatar("F1", "r1", sha256(self.jpeg()).hexdigest(), "F2", digest)
-                responses = [self.metadata(small_file), self.response(wrong)]
-                if body:
-                    responses += [self.metadata(full_file), self.response(body)]
+        for body, size, expected_error in ((full, len(full), None), (full, None, "no valid byte count"),
+                                           (wrong, len(wrong), "1254 × 1254")):
+            with self.subTest(error=expected_error), patch("welcomepi.ledger.build_opener") as build:
+                ref = Avatar("F1", "r1", full_file_id="F2")
+                responses = [self.metadata(small_file), self.response(wrong),
+                             self.metadata({**full_file, "size": size}), self.response(body)]
                 fetch = build.return_value.open
                 fetch.side_effect = responses
                 with self.assertLogs("welcomepi.ledger.avatar", "WARNING") as log:
                     image = fetch_avatar("token", ref)
-                self.assertIn(f"received {len(wrong)} bytes, Slack reports {len(wrong)}", log.output[0])
+                self.assertIn(f"received {len(wrong)} bytes, Slack reports {len(wrong) + 1}", log.output[0])
                 if expected_error:
                     self.assertIsNone(image)
                     self.assertIn(expected_error, log.output[-1])

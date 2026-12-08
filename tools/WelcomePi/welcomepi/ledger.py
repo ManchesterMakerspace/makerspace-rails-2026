@@ -1,7 +1,6 @@
 """Read the Ledger's character sheet, delivered kudos and current private artwork."""
 from dataclasses import dataclass
 from email.message import Message
-import hashlib
 from http.client import HTTPException
 from io import BytesIO
 import json
@@ -25,9 +24,7 @@ HTML_LOG_PART_SIZE = 1024  # Leave room for the syslog header in each UDP datagr
 class Avatar:
     file_id: str
     revision: str
-    checksum: str
     full_file_id: str = ""
-    full_checksum: str = ""
 
 
 @dataclass
@@ -110,7 +107,7 @@ class LedgerData:
             current = self.database().ledger_avatars.find_one(
                 {"_id": "current:" + str(member.member_id), "kind": "current",
                  "rank": participant["rank"], "slack_id": uid},
-                ["avatar.file_id", "avatar.sha256", "avatar512.file_id", "avatar512.sha256", "revision"])
+                ["avatar.file_id", "avatar512.file_id", "revision"])
         except PyMongoError as error:
             AVATAR_LOG.error("Custom Ledger avatar lookup for member %s failed: %s",
                              member.member_id, driver_detail(error))
@@ -122,8 +119,7 @@ class LedgerData:
                 or not isinstance(full, dict) or not full.get("file_id")):
             AVATAR_LOG.error("Custom Ledger avatar for member %s is missing a file reference or revision", member.member_id)
             return None
-        return Avatar(small["file_id"], current["revision"], small.get("sha256", ""),
-                      full["file_id"], full.get("sha256", ""))
+        return Avatar(small["file_id"], current["revision"], full["file_id"])
 
     def details(self, member, now):
         db = self.database()
@@ -237,7 +233,7 @@ def log_avatar_html(file_id, request, response, data):
     return True
 
 
-def read_avatar_jpeg(opener, request, file_id, checksum, side, file_size):
+def read_avatar_jpeg(opener, request, file_id, side, file_size):
     try:
         response = opener.open(request, timeout=4)
     except HTTPError as error:
@@ -253,11 +249,11 @@ def read_avatar_jpeg(opener, request, file_id, checksum, side, file_size):
         raise AvatarFileError("file exceeds 2,000,000 bytes")
     if not data.startswith(b"\xff\xd8\xff"):
         raise AvatarFileError(f"image decoding: expected JPEG data, received {len(data)} bytes")
-    if checksum and hashlib.sha256(data).hexdigest() != checksum:
-        sizes = f"received {len(data)} bytes"
-        if type(file_size) is int:
-            sizes += f", Slack reports {file_size}"
-        raise AvatarFileError(f"SHA-256 checksum mismatch ({sizes})")
+    # Slack can re-encode the upload. files.info describes the hosted JPEG.
+    if type(file_size) is not int or file_size <= 0:
+        raise AvatarFileError("Slack supplied no valid byte count for this file")
+    if len(data) != file_size:
+        raise AvatarFileError(f"file size mismatch (received {len(data)} bytes, Slack reports {file_size})")
     try:
         with Image.open(BytesIO(data)) as image:
             if image.format != "JPEG" or image.size != (side, side):
@@ -280,18 +276,18 @@ def fetch_avatar(token, ref):
         return failed("WELCOMEPI_SLACK_TOKEN is unset")
     opener = build_opener(PrivateFileRedirect())
     headers = {"Authorization": "Bearer " + token}
-    variants = [(ref.file_id, ref.checksum, 512)]
-    if ref.full_file_id and ref.full_checksum:
-        variants.append((ref.full_file_id, ref.full_checksum, 1254))
+    variants = [(ref.file_id, 512)]
+    if ref.full_file_id:
+        variants.append((ref.full_file_id, 1254))
     try:
-        for file_id, checksum, side in variants:
+        for file_id, side in variants:
             stage = "Slack files.info"
             urls, file_size = avatar_file_info(opener, headers, file_id)
             stage = "Slack file download"
             reasons = []
             for url in urls:
                 try:
-                    return read_avatar_jpeg(opener, Request(url, headers=headers), file_id, checksum, side, file_size)
+                    return read_avatar_jpeg(opener, Request(url, headers=headers), file_id, side, file_size)
                 except AvatarFileError as error:
                     reasons.append(str(error))
             reason = "; ".join(dict.fromkeys(reasons))

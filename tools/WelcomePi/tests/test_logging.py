@@ -77,7 +77,7 @@ class SyslogTests(unittest.TestCase):
 
     def test_custom_avatar_errors_reach_syslog_and_stderr_without_private_urls(self):
         remote = settings(WELCOMEPI_SYSLOG_HOST="192.0.2.1", WELCOMEPI_SYSLOG_PORT="514")
-        ref = Avatar("F123", "r1", "")
+        ref = Avatar("F123", "r1")
         url = "https://files.slack.com/private?signature=test-private-signature"
         metadata = json.dumps({"ok": True, "file": {"id": "F123", "mimetype": "image/jpeg",
                                                     "url_private_download": url}}).encode()
@@ -127,7 +127,7 @@ class SyslogTests(unittest.TestCase):
                                                        BytesIO(metadata), HTTPError(url, 403, "Forbidden", headers, BytesIO(body))]
                 with kiosk_logging(settings(WELCOMEPI_SLACK_TOKEN=token, **options)):
                     for _ in range(2):
-                        self.assertIsNone(fetch_avatar(token, Avatar(file_id, "r1", "")))
+                        self.assertIsNone(fetch_avatar(token, Avatar(file_id, "r1")))
                 lines = [line.split("ERROR ", 1)[1] for line in stderr.getvalue().splitlines() if "), body " in line]
                 for code in (200, 403):
                     prefix = f"Custom Ledger avatar {file_id}: Slack returned HTML (HTTP {code}), body "

@@ -444,8 +444,7 @@ class Reads(TestCase):
         self.db.tool_checkouts.insert_one({"member_id": self.id, "tool_id": tool})
         details = self.ledger.details(self.member, self.now)
         self.assertEqual(details.avatar.file_id, "F2")
-        self.assertEqual(details.avatar.checksum, "b" * 64)
-        self.assertEqual((details.avatar.full_file_id, details.avatar.full_checksum), ("F1", "a" * 64))
+        self.assertEqual(details.avatar.full_file_id, "F1")
         def replace_full_image(*args):
             db.ledger_avatars.update_one({"_id": "current:" + key}, {"$set": {"avatar.file_id": "F3"}})
             return object()

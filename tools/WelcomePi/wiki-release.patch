@@ -36,7 +36,7 @@ index e7dea43..85b8706 100644
 
  Admins can open the tab on a member's profile. For admins it also lists **Additional Details** for each scan, such as the **Card Holder**, plus the validity and location. Use it to help a member whose fob does not work: find their recent scans and read the validity of the refused ones. Open it only for a real need, such as a member asking for help, and do not share what you see with others.
 diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
-index 6bbd6bb..40abd5e 100644
+index 6bbd6bb..bf27490 100644
 --- a/digital-makerspace/troubleshooting.md
 +++ b/digital-makerspace/troubleshooting.md
 @@ -42,6 +42,38 @@ A fob works only while your membership is active and not expired, and only if it
@@ -55,7 +55,7 @@ index 6bbd6bb..40abd5e 100644
 +
 +### My Ledger character sheet shows a rank icon instead of my custom avatar
 +
-+If you have a current custom avatar and avatars are enabled in your Ledger preferences, tell the kiosk operator when you opened your character sheet. The operator can look for **Custom Ledger avatar** in the service journal or configured syslog. Entries marked **Slack returned HTML** include the HTTP status and the page source, with numbered parts for longer pages. A Slack sign-in page or permission error calls for checking the kiosk token’s access to the Ledger DM. If the kiosk reports checksum mismatches for both image sizes, a Ledger administrator can inspect the current pair with `/ledger-admin avatar @member` and regenerate it.
++If you have a current custom avatar and avatars are enabled in your Ledger preferences, tell the kiosk operator when you opened your character sheet. The operator can look for **Custom Ledger avatar** in the service journal or configured syslog. Entries marked **Slack returned HTML** include the HTTP status and the page source, with numbered parts for longer pages. A Slack sign-in page or permission error calls for checking the kiosk token’s access to the Ledger DM. A **file size mismatch** shows the number of bytes received and the size Slack reported. If both image sizes fail validation, a Ledger administrator can inspect the pair with `/ledger-admin avatar @member`.
 +
 +### A workshop lamp stays monochrome
 +
