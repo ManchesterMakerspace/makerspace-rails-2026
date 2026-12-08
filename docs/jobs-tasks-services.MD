@@ -67,8 +67,10 @@ It rechecks consent and the current revision before display.
 For each image request that receives HTML, stderr and
 the configured syslog record the Slack file ID, HTTP status and HTML source
 before any fallback. Long responses span numbered records up to the existing
-download limit. The character sheet uses its rank icon when the private image
-is unavailable.
+download limit. The character sheet centers the avatar vertically against the
+right inset and lays out text in the column to its left. The avatar displays
+at 512 × 512 pixels and scales down on smaller displays to keep both visible.
+The character sheet uses its rank icon when the private image is unavailable.
 
 The kiosk lays out every page within the configured `WELCOMEPI_INSET` margins,
 with individual edge overrides for monitor overscan. The LAN image uses the same
