@@ -4,6 +4,7 @@ import http.client
 from io import BytesIO
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -53,11 +54,18 @@ def parse(payload, when):
     return url, caption or when.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
-def get(url, limit):
+def get(url, limit, *, insecure=False):
+    context = None
+    if insecure:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
     for _ in range(11):
         parts = validate(url)
-        connection = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-        conn = connection(parts.hostname, parts.port, timeout=DEADLINE)
+        if parts.scheme == "https":
+            conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=DEADLINE, context=context)
+        else:
+            conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=DEADLINE)
         try:
             target = parts.path or "/"
             if parts.query:
@@ -110,11 +118,14 @@ def get(url, limit):
     raise ValueError("Too many snapshot redirects")
 
 
-def download(url, limit):
+def download(url, limit, *, insecure=False):
     # Socket timeouts reset on progress and do not cover DNS. Kill and reap
     # the network process even when libc or a trickling server never returns.
     deadline = time.monotonic() + DEADLINE
-    with subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), str(limit)],
+    command = [sys.executable, "-B", str(Path(__file__).resolve()), str(limit)]
+    if insecure:
+        command.append("--insecure")
+    with subprocess.Popen(command,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         try:
             data, error = process.communicate(url.encode("ascii"), timeout=max(0, deadline - time.monotonic()))
@@ -152,7 +163,7 @@ def decode_image(data):
         raise ValueError(f"Invalid snapshot image: {error}") from error
 
 
-def load_snapshot(payload, when, limit, source="Snapshot"):
+def load_snapshot(payload, when, limit, source="Snapshot", *, insecure=False):
     # The HTTP subprocess runs this file directly. Only the kiosk configures logging.
     from .logs import SNAPSHOT_LOG
 
@@ -160,7 +171,7 @@ def load_snapshot(payload, when, limit, source="Snapshot"):
     try:
         url, caption = parse(payload, when)
         failure = "parsed, fetch failed"
-        data = download(url, limit)
+        data = download(url, limit, insecure=insecure)
         SNAPSHOT_LOG.info("%s parsed and fetched %d bytes", source, len(data))
         failure = "was fetched but cannot be displayed"
         return decode_image(data), caption
@@ -171,7 +182,8 @@ def load_snapshot(payload, when, limit, source="Snapshot"):
 
 if __name__ == "__main__":
     try:
-        sys.stdout.buffer.write(get(sys.stdin.buffer.read().decode("ascii"), int(sys.argv[1])))
+        sys.stdout.buffer.write(get(sys.stdin.buffer.read().decode("ascii"), int(sys.argv[1]),
+                                    insecure=sys.argv[2:] == ["--insecure"]))
     except Exception as error:
         sys.stderr.buffer.write(f"{type(error).__name__}: {error}".encode("utf-8", errors="replace"))
         sys.exit(1)

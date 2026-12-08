@@ -121,6 +121,41 @@ class HttpViews(unittest.TestCase):
         self.assertIn("1 refused", html)
         self.assertNotIn("Private payload", html)
 
+    def test_subscription_row_shows_exact_filters_through_disconnect_and_recovery(self):
+        cfg = replace(SETTINGS, snapshot_topics=("/cam<&>/#",))
+        kiosk = Kiosk(cfg, Mock(), Mock(), Mock(output=None))
+        self.addCleanup(kiosk.close)
+        kiosk.stats = self.state
+        with patch("welcomepi.inputs.mqtt.Client") as factory, patch("welcomepi.inputs.Timer") as timer:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(cfg, kiosk.emit, self.state)
+            client.subscribe.return_value = (0, 70)
+            client.on_connect(client, None, {}, 0)
+            timer.call_args.args[1]()  # No broker acknowledgment for the batch.
+            kiosk.handle(kiosk.events.get_nowait())
+            pending = self.get("/stats.html")[2]
+            self.assertIn(b"MQTT subscriptions</th><td>Awaiting subscription acknowledgment", pending)
+            self.assertIn(b"/cam&lt;&amp;&gt;/#", pending)
+            for mid, denied in enumerate((("tools/update", "/cam<&>/#"), ("cards/update",), ()), 1):
+                client.subscribe.return_value = (0, mid)
+                client.on_connect(client, None, {}, 0)
+                topics = client.subscribe.call_args.args[0]
+                client.on_subscribe(client, None, mid, [128 if t in denied else 0 for t, _ in topics])
+                kiosk.handle(kiosk.events.get_nowait())
+                row = self.get("/stats.html")[2].decode().split("MQTT subscriptions</th><td>")[1].split("</td>")[0]
+                if mid == 1:
+                    self.assertIn("Partially subscribed (2 refused)", row)
+                    self.assertIn("tools/update, /cam&lt;&amp;&gt;/#", row)
+                elif mid == 2:
+                    self.assertIn("Disconnected", row)
+                    self.assertIn("cards/update", row)
+                    self.assertNotIn("tools/update", row)
+                    client.on_disconnect(client, None, 0)
+                    kiosk.handle(kiosk.events.get_nowait())
+                    self.assertIn(row.encode(), self.get("/stats.html")[2])
+                else:
+                    self.assertEqual(row, "Subscribed")
+
     def test_mixed_diagnostics_use_broker_order_and_one_slot_per_delivery(self):
         settings = replace(SETTINGS, floorplan_topics=("floorplan/#", "/floorplan/#", "cards/#"))
         kiosk = Kiosk(settings, Mock(), Mock(), Mock(output=None))
@@ -478,6 +513,7 @@ class PublicFrames(unittest.TestCase):
         self.assertIsNone(ImageChops.difference(baseline, self.display.output.present.call_args.args[0]).getbbox())
 
     def test_pending_photo_waits_for_a_qr_uncovered_by_the_scan_prompt(self):
+        self.k.settings = replace(SETTINGS, scan_nfc_reminder_coverage_percent=100)
         self.display.output = Mock(size=FULL_HD)
         self.k.reminder_requested = True
         self.frame()
@@ -545,13 +581,14 @@ class PublicFrames(unittest.TestCase):
             self.assertNotEqual(self.k.stats.image(), b"obsolete PNG")
             self.frame()
 
-    def check_reminder_frame(self, size):
-        self.k.settings = replace(SETTINGS, location_names=("lobby",))
+    def check_reminder_frame(self, size, coverage):
+        self.k.settings = replace(SETTINGS, location_names=("lobby",), scan_nfc_reminder_coverage_percent=coverage)
         self.display.output = Mock(size=size)
         self.k.handle(("reader_connected", True))
         topic = "/floorplan/lobby"
         self.k.handle(("floorplan", MessagePreview.from_payload(topic, b"1", NOW, 0), b"1", True))
-        web = self.frame()
+        with patch("welcomepi.render.randint", side_effect=lambda low, high: (low + high) // 2):
+            web = self.frame()
 
         def clean(size):
             strip = lamp_strip(size, self.k.screen, self.k.variant, False, SETTINGS.insets, self.k.lamps)
@@ -562,9 +599,10 @@ class PublicFrames(unittest.TestCase):
         physical, = self.display.output.present.call_args.args
         left, top, right, bottom = SETTINGS.insets
         w, h = size[0] - left - right, size[1] - top - bottom
-        x, y = left + (w - w // 2) // 2, top + (h - h // 2) // 2
+        panel, (x, y) = self.k.visible_reminder
+        self.assertAlmostEqual(100 * panel.width * panel.height / (w * h), coverage, delta=.2)
         self.assertEqual(ImageChops.difference(physical, clean(size)).getbbox(),
-                         (x, y, x + w // 2, y + h // 2))
+                         (x, y, x + panel.width, y + panel.height))
 
         # A lamp strip can overlap the center on a custom floorplan.
         band = Image.new("RGB", (w, 10), "red")
@@ -574,18 +612,18 @@ class PublicFrames(unittest.TestCase):
         pixels, position = self.display.output.present_strip.call_args.args
         self.assertEqual(position, (left, y))
         self.assertEqual(pixels.getpixel((0, 0)), (255, 0, 0))
-        self.assertEqual(pixels.crop((x-left, 0, x-left+w//2, 10)).tobytes(),
-                         physical.crop((x, y, x+w//2, y+10)).tobytes())
+        self.assertEqual(pixels.crop((x - left, 0, x - left + panel.width, 10)).tobytes(),
+                         physical.crop((x, y, x + panel.width, y + 10)).tobytes())
         self.k.set_board_rows("leaders", [("Volunteer", "2")])
         self.frame()
         restored, = self.display.output.present.call_args.args
         self.assertIsNone(ImageChops.difference(restored, clean(size)).getbbox())
 
     def test_reminder_on_full_hd_output_preserves_cache_and_strip(self):
-        self.check_reminder_frame(FULL_HD)
+        self.check_reminder_frame(FULL_HD, 20)
 
     def test_reminder_on_portrait_output_preserves_cache_and_strip(self):
-        self.check_reminder_frame((480, 800))
+        self.check_reminder_frame((480, 800), 60)
 
     def test_present_then_reuse_native_frame_and_render_dimmed_board_at_normal_intensity(self):
         self.display.output = Mock(size=FULL_HD)

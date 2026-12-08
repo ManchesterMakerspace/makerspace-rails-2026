@@ -16,12 +16,27 @@ from welcomepi.config import Settings
 from welcomepi.display import Display, Output, orientation, scanout
 from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.ledger import Avatar, Details, PrivateFileRedirect, fetch_avatar
-from welcomepi.render import BoardQR, Canvas, font, information_pages, qr_image, qr_modules, render, section_pages, wrap
+from welcomepi.render import BoardQR, Canvas, font, information_pages, qr_image, qr_modules, render, scan_reminder, section_pages, wrap
 from welcomepi.state import HOME, INFORMATION_TITLES, Identity, Screen, UTC
 
 
 class Layout(unittest.TestCase):
     now = datetime(2026, 11, 23, 3, tzinfo=UTC)
+
+    def test_scan_reminder_coverage_and_random_positions_stay_in_upright_insets(self):
+        insets = (17, 23, 31, 11)
+        for width, height in ((800, 480), (480, 800)):
+            w, h = width - 48, height - 34
+            for percent in (10, 20, 37.5, 100):
+                with self.subTest(size=(width, height), coverage=percent):
+                    with patch("welcomepi.render.randint", side_effect=lambda low, high: low):
+                        panel, corner = scan_reminder((width, height), insets, 1, percent)
+                    self.assertEqual(corner, (17, 23))
+                    self.assertAlmostEqual(panel.width * panel.height / (w * h), percent / 100, delta=.002)
+                    with patch("welcomepi.render.randint", side_effect=lambda low, high: high):
+                        _, (x, y) = scan_reminder((width, height), insets, 1, percent)
+                    self.assertEqual((x + panel.width, y + panel.height), (width - 31, height - 11))
+                    self.assertEqual((x, y) == corner, percent == 100)
 
     def test_asymmetric_insets_reflow_the_board_in_viewer_coordinates(self):
         for w, h in ((800, 480), (480, 800)):
@@ -477,7 +492,14 @@ class Hardware(unittest.TestCase):
         settings = Settings.load(env)
         self.assertEqual((settings.layout_interval_minutes, settings.dim_after_minutes), (7, 15))
         self.assertEqual(settings.information_refresh_seconds, 300)
-        self.assertEqual(settings.min_scan_nfc_reminder_interval, 180)
+        self.assertEqual(settings.min_scan_nfc_reminder_interval, 509)
+        self.assertEqual(settings.scan_nfc_reminder_coverage_percent, 20)
+        coverage = "SCAN_NFC_REMINDER_COVERAGE_PERCENT"
+        for value in ("10", "37.5", "100"):
+            self.assertEqual(Settings.load({**env, coverage: value}).scan_nfc_reminder_coverage_percent, float(value))
+        for value in ("9.99", "100.1", "nan", "inf", "", "wide"):
+            with self.assertRaisesRegex(ValueError, coverage):
+                Settings.load({**env, coverage: value})
         for key, field in (("WELCOMEPI_LAYOUT_INTERVAL_MINUTES", "layout_interval_minutes"),
                            ("WELCOMEPI_DIM_AFTER_MINUTES", "dim_after_minutes"),
                            ("MIN_SCAN_NFC_REMINDER_INTERVAL", "min_scan_nfc_reminder_interval"),
@@ -694,7 +716,14 @@ class PrivateImage(unittest.TestCase):
             self.assertTrue(all(call.args[0].get_header("Authorization") == "Bearer test-token" for call in fetch.call_args_list))
             file["url_private_download"] = "https://example.invalid/private"
             fetch.side_effect = [BytesIO(json.dumps({"ok": True, "file": file}).encode())]
-            self.assertIsNone(fetch_avatar("test-token", ref))
+            with self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
+                self.assertIsNone(fetch_avatar("test-token", ref))
+            self.assertIn("untrusted private download URL", log.output[0])
+            file["url_private_download"] = "https://files.slack.com/private"
+            fetch.side_effect = [BytesIO(json.dumps({"ok": True, "file": file}).encode()), BytesIO(b"wrong")]
+            with self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
+                self.assertIsNone(fetch_avatar("test-token", ref))
+            self.assertIn("checksum mismatch", log.output[0])
         redirect = PrivateFileRedirect()
         self.assertIsNone(redirect.redirect_request(Request("https://files.slack.com/private"),
                           None, 302, "", {}, "https://example.invalid/"))

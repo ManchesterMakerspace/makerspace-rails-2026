@@ -1,10 +1,11 @@
 """Read the Ledger's character sheet, delivered kudos and current private artwork."""
 from dataclasses import dataclass
 import hashlib
+from http.client import HTTPException
 from io import BytesIO
 import json
-import logging
 import re
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -12,7 +13,7 @@ from PIL import Image
 from pymongo.errors import PyMongoError
 
 from .impact import Metric
-from .logs import driver_detail
+from .logs import AVATAR_LOG, driver_detail
 
 
 @dataclass(frozen=True)
@@ -104,10 +105,15 @@ class LedgerData:
                  "rank": participant["rank"], "slack_id": uid},
                 ["avatar.file_id", "avatar512.file_id", "avatar512.sha256", "revision"])
         except PyMongoError as error:
-            logging.getLogger(__name__).error("MongoDB avatar reference failed: %s", driver_detail(error))
+            AVATAR_LOG.error("Custom Ledger avatar lookup for member %s failed: %s",
+                             member.member_id, driver_detail(error))
             return None
-        small = (current or {}).get("avatar512") or {}
-        if not small.get("file_id") or not current.get("revision") or not (current.get("avatar") or {}).get("file_id"):
+        if not current:
+            return None
+        small, full = current.get("avatar512"), current.get("avatar")
+        if (not isinstance(small, dict) or not small.get("file_id") or not current.get("revision")
+                or not isinstance(full, dict) or not full.get("file_id")):
+            AVATAR_LOG.error("Custom Ledger avatar for member %s is missing a file reference or revision", member.member_id)
             return None
         return Avatar(small["file_id"], current["revision"], small.get("sha256", ""))
 
@@ -143,9 +149,9 @@ class LedgerData:
                        self.artwork(member, participant, uid))
 
     def download(self, member, ref):
-        if not self.token:
-            return None
         image = fetch_avatar(self.token, ref)
+        if image is None:
+            return None
         # The file/consent can change during the network round trip.
         participant, uid = self.participant(member)
         if self.paused() or self.artwork(member, participant, uid) != ref:
@@ -162,22 +168,50 @@ class PrivateFileRedirect(HTTPRedirectHandler):
 
 
 def fetch_avatar(token, ref):
+    stage = "Slack files.info"
+
+    def failed(reason):
+        AVATAR_LOG.error("Custom Ledger avatar %s failed during %s: %s", ref.file_id, stage, reason)
+        return None
+
+    if not token:
+        return failed("WELCOMEPI_SLACK_TOKEN is unset")
     opener = build_opener(PrivateFileRedirect())
     headers = {"Authorization": "Bearer " + token}
     info_url = "https://slack.com/api/files.info?" + urlencode({"file": ref.file_id})
-    with opener.open(Request(info_url, headers=headers), timeout=4) as response:
-        info = json.loads(response.read(128 * 1024))
-    file = info.get("file", {})
-    url = file.get("url_private_download", "")
-    parts = urlsplit(url)
-    if (not info.get("ok") or file.get("id") != ref.file_id or file.get("mimetype") != "image/jpeg"
-            or parts.scheme != "https" or parts.netloc != "files.slack.com"):
-        return None
-    with opener.open(Request(url, headers=headers), timeout=4) as response:
-        data = response.read(2_000_001)
-    if len(data) > 2_000_000 or (ref.checksum and hashlib.sha256(data).hexdigest() != ref.checksum):
-        return None
-    with Image.open(BytesIO(data)) as image:
-        if image.format == "JPEG" and image.size == (512, 512):
+    try:
+        with opener.open(Request(info_url, headers=headers), timeout=4) as response:
+            info = json.loads(response.read(128 * 1024))
+        if not isinstance(info, dict):
+            return failed("invalid file metadata")
+        if not info.get("ok"):
+            code = info.get("error")
+            return failed(code if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,64}", code) else "request refused")
+        file = info.get("file")
+        if not isinstance(file, dict) or file.get("id") != ref.file_id:
+            return failed("file ID missing or mismatched")
+        if file.get("mimetype") != "image/jpeg":
+            return failed("file is not marked as image/jpeg")
+        url = file.get("url_private_download")
+        parts = urlsplit(url) if isinstance(url, str) else None
+        if not parts or parts.scheme != "https" or parts.netloc != "files.slack.com":
+            return failed("missing or untrusted private download URL")
+        stage = "Slack file download"
+        with opener.open(Request(url, headers=headers), timeout=4) as response:
+            data = response.read(2_000_001)
+        if len(data) > 2_000_000:
+            return failed("file exceeds 2,000,000 bytes")
+        if ref.checksum and hashlib.sha256(data).hexdigest() != ref.checksum:
+            return failed("SHA-256 checksum mismatch")
+        stage = "image decoding"
+        with Image.open(BytesIO(data)) as image:
+            if image.format != "JPEG" or image.size != (512, 512):
+                return failed("expected a 512 × 512 JPEG")
             return image.convert("RGB")
-    return None
+    except HTTPError as error:
+        return failed(f"HTTP {error.code}")
+    except URLError as error:
+        return failed(f"connection failed ({type(error.reason).__name__})")
+    except (HTTPException, OSError, ValueError, Image.DecompressionBombError) as error:
+        # Raw transport and decoder exceptions can echo private URLs or file contents.
+        return failed(type(error).__name__)

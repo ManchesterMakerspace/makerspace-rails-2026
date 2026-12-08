@@ -67,6 +67,7 @@ class WebState:
         self.mongo_topics = {}
         self.unparsed_messages = {}
         self.subscription = "Awaiting subscriptions"
+        self.failed_filters = ()
         self.checkins = {}
         self.history_status = "Loading startup history"
         self.snapshot_id = self.snapshot_png = None
@@ -81,9 +82,15 @@ class WebState:
             if topic in MONGO_TOPICS:
                 self.mongo_topics[topic] = receipt
 
-    def set_subscription(self, connected, refused=()):
+    def set_subscription(self, connected, refused=None):
         with self.lock:
-            if refused:
+            # A transport disconnect supplies no new per-filter result. Keep
+            # the last failure visible until a later subscription attempt reports.
+            if refused is not None or connected:
+                self.failed_filters = tuple(refused or ())
+            if connected is None:
+                self.subscription = "Awaiting subscription acknowledgment"
+            elif connected and refused:
                 self.subscription = f"Partially subscribed ({len(refused)} refused)"
             else:
                 self.subscription = "Subscribed" if connected else "Disconnected"
@@ -147,6 +154,8 @@ class WebState:
             topics = dict(self.mongo_topics)
             checkins = dict(self.checkins)
             mqtt, subscription = self.last_message, self.subscription
+            if self.failed_filters:
+                subscription += " — Failed or unconfirmed filters: " + ", ".join(self.failed_filters)
             floorplan, lamps = self.floorplan
             failures = sorted(self.unparsed_messages.values(), key=lambda entry: entry[0].order, reverse=True)
             history_status = self.history_status

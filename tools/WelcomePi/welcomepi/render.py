@@ -3,7 +3,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from itertools import zip_longest
-from math import ceil
+from math import ceil, sqrt
+from random import randint
 from threading import get_ident
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -194,10 +195,20 @@ def body_size(w, h):
     return max(14, min(44, w // 36, h // 32))
 
 
-def scan_reminder(size, insets, stroke):
+def drawable_size(size, insets):
     left, top, right, bottom = insets
     w, h = size[0] - left - right, size[1] - top - bottom
-    width, height = max(1, w // 2), max(1, h // 2)
+    if min(w, h) <= 0:
+        raise ValueError(f"WelcomePi insets {insets} leave no visible area on a {size[0]}x{size[1]} display")
+    return w, h
+
+
+def scan_reminder(size, insets, stroke, coverage_percent=20):
+    left, top = insets[:2]
+    w, h = drawable_size(size, insets)
+    # Scale each dimension equally so the configured percentage measures area.
+    scale = sqrt(coverage_percent / 100)
+    width, height = max(1, round(w * scale)), max(1, round(h * scale))
     panel = Image.new("RGB", (width, height), DARK.paper)
     draw = ImageDraw.Draw(panel)
     border = max(1, min(width, height) // 55)
@@ -215,7 +226,7 @@ def scan_reminder(size, insets, stroke):
         point_size = max(1, point_size * 9 // 10)
     xy = ((width - bounds[0] - bounds[2]) // 2, (height - bounds[1] - bounds[3]) // 2)
     draw.multiline_text(xy, lines, font=face, fill="white", align="center", stroke_width=stroke)
-    return panel, (left + (w - width) // 2, top + (h - height) // 2)
+    return panel, (randint(left, left + w - width), randint(top, top + h - height))
 
 
 def palette_for(variant, dimmed):
@@ -675,10 +686,8 @@ class Canvas:
 
 def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(0, 0, 0, 0), stroke=0,
            information_layout=information_pages, strip=None, qr_bounds=None):
-    left, top, right, bottom = insets
-    viewport = (size[0] - left - right, size[1] - top - bottom)
-    if min(viewport) <= 0:
-        raise ValueError(f"WelcomePi insets {insets} leave no visible area on a {size[0]}x{size[1]} display")
+    left, top = insets[:2]
+    viewport = drawable_size(size, insets)
     strip_height = strip[0].height if strip else 0
     canvas = Canvas((viewport[0], viewport[1] - strip_height), variant=variant, dimmed=dimmed, stroke=stroke)
     canvas.qr_position = None
