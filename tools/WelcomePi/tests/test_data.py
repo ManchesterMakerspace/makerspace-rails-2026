@@ -436,13 +436,21 @@ class Reads(TestCase):
         db.ledger_awards.insert_one({"member_id": key})
         db.ledger_catalog.insert_one({"_id": "rank_display", "ranks": [{"name": "Maker", "slot": 1}]})
         db.ledger_avatars.insert_one({"_id": "current:" + key, "rank": 1, "slack_id": "U123", "kind": "current",
-                                      "revision": "r1", "avatar": {"file_id": "F1"}, "avatar512": {"file_id": "F2"}})
+                                      "revision": "r1", "avatar": {"file_id": "F1", "sha256": "a" * 64},
+                                      "avatar512": {"file_id": "F2", "sha256": "b" * 64}})
         shop = self.db.shops.insert_one({"name": "Shop"}).inserted_id
         base = self.db.tools.insert_one({"name": "Orientation", "shop_id": shop, "open": True}).inserted_id
         tool = self.db.tools.insert_one({"name": "Lathe", "shop_id": shop, "prerequisite_ids": [base]}).inserted_id
         self.db.tool_checkouts.insert_one({"member_id": self.id, "tool_id": tool})
         details = self.ledger.details(self.member, self.now)
         self.assertEqual(details.avatar.file_id, "F2")
+        self.assertEqual(details.avatar.checksum, "b" * 64)
+        self.assertEqual((details.avatar.full_file_id, details.avatar.full_checksum), ("F1", "a" * 64))
+        def replace_full_image(*args):
+            db.ledger_avatars.update_one({"_id": "current:" + key}, {"$set": {"avatar.file_id": "F3"}})
+            return object()
+        with patch("welcomepi.ledger.fetch_avatar", side_effect=replace_full_image):
+            self.assertIsNone(self.ledger.download(self.member, details.avatar))
         self.assertEqual(details.sections[0][1], [("Maker", "25.5 XP"), ("Deepest cleared skill", "Lathe"),
                                                    ("Recorded achievements", "1")])
         self.assertEqual(details.sections[1][1], [("First Build", "1")])
