@@ -193,6 +193,11 @@ Admin/Board or the shop's assigned resource manager.
 
 Current consumers include:
 
+- WelcomePi uses a verified local fob to show actionable individual-tool checkout requests.
+  The kiosk combines shop manager tags on Resource Manager, admin and board roles with
+  eligible shop and tool approver assignments. Even for admins and board members, the
+  kiosk queue is limited to their assigned shops and tools. Door check-ins open the usual agenda.
+
 - `ToolGroupCheckout.authorized?`, used by the group API, `ToolGroupSerializer`'s
   `can_approve`, Slack approval modals and workflows, and
   `CheckoutInteractionQuery#visible_group_requests`, enforces group

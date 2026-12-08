@@ -128,6 +128,8 @@ def run_checks(settings, args):
             checks.append(("Reader discovery", probe_reader, (settings,)))
         checks.extend([
             ("Rails member, card and check-in reads", read_collections, (settings.rails_uri, ("members", "cards", "checkins"))),
+            ("Checkout screen reads", read_collections,
+             (settings.rails_uri, ("checkout_approvers", "tool_checkout_requests", "tool_groups", "tool_checkouts", "tools", "shops"))),
             ("Ledger participant read", read_collections, (settings.ledger_uri, ("ledger_participants",))),
         ])
     checks.append(("MQTT", probe_mqtt, (settings, args.mode == "watch-door")))

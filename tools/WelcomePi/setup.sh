@@ -94,7 +94,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
     python3-venv python3-kms++ kms++-utils python3-pil python3-pymongo \
     python3-dnspython python3-paho-mqtt python3-qrcode python3-serial python3-usb1 \
-    libusb-1.0-0 i2c-tools ca-certificates fonts-dejavu-core librsvg2-bin tzdata
+    libusb-1.0-0 i2c-tools iproute2 ca-certificates fonts-dejavu-core librsvg2-bin tzdata
 
 getent group welcomepi >/dev/null || groupadd --system welcomepi
 getent group i2c >/dev/null || groupadd --system i2c

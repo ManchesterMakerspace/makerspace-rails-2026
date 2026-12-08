@@ -1,5 +1,5 @@
 diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspace/members/check-in-activity.md
-index e7dea43..b4e0fcc 100644
+index e7dea43..85b8706 100644
 --- a/digital-makerspace/members/check-in-activity.md
 +++ b/digital-makerspace/members/check-in-activity.md
 @@ -22,6 +22,32 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
@@ -14,15 +14,15 @@ index e7dea43..b4e0fcc 100644
 +
 +When you check in at a door configured to welcome members on this kiosk, or tap your fob on the reader beside the display, WelcomePi greets you with your first name in large letters. If the door sends your name first, the display shows it immediately. Once the kiosk receives your fob’s card ID for the check-in and verifies your membership, the kiosk adds “Member through” and your expiration date below your name. Your agenda opens automatically when it has data to show (or finishes loading an empty agenda) and the large welcome has been visible for at least three seconds. If only your name appears, tap your active fob on the kiosk reader to open your agenda. The door reader records your arrival. A local tap controls the display. The kiosk logs the member name and reader location for recognized scans.
 +
-+**Your reservations** covers the next 12 hours, including time already underway. Pending and unpaid reservations carry a label. **Volunteer opportunities** shows work you can claim worth at least the configured minimum (one point by default). Tasks restricted to today's weekday get the first two places when available. Space permitting, the screen also shows today's Eventbrite classes and a QR code for the portal Home page.
++**Your reservations** covers the next 12 hours, including time already underway. Pending and unpaid reservations carry a label. **Volunteer opportunities** shows work you can claim worth at least the configured minimum (one point by default). Tasks restricted to today's weekday get the first two places when available. After a local tap, **Checkout Requests** replaces volunteer opportunities when your assigned shops or tools have requests you can approve. Members who checked in during the past three hours come first, newest arrival first. Remaining requests appear oldest first, as space allows. Admins get a maroon local agenda with system uptime, active network addresses and the script update time. Space permitting, the screen also shows today's Eventbrite classes and a QR code for the portal Home page.
 +
-+**Everyone near the screen can see your personal information if you open it.** While your agenda is on screen, tap your own active fob on the kiosk reader to open your details. Ledger participants see their character sheet and current avatar or rank icon. Other members see the text of kudos they have received, including private messages, followed by their current tool checkouts. Tap once more to clear your details.
++**Everyone near the screen can see your personal information if you open it.** Your first tap on the reader beside the display opens your local agenda. Lift the fob between taps. With **1/3** above **Tap Again**, the second tap opens **Checkouts Requested** and **Checkouts Held**, sorted by shop. Your open requests include tool groups. The third tap opens your details. Admins, Resource Managers and assigned checkout approvers see **1/2** and reach details on tap two. Board members without assignments see all three screens. Ledger participants see their character sheet and current avatar or rank icon. Other members see the text of kudos they have received, including private messages, followed by their current tool checkouts. The last screen has no Tap Again box. Tap once more to clear your details.
 +
 +A different local fob starts its owner's welcome immediately. On the details screen you have 30 seconds before a waiting arrival with a verified fob takes over. A name-only arrival leaves your details on screen. After two minutes without a qualifying scan, the display returns to the five most recently checked-in members from the past 16 hours, lifetime volunteer point leaders, **Volunteer Opportunities**, and the portal QR code. Each member appears once at their latest arrival time, including arrivals at doors that do not open a welcome on this kiosk. The board shows the actual minute for the first two hours. At two hours it starts rounding to the nearest 15 minutes, at four hours to the nearest half hour, and at six hours to the nearest whole hour (for example, **10 AM**). After four quiet hours the screen goes dark until the next qualifying scan.
 +
 +The public board changes colors and moves the portal QR through all four corners to reduce monitor burn-in. The QR can extend past the colored title bar into a clear corner. It stays steady as the lists page, so you can keep your phone aimed at it. A fresh door check-in or a tap on the display's reader brightens a dim board. Greetings, agendas and details stay at normal brightness and use a different layout the next time you open them.
 +
-+A camera photo with a timestamp can cover the portal QR for 30 seconds. The QR returns when the photo expires. A photo first shown on your agenda appears on the LAN board only after the entrance display shows it on the public board.
++A camera photo with a timestamp can cover the portal QR for 30 seconds. A label such as **Garage 12-07 12:45 EST** gives the camera name when it fits. Smaller tiles show the timestamp alone. The QR returns when the photo expires. A photo first shown on your agenda appears on the LAN board only after the entrance display shows it on the public board.
 +
 +### Using an information card
 +
@@ -36,7 +36,7 @@ index e7dea43..b4e0fcc 100644
 
  Admins can open the tab on a member's profile. For admins it also lists **Additional Details** for each scan, such as the **Card Holder**, plus the validity and location. Use it to help a member whose fob does not work: find their recent scans and read the validity of the refused ones. Open it only for a real need, such as a member asking for help, and do not share what you see with others.
 diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
-index 6bbd6bb..ab2fc9c 100644
+index 6bbd6bb..e6a3f09 100644
 --- a/digital-makerspace/troubleshooting.md
 +++ b/digital-makerspace/troubleshooting.md
 @@ -42,6 +42,38 @@ A fob works only while your membership is active and not expired, and only if it
@@ -67,7 +67,7 @@ index 6bbd6bb..ab2fc9c 100644
 +
 +### The entrance display showed another welcome while I was reading
 +
-+A door arrival can replace an agenda immediately. A local tap that opens your character sheet or kudos gives you 30 seconds before a waiting arrival with a verified fob takes over. A name-only arrival leaves that view on screen. Tap your fob to open your agenda again. You can also scan the portal QR code and use your own phone.
++To see your checkout columns or details after a door welcome, first tap the reader beside the screen to start your local visit. Lift and tap the same fob when you see **Tap Again**. A door arrival can replace an agenda immediately. Opening your checkout columns, character sheet or kudos gives you 30 seconds before a waiting arrival with a verified fob takes over. A name-only arrival leaves that view on screen. Tap your fob to open your agenda again. You can also scan the portal QR code and use your own phone.
 +
 +### An entrance information card did not open its list
 +
@@ -80,7 +80,7 @@ index 6bbd6bb..ab2fc9c 100644
  ### My payment failed
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..b9ab3c2
+index 0000000..7534462
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
 @@ -0,0 +1,71 @@
@@ -128,7 +128,7 @@ index 0000000..b9ab3c2
 +
 +Test the tag on the kiosk’s local reader. Allow outbound HTTPS to `members.manchestermakerspace.org` for events and membership rates. Tasks, check-ins and reservations use the read-only Rails database connection. Lists change pages every eight seconds when needed. They refresh every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` to a positive number of whole seconds in `/etc/welcomepi.env` and restart `welcomepi.service`. A relevant MQTT change triggers a read within 30 seconds. A session ends after 15 minutes, on a different local card, or immediately on a fresh check-in from any door. Retapping the same tag preserves the deadline. [Information-card commands and hardware checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#information-cards)
 +
-+The impact card reads weekly totals from the existing read-only makerauth and Ledger connections. Its spotlight rotates locally every minute. Apply the broker grants for `tool_checkouts`, `volunteer_credits` and `volunteer_events` alongside the existing member, Eventbrite and volunteer task grants. These makerauth changes trigger early refreshes. Ledger kudos and group quest completions appear on the next scheduled read. [Weekly impact totals](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#weekly-impact) · [MQTT topics and grants](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
++Before installing the local checkout screens, grant the kiosk MongoDB account find access to `tool_checkout_requests`, `checkout_approvers` and `tool_groups`. Grant the kiosk broker reads on `checkout_approvers` changes. Run the setup check to verify the database grants. For a missing admin IP list, verify the Pi has the `iproute2` package and an active, addressed interface. The impact card reads weekly totals from the existing read-only makerauth and Ledger connections. Its spotlight rotates locally every minute. Apply the broker grants for `tool_checkouts`, `volunteer_credits` and `volunteer_events` alongside the existing member, Eventbrite and volunteer task grants. These makerauth changes trigger early refreshes. Ledger kudos and group quest completions appear on the next scheduled read. [Weekly impact totals](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#weekly-impact) · [MQTT topics and grants](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
 +
 +## Adjust screen layout and dimming
 +

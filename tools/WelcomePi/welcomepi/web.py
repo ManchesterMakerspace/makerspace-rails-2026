@@ -4,8 +4,11 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import logging
 from pathlib import Path
+import re
+import subprocess
 from threading import Lock
 import time
 
@@ -46,6 +49,23 @@ def system_uptime():
         return elapsed(float(Path("/proc/uptime").read_text().split()[0]))
     except (OSError, ValueError, IndexError):
         return "Unavailable"
+
+
+def system_statistics():
+    try:
+        reply = subprocess.run(["ip", "-j", "address", "show"], capture_output=True, check=True, timeout=2)
+        addresses = []
+        for interface in json.loads(reply.stdout):
+            name, flags = interface["ifname"], interface["flags"]
+            if "UP" not in flags or "LOOPBACK" in flags or re.fullmatch(r"lo\d*", name):
+                continue
+            addresses.extend((name, address["local"]) for address in interface.get("addr_info", ())
+                             if address.get("family") in ("inet", "inet6") and address.get("local"))
+        if not addresses:
+            addresses = [("IP addresses", "None")]
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        addresses = [("IP addresses", "Unavailable")]
+    return [("System uptime", system_uptime()), *addresses, (f"Updated at: {main_script_updated()}", "")]
 
 
 @dataclass(frozen=True)

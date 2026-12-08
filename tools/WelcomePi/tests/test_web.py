@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from io import BytesIO
 import os
+import json
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
@@ -19,8 +20,9 @@ from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt
 from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.render import DARK, LIGHT, lamp_strip, render
+from welcomepi.snapshot import Snapshot
 from welcomepi.state import Screen, UTC
-from welcomepi.web import BoardServer, WebState, serve
+from welcomepi.web import BoardServer, WebState, serve, system_statistics
 from welcomepi.web_board import FULL_HD, WebBoard, encode_board
 
 
@@ -28,6 +30,23 @@ NOW = datetime(2026, 12, 2, 17, tzinfo=UTC)
 SETTINGS = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker",
                           "WELCOMEPI_DIM_AFTER_MINUTES": "1", "WELCOMEPI_INSET": "12",
                           "WELCOMEPI_INSET_TOP": "7", "WELCOMEPI_INSET_RIGHT": "0", "WELCOMEPI_INSET_BOTTOM": "23"})
+
+
+class AdminStatistics(unittest.TestCase):
+    def test_all_addresses_on_up_non_loopback_interfaces_and_independent_fallback(self):
+        def interface(name, flags):
+            addresses = [dict(family="inet", local="192.0.2.1"), dict(family="inet6", local="fe80::1")]
+            return dict(ifname=name, flags=flags, addr_info=addresses)
+        payload = [interface("wlan0", ["UP"]), interface("eth0", []), interface("lo1", ["UP"]),
+                   interface("localtest", ["LOOPBACK", "UP"]), interface("eth1", ["UP"])]
+        with patch("welcomepi.web.system_uptime", return_value="3 days"), \
+                patch("welcomepi.web.main_script_updated", return_value="2026-12-08 17:04:00 EST"), \
+                patch("welcomepi.web.subprocess.run", return_value=SimpleNamespace(stdout=json.dumps(payload))) as command:
+            self.assertEqual(system_statistics(), [("System uptime", "3 days"), ("wlan0", "192.0.2.1"),
+                ("wlan0", "fe80::1"), ("eth1", "192.0.2.1"), ("eth1", "fe80::1"),
+                ("Updated at: 2026-12-08 17:04:00 EST", "")])
+            command.side_effect = FileNotFoundError()
+            self.assertEqual(system_statistics()[1], ("IP addresses", "Unavailable"))
 
 
 class HttpViews(unittest.TestCase):
@@ -377,7 +396,7 @@ class PublicFrames(unittest.TestCase):
     def offer_photo(self, color, caption="Camera at noon"):
         self.assertTrue(self.k.snapshot_slot.acquire(False))
         self.k.snapshot_source = "Snapshot #7 on 'camera/snapshots'"
-        photo = Image.new("RGB", (160, 80), color), caption
+        photo = Snapshot(Image.new("RGB", (160, 80), color), caption)
         self.k.handle(("photo_ready", photo, self.at + 30))
         return photo
 

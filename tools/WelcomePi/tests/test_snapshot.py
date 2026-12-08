@@ -2,6 +2,7 @@ from contextlib import closing, redirect_stderr
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
+from math import ceil
 from pathlib import Path
 from shutil import which
 import ssl
@@ -13,15 +14,15 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from welcomepi.app import Kiosk
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.logs import kiosk_logging
 from welcomepi.mqtt_receipt import MessagePreview
-from welcomepi.render import snapshot_tile
-from welcomepi.snapshot import download, load_snapshot, parse
+from welcomepi.render import font, snapshot_tile
+from welcomepi.snapshot import Snapshot, camera_name, download, load_snapshot, parse
 from welcomepi.state import UTC
 
 NOW = datetime(2026, 12, 7, 18, tzinfo=UTC)
@@ -39,7 +40,12 @@ class SnapshotIntake(unittest.TestCase):
                 Settings.load(dict(ENV, SNAPSHOT_MAX_BYTES=limit))
         url = "https://example.org:8080/photo?camera=3"
         for suffix, expected in [(",  Yesterday, 8 pm ", "Yesterday, 8 pm"), (" Mon, 3", "Mon, 3"),
-                                 ('>"\r\n', "2026-12-07 13:00:00 EST"), (", ", "2026-12-07 13:00:00 EST")]:
+                                 ('>"\r\n', "12-07 13:00 EST"), (", ", "12-07 13:00 EST"),
+                                 (",2026-12-08 14:57:32 EST", "12-08 14:57 EST"),
+                                 (",2026-12-08T14:57:32.123-05:00", "12-08T14:57-05:00"),
+                                 (",Tue 2026-12-8 @ 2:57:32PM", "Tue 12-8 @ 2:57PM"),
+                                 (",2026-12-08 14:57 EST", "12-08 14:57 EST"),
+                                 (",14:57:32", "14:57")]:
             self.assertEqual(parse((url + suffix).encode(), NOW), (url, expected))
         self.assertEqual(parse(url.encode() + b"\xff\x00", NOW)[0], url)
         for bad, reason in [(", caption", "Missing snapshot URL"), ("file:///photo", "scheme"),
@@ -53,7 +59,7 @@ class SnapshotIntake(unittest.TestCase):
         kiosk = Kiosk(settings, Mock(), Mock(), Mock(output=None))
         self.addCleanup(kiosk.close)
         payload = b"http://camera/snapshot"
-        receipt = MessagePreview.from_payload("camera/snapshots", payload, NOW, 0)
+        receipt = MessagePreview.from_payload("aiqueue/Garage2/SoftMotion", payload, NOW, 0)
 
         def send_png(size):
             data = BytesIO()
@@ -71,8 +77,10 @@ class SnapshotIntake(unittest.TestCase):
         self.assertFalse(kiosk.snapshot_slot.locked())
 
         send_png((1920, 1080))
-        kind, (photo, _caption), _deadline = kiosk.events.get_nowait()
-        self.assertEqual((kind, photo.size, photo.getpixel((0, 0))), ("photo_ready", (1920, 1080), (255, 0, 0)))
+        kind, snapshot, _deadline = kiosk.events.get_nowait()
+        self.assertEqual((kind, snapshot.image.size, snapshot.image.getpixel((0, 0))),
+                         ("photo_ready", (1920, 1080), (255, 0, 0)))
+        self.assertEqual((snapshot.caption, snapshot.camera), ("12-07 13:00 EST", "Garage"))
 
     def test_transparent_pixels_are_matted_inside_the_opaque_square(self):
         data = BytesIO()
@@ -83,9 +91,41 @@ class SnapshotIntake(unittest.TestCase):
 
     def test_extreme_aspect_ratios_stay_inside_the_qr(self):
         for size in ((6000, 1), (1, 6000)):
-            tile = snapshot_tile(111, (Image.new("RGB", size, "lime"), "2026-12-07 13:00:00 EST"))
+            tile = snapshot_tile(111, Snapshot(Image.new("RGB", size, "lime"), "12-07 13:00 EST"))
             self.assertEqual(tile.size, (111, 111))
             self.assertIn((0, 255, 0), {rgb for _, rgb in tile.getcolors(20000)})
+
+    def test_caption_keeps_the_minimum_size_even_for_a_large_qr(self):
+        for side in (111, 481):
+            with patch("welcomepi.render.font", wraps=font) as face:
+                tile = snapshot_tile(side, Snapshot(Image.new("RGB", (32, 32), "green"), "12-07 13:00 EST"))
+                face.assert_called_once_with(12, True)
+            text = tile.convert("L").point(lambda v: 255 if v > 180 else 0).getbbox()
+            self.assertIsNotNone(text)
+            self.assertGreater(text[1], side - 30)
+            self.assertLess(text[3], side)
+
+    def test_camera_prefix_only_when_complete_timestamp_fits_one_line(self):
+        stamp = "12-08 14:57 EST"
+        camera = camera_name("/building/aiqueue/Garage2/SoftMotion")
+        self.assertEqual(camera, "Garage")
+        self.assertEqual(camera_name("camera"), "")
+        self.assertEqual(camera_name("aiqueue/123/motion"), "")
+        full = "Garage " + stamp
+        face = font(12, True)
+        threshold = ceil(face.getlength(full)) + 6
+        two_lines = ceil(face.getlength("14:57 EST")) + 6
+        photo = Snapshot(Image.new("RGB", (24, 24)), stamp, camera)
+        for side, expected in ((threshold, [full]), (threshold - 1, [stamp]), (two_lines, None)):
+            with self.subTest(side=side), patch.object(ImageDraw.ImageDraw, "text", autospec=True,
+                                                       side_effect=ImageDraw.ImageDraw.text) as draw:
+                snapshot_tile(side, photo)
+                lines = [call.args[2] for call in draw.call_args_list]
+                if expected:
+                    self.assertEqual(lines, expected)
+                else:
+                    self.assertEqual(" ".join(lines), stamp)
+                    self.assertEqual(len(lines), 2)
 
     def test_mqtt_matches_receipt_topic_overlaps_and_reserves_one_slot(self):
         settings = Settings.load(dict(ENV, SNAPSHOT_TOPIC="camera/snapshots", FLOORPLAN_TOPICS="camera"))
@@ -217,8 +257,8 @@ class SnapshotHTTP(unittest.TestCase):
                 kiosk.emit("camera_snapshot", MessagePreview.from_payload("camera", payload, NOW, 0), payload)
                 kiosk.snapshot_work.submit(lambda: None).result(10)
                 if succeeds:
-                    kind, (image, _), _deadline = kiosk.events.get_nowait()
-                    self.assertEqual((kind, image.size), ("photo_ready", (12, 6)))
+                    kind, snapshot, _deadline = kiosk.events.get_nowait()
+                    self.assertEqual((kind, snapshot.image.size), ("photo_ready", (12, 6)))
                 else:
                     self.assertIn(b"CERTIFICATE_VERIFY_FAILED", kiosk.stats.stats_html())
                     self.assertFalse(kiosk.snapshot_slot.locked())

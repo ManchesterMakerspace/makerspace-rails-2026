@@ -1,4 +1,5 @@
 """Projected, read-only queries against the makerspace Rails collections."""
+from collections import defaultdict
 from dataclasses import replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -12,7 +13,7 @@ from . import portal
 from .impact import Metric
 from .logs import MongoFailures
 from .recent import Checkin, RECENT_WINDOW, RecentCheckins
-from .state import (CARD_FIELDS, EASTERN, MEMBER_FIELDS, UTC, CardMatch, Directory, checkin_time, clock_label,
+from .state import (CARD_FIELDS, EASTERN, MEMBER_FIELDS, UTC, ApprovalScope, CardMatch, Directory, checkin_time, clock_label,
                     day_bounds, identify, local_datetime, uid_key)
 
 
@@ -128,6 +129,85 @@ class RailsData:
     def checkouts(self, member, now):
         tools = names(self.db.tools, self.valid_tools(member.member_id, now))
         return [(name, "") for name in sorted(tools.values(), key=str.casefold)]
+
+    def checkout_scope(self, member):
+        assignment = self.db.checkout_approvers.find_one({"member_id": member.member_id}, ["shop_ids", "tool_ids"]) or {}
+        return ApprovalScope(member.managed_shops.union(assignment.get("shop_ids") or ()),
+                             frozenset(assignment.get("tool_ids") or ()))
+
+    def checkout_columns(self, member, now):
+        requested_tools, requested_groups = set(), set()
+        for row in self.db.tool_checkout_requests.find({"member_id": member.member_id, "status": "open"},
+                                                       ["tool_id", "tool_group_id"]):
+            if row.get("tool_group_id") is not None:
+                requested_groups.add(object_id(row["tool_group_id"]))
+            elif row.get("tool_id") is not None:
+                requested_tools.add(object_id(row["tool_id"]))
+        held = {object_id(key) for key in self.valid_tools(member.member_id, now)}
+        tools = list(self.db.tools.find({"_id": {"$in": list(held | requested_tools)}}, ["name", "shop_id"]))
+        groups = list(self.db.tool_groups.find({"_id": {"$in": list(requested_groups)}}, ["name", "shop_id"]))
+        shops = names(self.db.shops, (row.get("shop_id") for row in tools + groups))
+
+        def rows(targets):
+            entries = [(shops.get(str(t.get("shop_id")), "Unknown shop"), t["name"]) for t in targets if t.get("name")]
+            return sorted(entries, key=lambda pair: (pair[0].casefold(), pair[1].casefold()))
+
+        return (rows(groups + [t for t in tools if t["_id"] in requested_tools]),
+                rows(t for t in tools if t["_id"] in held))
+
+    def approvable_requests(self, scope, now):
+        # Match CheckoutCreation and ToolCheckoutRequestEligibility within the actor's assignments.
+        criteria = {"disabled": {"$ne": True}, "open": {"$ne": True}, "$or": [
+            {"shop_id": {"$in": [object_id(k) for k in scope.shops]}},
+            {"_id": {"$in": [object_id(k) for k in scope.tools]}}]}
+        tools = {t["_id"]: t for t in self.db.tools.find(criteria, ["name", "shop_id", "allow_pending", "prerequisite_ids"])}
+        shops = names(self.db.shops, (t.get("shop_id") for t in tools.values()), enabled_only=True)
+        tool_ids = [key for key, t in tools.items() if str(t.get("shop_id")) in shops]
+        requests = list(self.db.tool_checkout_requests.find({"status": "open", "tool_group_id": None,
+                            "tool_id": {"$in": tool_ids}}, ["member_id", "tool_id", "request_date"])
+                        .sort([("request_date", 1), ("_id", 1)]))
+        if not requests:
+            return []
+        ids = list({r.get("member_id") for r in requests})
+        members = {m["_id"]: m for m in self.db.members.find({"_id": {"$in": ids}, "merged_at": None},
+                   ["firstname", "lastname", "status", "expirationTime"])}
+        today = datetime.combine(now.astimezone(EASTERN).date(), time.min, UTC)
+        active, current, revoked = defaultdict(set), defaultdict(set), defaultdict(set)
+        for row in self.db.tool_checkouts.find({"member_id": {"$in": ids}, "superseded_by_id": None},
+                                               ["member_id", "tool_id", "expires_on", "revoked_at"]):
+            owner, key = row["member_id"], str(row.get("tool_id"))
+            if row.get("revoked_at") is not None:
+                revoked[owner].add(key)
+            else:
+                current[owner].add(key)
+                if row.get("expires_on") is None or row["expires_on"] >= today:
+                    active[owner].add(key)
+
+        candidates = []
+        for row in requests:
+            owner, tool = row.get("member_id"), tools[row["tool_id"]]
+            person = members.get(owner, {})
+            eligible = (person.get("status") == "activeMember" and (person.get("expirationTime") or 0) > now.timestamp() * 1000
+                        or person.get("status") == "pending" and tool.get("allow_pending"))
+            key = str(tool["_id"])
+            if (eligible and key not in active[owner] and not (key in revoked[owner] and key not in current[owner])
+                    and all(str(k) in active[owner] for k in tool.get("prerequisite_ids") or () if k)):
+                label = short_name(person.get("firstname"), person.get("lastname"))
+                candidates.append((str(owner), (label, f"{tool['name']} · {shops[str(tool['shop_id'])]}")))
+        if not candidates:
+            return []
+        end = now.astimezone(UTC)
+        events = list(self._checkin_records(end - timedelta(hours=3), end))
+        directory = self._checkin_directory(events)
+        latest = {}
+        for event in events:
+            owner = event.with_directory(directory).member_id
+            if owner is not None:
+                key = str(owner)
+                latest[key] = max(latest.get(key, 0), event.at.timestamp())
+        # Stable sort retains request_date and _id order within each arrival time.
+        candidates.sort(key=lambda entry: -latest.get(entry[0], 0))
+        return [entry for _, entry in candidates]
 
     def information(self, command, now):
         if command == "eventbrite":

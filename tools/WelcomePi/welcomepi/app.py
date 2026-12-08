@@ -22,9 +22,9 @@ from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
 from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
-from .snapshot import load_snapshot
-from .state import CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
-from .web import WebState, serve
+from .snapshot import Snapshot, camera_name, load_snapshot
+from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
+from .web import WebState, serve, system_statistics
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
 
 
@@ -89,7 +89,8 @@ class Kiosk:
         self.last_information_refresh = float("-inf")
         self.last_display_activity = self.screen.last_activity
         self.visible_visit = None
-        self.next_variant = {"board": 0, "welcome": 1, "agenda": 2, "details": 3}
+        self.next_variant = {"board": 0, "welcome": 1, "agenda": 2, "details": 3, "checkouts": 0}
+        self.presented_agenda = None
         self.next_variant.update(dict.fromkeys(INFORMATION_TITLES, 0))
         self.variant = 0
         self.layout_started = self.screen.entered
@@ -144,13 +145,13 @@ class Kiosk:
 
     def fetch_photo(self, message, payload):
         try:
-            photo = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source,
-                                  insecure=self.settings.snapshot_insecure)
+            image, caption = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source,
+                                           insecure=self.settings.snapshot_insecure)
         except Exception as error:
             self.stats.unparsed(message, payload, str(error) or type(error).__name__)
             self.release_snapshot()
         else:
-            self.emit("photo_ready", photo, self.clock() + 30)
+            self.emit("photo_ready", Snapshot(image, caption, camera_name(message.topic)), self.clock() + 30)
 
     def report_photo_wait(self, at):
         if self.pending_photo is None:
@@ -165,7 +166,7 @@ class Kiosk:
             reason = "scan prompt covers the QR"
         else:
             page = "greeting" if self.screen.greeting else self.screen.page
-            if page in ("agenda", "details", "greeting", "welcome"):
+            if page in ("agenda", "checkouts", "details", "greeting", "welcome"):
                 page = f"personalized {page}"
             reason = f"no visible QR on the {page} page"
         if reason != self.photo_wait_reason:
@@ -377,8 +378,15 @@ class Kiosk:
                 if not value or value.member_id != self.screen.member.member_id:
                     self.screen.show("board", self.clock())
                 elif value != self.screen.member:
-                    self.screen.member = value
-                    self.screen.generation += 1
+                    self.screen.update_member(value, self.clock())
+                return
+            if name == "checkout_scope":
+                # On a failed assignment read, only independently verified shop tags count.
+                scope = ApprovalScope(self.screen.member.managed_shops, assignment_verified=False) if error else value
+                self.screen.set_scope(scope, self.clock())
+                if tag == self.screen_tag() and self.presented_agenda == tag:
+                    self.load_request_queue()
+                self.dirty = True
                 return
             if name == "avatar":
                 details = self.data.get("details")
@@ -396,8 +404,13 @@ class Kiosk:
                     return
             else:
                 if error:
-                    value = (WeeklyImpact({}, ("Makerspace", "Ledger")) if self.screen.page == "impact"
-                             else [("Temporarily unavailable", "")])
+                    if name == "request_queue":
+                        value = []
+                    elif name == "checkout_columns":
+                        value = ([("", "Temporarily unavailable")], [("", "Temporarily unavailable")])
+                    else:
+                        value = (WeeklyImpact({}, ("Makerspace", "Ledger")) if self.screen.page == "impact"
+                                 else [("Temporarily unavailable", "")])
                 if self.data.get(name) == value:
                     return
                 self.data[name] = value
@@ -409,6 +422,10 @@ class Kiosk:
         return self.screen.generation, self.screen.member.member_id if self.screen.member else None
 
     def information_changed(self, collection, received):
+        if collection == "checkout_approvers" and self.screen.local and self.screen.member.reads_approver_assignment:
+            # Change deliveries can omit the affected member on deletion. Recheck the local visit.
+            self.screen.scope = None
+            self.screen.generation += 1
         if (self.screen.page in INFORMATION_SCREENS_BY_COLLECTION.get(collection, ())
                 and received >= self.last_information_refresh):
             self.next_refresh = min(self.next_refresh, self.last_information_refresh + INFORMATION_CHANGE_INTERVAL)
@@ -563,12 +580,25 @@ class Kiosk:
         self.submit("opportunities", tag, self.rails.opportunities, member, now, self.settings.opportunity_count,
                     self.settings.opportunity_min_points)
 
+    def load_request_queue(self):
+        if self.screen.scope and self.screen.local and self.presented_agenda == self.screen_tag():
+            self.submit("request_queue", self.screen_tag(), self.rails.approvable_requests, self.screen.scope, self.wall())
+
     def refresh(self, now):
         tag, member = self.screen_tag(), self.screen.member
+        if self.screen.local and member.reads_approver_assignment:
+            self.submit("checkout_scope", tag, self.rails.checkout_scope, member)
         if member and not self.trusted:
             self.submit("verify", tag, self.rails.identity, member.uid, now, identity=True)
         if self.screen.page == "agenda":
             self.load_agenda(tag, member, now)
+            if self.screen.local:
+                if member.role == "admin":
+                    self.submit("system_statistics", tag, system_statistics)
+                if not member.reads_approver_assignment:
+                    self.load_request_queue()
+        elif self.screen.page == "checkouts":
+            self.submit("checkout_columns", tag, self.rails.checkout_columns, member, now)
         elif self.screen.page == "details":
             self.submit("details", tag, self.ledger.details, member, now)
         elif self.screen.page == "impact":
@@ -650,7 +680,8 @@ class Kiosk:
                 if self.screen.greeting and self.screen.welcome_presented_at is not None:
                     if not self.screen.dated_welcome_presented:
                         self.dirty = True
-                    elif at - self.screen.welcome_presented_at >= 3 and agenda_ready(self.data):
+                    elif (at - self.screen.welcome_presented_at >= 3 and agenda_ready(self.data)
+                          and (not self.screen.local or self.screen.sequence)):
                         self.screen.greeting = False
                         self.dirty = True
                 self.update_appearance(at)
@@ -699,6 +730,10 @@ class Kiosk:
                         image = image.copy()
                     image.paste(*panel)
                 output.present(image)
+                if (self.screen.local and self.screen.page == "agenda" and not self.screen.greeting
+                        and not self.display.lost_signal and self.presented_agenda != self.screen_tag()):
+                    self.presented_agenda = self.screen_tag()
+                    self.load_request_queue()
                 self.visible_reminder = panel
                 if show_reminder:
                     self.last_reminder_activity = self.clock()

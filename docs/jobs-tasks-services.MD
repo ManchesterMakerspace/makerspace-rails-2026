@@ -94,7 +94,17 @@ for at least three seconds from the first submitted welcome frame and for reserv
 or volunteer opportunities to show, or completion of all three reads for an empty agenda.
 Personal volunteer listings apply `WELCOMEPI_OPPORTUNITY_MIN_POINTS` (default 1.0)
 before reserving weekday slots and limiting the results. Local taps advance the
-personal pages.
+personal pages. The attached reader starts its own tap sequence. Most members see their
+open tool and group requests beside their current checkouts on tap two and Ledger details
+on tap three. Admins, Resource Managers and assigned reviewers reach details on tap two.
+The **Tap Again** box counts these screens until the final one. After a local agenda
+reaches HDMI, a worker reads actionable individual-tool requests within the member's
+assigned shops and tools. Missing or failed results leave volunteer opportunities visible.
+Assignment changes invalidate cached results. Admins have maroon local screens and see
+host uptime, active interface addresses and the installed script timestamp on their agenda.
+HDMI and LAN snapshot captions use the same 12-pixel font beneath the photo. Both shorten
+timestamps to month, day, hours and minutes, preserving the supplied time zone. Each tile
+adds the camera's leading name from the MQTT topic when the entire label fits on one line.
 
 An unassigned local NFC tag can open a public information screen. WelcomePi
 reads NDEF URI records in order, or Text records when there are no URIs, and
