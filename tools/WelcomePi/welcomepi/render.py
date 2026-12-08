@@ -266,7 +266,7 @@ class Canvas:
     def __init__(self, size, *, variant=0, dimmed=False, stroke=0, admin=False):
         self.w, self.h = size
         self.stroke = stroke
-        # Top-right, bottom-left, top-left, bottom-right for the QR or avatar.
+        # Top-right, bottom-left, top-left, bottom-right for the QR or rank icon.
         self.lower_header = variant % 2 == 1
         self.media_left = variant % VARIANT_COUNT in (1, 2)
         self.dimmed = dimmed
@@ -385,7 +385,7 @@ class Canvas:
         height = min(self.title.size + self.small.size + 3 * self.pad, max(80, self.h // 3))
         return max(height, qr_modules(self.dimmed).width * 3 + self.pad) if board else height
 
-    def header(self, screen, today, date, details=None, avatar=None, *, spare=0, corner_width=0):
+    def header(self, screen, today, date, *, rank=None, spare=0, corner_width=0):
         board = screen.page == "board"
         height = self.header_height(board)
         board_qr = None
@@ -403,7 +403,7 @@ class Canvas:
             kicker = f"Active member  ·  {date}"
             first = display_name(screen.member.first)
             headline = f"Welcome, {first}!" if screen.page == "agenda" else first
-            if details and details.rank is not None:
+            if rank is not None:
                 side = height - self.pad
                 available -= side + self.pad
             if self.small.getlength(kicker) > available:
@@ -426,14 +426,11 @@ class Canvas:
             available = self.width - qr_side - self.pad
         top = self.h - height if self.lower_header else 0
         self.draw.rectangle((0, top, self.w, top + height - 1), fill=self.palette.band)
-        if not board and details and details.rank is not None:
+        if rank is not None:
             x = self.pad if self.media_left else self.w - self.pad - side
             y = top + (height - side) // 2
-            if avatar:
-                self.image.paste(avatar.resize((side, side), Image.Resampling.LANCZOS), (x, y))
-            else:
-                self.draw.regular_polygon(((x + side / 2, y + side / 2), side * 0.45), 6, fill=self.palette.kicker)
-                self.text(x + side / 2, y + side / 2, str(details.rank), self.title, self.palette.band, anchor="mm")
+            self.draw.regular_polygon(((x + side / 2, y + side / 2), side * 0.45), 6, fill=self.palette.kicker)
+            self.text(x + side / 2, y + side / 2, str(rank), self.title, self.palette.band, anchor="mm")
         x = self.w - self.pad - available if self.media_left else self.pad
         self.aligned_text(x, top + self.pad, available, kicker, self.small, self.palette.kicker)
         self.aligned_text(x, top + self.pad + self.small.size + self.pad // 2, available,
@@ -757,19 +754,34 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
     left, top = insets[:2]
     viewport = drawable_size(size, insets)
     strip_height = strip[0].height if strip else 0
-    canvas = Canvas((viewport[0], viewport[1] - strip_height), variant=variant, dimmed=dimmed, stroke=stroke,
+    height = viewport[1] - strip_height
+    details = data.get("details") if screen.page == "details" and not screen.greeting else None
+    rank = details.rank if details else None
+    avatar = data.get("avatar") if rank is not None else None
+    avatar_side = 0
+    if avatar is not None:
+        # Keep 224 pixels for text, or two thirds of a very narrow viewport.
+        text_width = min(224, (2 * viewport[0] + 2) // 3)
+        avatar_side = min(512, height, viewport[0] - text_width)
+    canvas = Canvas((viewport[0] - avatar_side, height), variant=variant, dimmed=dimmed, stroke=stroke,
                     admin=screen.local and screen.member.role == "admin")
     canvas.qr_position = None
-    count = draw_page(canvas, screen, now, data, page, information_layout)
+    count = draw_page(canvas, screen, now, data, page, information_layout, rank=None if avatar_side else rank)
     if qr_bounds is not None and canvas.qr_position:
         x, y, side = canvas.qr_position
         qr_bounds.append((left + x, top + y + (strip_height if strip and strip[1][1] == top else 0), side))
     image = canvas.image
+    if avatar_side:
+        image = ImageOps.expand(image, border=(0, 0, avatar_side, 0), fill=canvas.palette.paper)
+        portrait_size = (avatar_side, avatar_side)
+        portrait = avatar if avatar.size == portrait_size else avatar.resize(portrait_size, Image.Resampling.LANCZOS)
+        image.paste(portrait, (canvas.w, (height - avatar_side) // 2))
     if strip:
         band, (x, y) = strip
-        image = Image.new("RGB", viewport, canvas.palette.paper)
-        image.paste(canvas.image, (0, strip_height if y == top else 0))
-        image.paste(band, (x - left, y - top))
+        frame = Image.new("RGB", viewport, canvas.palette.paper)
+        frame.paste(image, (0, strip_height if y == top else 0))
+        frame.paste(band, (x - left, y - top))
+        image = frame
     if any(insets):
         image = ImageOps.expand(image, border=insets, fill="black")
     return image, count
@@ -804,7 +816,7 @@ def snapshot_tile(side, snapshot, dimmed=False):
     return square
 
 
-def draw_page(canvas, screen, now, data, page, information_layout=information_pages):
+def draw_page(canvas, screen, now, data, page, information_layout=information_pages, *, rank=None):
     today = now.astimezone(EASTERN)
     date = f"{today:%A, %B} {today.day}"
     if screen.page == "welcome":
@@ -823,7 +835,7 @@ def draw_page(canvas, screen, now, data, page, information_layout=information_pa
         count = canvas.information(data.get("information"), bounds, page, information_layout)
     else:
         badge = canvas.tap_badge(screen)
-        bounds, _ = canvas.header(screen, today, date, data.get("details"), data.get("avatar"),
+        bounds, _ = canvas.header(screen, today, date, rank=rank,
                                   corner_width=badge.width + canvas.pad if badge else 0)
         count = canvas.personal(screen, data, bounds, page, badge)
         if badge:

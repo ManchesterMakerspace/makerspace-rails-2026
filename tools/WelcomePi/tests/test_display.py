@@ -400,18 +400,43 @@ class Layout(unittest.TestCase):
         self.assertTrue(all(face.getlength(line) <= 225 for line in wrap("W"*100, face, 225)))
         s = Screen(0)
         s.show("details", 5, Identity(1, 2, "01", "Test", "member", 10**15))
-        corners = set()
-        for variant, thumbnail in product(range(4), (None, Image.new("RGB", (512, 512), "red"))):
-            image, count = render((480, 320), s, self.now, {"details": Details(sections, 2), "avatar": thumbnail},
-                                  variant=variant)
+        for variant in range(4):
+            image, count = render((480, 320), s, self.now, {"details": Details(sections, 2)}, variant=variant)
             self.assertEqual(image.size, (480, 320))
             self.assertGreater(count, 1)
-            if thumbnail is not None:
-                # The test avatar is the only fully saturated red on this page.
-                x, y, right, bottom = image.getchannel("R").point(lambda v: 255 if v == 255 else 0).getbbox()
-                self.assertEqual(right - x, bottom - y)
-                corners.add((x + right < image.width, y + bottom < image.height))
-        self.assertEqual(len(corners), 4)
+
+    def test_ledger_avatar_stays_at_right_inset_and_vertically_centered(self):
+        s = Screen(0)
+        s.show("details", 5, Identity(1, 2, "01", "Test", "member", 10**15))
+        sections = [("Character sheet", [(f"Progress {i}", "") for i in range(32)])]
+        portrait = Image.new("RGB", (512, 512), "red")
+        ImageDraw.Draw(portrait).rectangle((0, 0, 199, 149), fill="blue")
+        data = {"details": Details(sections, 2), "avatar": portrait}
+        for size, insets in [((1280, 720), (7, 11, 31, 22)), ((1920, 1080), (0, 0, 0, 0)),
+                             ((800, 480), (9, 20, 10, 16)), ((320, 480), (5, 6, 7, 8))]:
+            left, top, right, bottom = insets
+            for variant in range(4):
+                with self.subTest(size=size, variant=variant):
+                    frame, count = render(size, s, self.now, data, page=1, variant=variant, insets=insets)
+                    self.assertGreater(count, 1)
+                    # Only the avatar has saturated red pixels; its blue corner tests orientation.
+                    x, y, end_x, end_y = frame.getchannel("R").point(lambda v: 255 if v == 255 else 0).getbbox()
+                    side = end_x - x
+                    self.assertEqual(end_y - y, side)
+                    self.assertEqual(end_x, size[0] - right)
+                    self.assertEqual(y, top + (size[1] - top - bottom - side) // 2)
+                    if size[1] >= 720:
+                        self.assertEqual(side, 512)
+                    else:
+                        self.assertGreater(side, 0)
+                        self.assertLess(side, 512)
+                    expected = portrait.resize((side, side), Image.Resampling.LANCZOS)
+                    self.assertIsNone(ImageChops.difference(frame.crop((x, y, end_x, end_y)), expected).getbbox())
+                    # Header, wrapped rows, footer and page counter fit the remaining column.
+                    text_frame, text_count = render((x - left, size[1] - top - bottom), s, self.now,
+                                                    {"details": Details(sections)}, page=1, variant=variant)
+                    self.assertEqual(count, text_count)
+                    self.assertIsNone(ImageChops.difference(frame.crop((left, top, x, size[1] - bottom)), text_frame).getbbox())
 
     def test_information_cards_have_public_headings_and_distinct_statuses(self):
         for command in ("eventbrite", "tasks", "checkins", "rates", "reservations"):

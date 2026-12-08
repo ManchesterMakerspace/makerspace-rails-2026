@@ -67,8 +67,10 @@ It rechecks consent and the current revision before display.
 For each image request that receives HTML, stderr and
 the configured syslog record the Slack file ID, HTTP status and HTML source
 before any fallback. Long responses span numbered records up to the existing
-download limit. The character sheet uses its rank icon when the private image
-is unavailable.
+download limit. The character sheet centers the avatar vertically against the
+right inset and lays out text in the column to its left. The avatar displays
+at 512 × 512 pixels and scales down on smaller displays to keep both visible.
+The character sheet uses its rank icon when the private image is unavailable.
 
 The kiosk lays out every page within the configured `WELCOMEPI_INSET` margins,
 with individual edge overrides for monitor overscan. The LAN image uses the same
@@ -109,7 +111,7 @@ The **Tap Again** box counts these screens until the final one. After a local ag
 reaches HDMI, a worker reads actionable individual-tool requests within the member's
 assigned shops and tools. Missing or failed results leave volunteer opportunities visible.
 Assignment changes invalidate cached results. Admins have maroon local screens and see
-host uptime, active interface addresses and the installed script timestamp on their agenda.
+host uptime, IPv4 addresses on active non-loopback interfaces and the installed script timestamp on their agenda.
 HDMI and LAN snapshot captions use the same 12-pixel font beneath the photo. Both shorten
 timestamps to month, day, hours and minutes, preserving the supplied time zone. Each tile
 adds the camera's leading name from the MQTT topic when the entire label fits on one line.

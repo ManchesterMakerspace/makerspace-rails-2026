@@ -53,14 +53,14 @@ def system_uptime():
 
 def system_statistics():
     try:
-        reply = subprocess.run(["ip", "-j", "address", "show"], capture_output=True, check=True, timeout=2)
+        reply = subprocess.run(["ip", "-4", "-j", "address", "show"], capture_output=True, check=True, timeout=2)
         addresses = []
         for interface in json.loads(reply.stdout):
             name, flags = interface["ifname"], interface["flags"]
             if "UP" not in flags or "LOOPBACK" in flags or re.fullmatch(r"lo\d*", name):
                 continue
             addresses.extend((name, address["local"]) for address in interface.get("addr_info", ())
-                             if address.get("family") in ("inet", "inet6") and address.get("local"))
+                             if address.get("family") == "inet" and address.get("local"))
         if not addresses:
             addresses = [("IP addresses", "None")]
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
