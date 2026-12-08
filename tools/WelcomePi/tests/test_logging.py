@@ -1,14 +1,17 @@
 from contextlib import redirect_stderr
-from io import StringIO
+from io import BytesIO, StringIO
+import json
 import logging
 from pathlib import Path
 import socket
+import ssl
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
+from urllib.error import HTTPError
 
 import paho.mqtt.client as mqtt
 from pymongo import MongoClient
@@ -17,6 +20,7 @@ from pymongo.monitoring import CommandFailedEvent
 
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt, subscriptions
+from welcomepi.ledger import Avatar, fetch_avatar
 from welcomepi.logs import HDMI_CABLE_LOG, MongoFailures, driver_detail, kiosk_logging
 from welcomepi.occupancy import Artwork, DEFAULT_SVG, Occupancy
 
@@ -44,6 +48,61 @@ class LocationSettings(unittest.TestCase):
 
 
 class SyslogTests(unittest.TestCase):
+    def test_false_insecure_values_reach_each_log_destination_once_at_startup(self):
+        for destination in ("local syslog", "remote syslog", "stderr"):
+            remote = {"WELCOMEPI_SYSLOG_HOST": "192.0.2.1", "WELCOMEPI_SYSLOG_PORT": "514"}
+            for broker, camera in [(None, None), ("  nO  ", ""), ("0", "TrUe"), ("1", "off\nline"), ("YeS", "1")]:
+                with self.subTest(destination=destination, broker=broker, camera=camera):
+                    values = {"MQTT_INSECURE": broker, "SNAPSHOT_INSECURE": camera}
+                    options = {name: value for name, value in values.items() if value is not None}
+                    config = settings(**options, **(remote if destination == "remote syslog" else {}))
+                    expected = [f"{name}={repr(value) if value is not None else '<unset>'} interpreted as false"
+                                for name, value in values.items() if value not in ("1", "TrUe", "YeS")]
+                    stderr = StringIO()
+                    with redirect_stderr(stderr), patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                            patch("welcomepi.logs.SysLogHandler") as syslog:
+                        local.is_socket.return_value = destination == "local syslog"
+                        with kiosk_logging(config):
+                            pass
+                    lines = [line.split("INFO ", 1)[1] for line in stderr.getvalue().splitlines()
+                             if " interpreted as false" in line]
+                    self.assertEqual(lines, expected)
+                    if destination == "stderr":
+                        syslog.assert_not_called()
+                    else:
+                        records = [c.args[0].getMessage() for c in syslog.return_value.handle.call_args_list
+                                   if c.args[0].name == "welcomepi.config"]
+                        self.assertEqual(records, expected)
+
+    def test_custom_avatar_errors_reach_syslog_and_stderr_without_private_urls(self):
+        remote = settings(WELCOMEPI_SYSLOG_HOST="192.0.2.1", WELCOMEPI_SYSLOG_PORT="514")
+        ref = Avatar("F123", "r1", "")
+        url = "https://files.slack.com/private?signature=test-private-signature"
+        metadata = json.dumps({"ok": True, "file": {"id": "F123", "mimetype": "image/jpeg",
+                                                    "url_private_download": url}}).encode()
+        for destination, config in (("local", settings()), ("remote", remote), ("stderr", settings())):
+            stderr = StringIO()
+            with self.subTest(destination=destination), redirect_stderr(stderr), \
+                    patch("welcomepi.logs.LOCAL_SYSLOG") as local, patch("welcomepi.logs.SysLogHandler") as syslog, \
+                    patch("welcomepi.ledger.build_opener") as opener:
+                local.is_socket.return_value = destination == "local"
+                opener.return_value.open.side_effect = [BytesIO(b'{"ok":false,"error":"missing_scope"}'),
+                    BytesIO(metadata), HTTPError(url, 403, url, {}, None), BytesIO(metadata), BytesIO(b"invalid")]
+                with kiosk_logging(config):
+                    for token in ("", "test-bearer-token", "test-bearer-token", "test-bearer-token"):
+                        self.assertIsNone(fetch_avatar(token, ref))
+                messages = stderr.getvalue()
+                for reason in ("WELCOMEPI_SLACK_TOKEN is unset", "missing_scope", "HTTP 403", "image decoding"):
+                    self.assertEqual(messages.count(reason), 1)
+                self.assertEqual(messages.count("ERROR Custom Ledger avatar F123"), 4)
+                if destination != "stderr":
+                    records = [c.args[0].getMessage() for c in syslog.return_value.handle.call_args_list
+                               if c.args[0].name == "welcomepi.ledger.avatar"]
+                    self.assertEqual([line.split("ERROR ", 1)[1] for line in messages.splitlines()
+                                      if "ERROR Custom Ledger avatar" in line], records)
+                self.assertNotIn("test-private-signature", messages)
+                self.assertNotIn("test-bearer-token", messages)
+
     def test_hdmi_cable_events_reach_stderr_once_with_every_log_destination(self):
         remote = settings(WELCOMEPI_SYSLOG_HOST="192.0.2.1", WELCOMEPI_SYSLOG_PORT="514")
         for destination, config in (("local syslog", settings()), ("remote syslog", remote), ("stderr", settings())):
@@ -62,8 +121,9 @@ class SyslogTests(unittest.TestCase):
                 if destination == "stderr":
                     syslog.assert_not_called()
                 else:
-                    self.assertEqual(len(lines), 2)
-                    records = [call.args[0] for call in syslog.return_value.handle.call_args_list]
+                    self.assertNotIn("member scan", stderr.getvalue())
+                    records = [call.args[0] for call in syslog.return_value.handle.call_args_list
+                               if call.args[0].name != "welcomepi.config"]
                     self.assertEqual([r.getMessage() for r in records],
                                      ["HDMI1 cable disconnected", "HDMI1 cable reconnected", "member scan"])
 
@@ -96,6 +156,8 @@ class SyslogTests(unittest.TestCase):
             collector.settimeout(2)
             with patch("welcomepi.logs.LOCAL_SYSLOG", path), kiosk_logging(settings()):
                 logging.getLogger("welcomepi").warning("No PN532 found")
+            self.assertIn(b"MQTT_INSECURE=<unset> interpreted as false", collector.recv(4096))
+            self.assertIn(b"SNAPSHOT_INSECURE=<unset> interpreted as false", collector.recv(4096))
             self.assertRegex(collector.recv(4096), rb"^<28>welcomepi\[\d+\]: WARNING No PN532 found")
 
     def test_real_udp_delivers_syslog_priorities_and_redacts_without_local_copy(self):
@@ -103,7 +165,8 @@ class SyslogTests(unittest.TestCase):
             server.bind(("127.0.0.1", 0))
             server.settimeout(2)
             config = settings(WELCOMEPI_SYSLOG_HOST="127.0.0.1", WELCOMEPI_SYSLOG_PORT=str(server.getsockname()[1]),
-                              MQTT_PASSWORD="mqtt-private", WELCOMEPI_SLACK_TOKEN="slack-private")
+                              MQTT_PASSWORD="mqtt-private", WELCOMEPI_SLACK_TOKEN="slack-private",
+                              MQTT_INSECURE=" no ", SNAPSHOT_INSECURE="0")
             stderr = StringIO()
             with redirect_stderr(stderr), kiosk_logging(config):
                 log = logging.getLogger("welcomepi.test")
@@ -113,11 +176,18 @@ class SyslogTests(unittest.TestCase):
                           config.rails_uri + "?authMechanism=x")
                 logging.getLogger("welcomepi.inputs.checkin").debug("[udp-test] Received MQTT check-in")
             # PyMongo can finish a heartbeat asynchronously after its test client closes.
-            messages = []
+            messages, false_settings = [], []
             while len(messages) < 4:
                 packet = server.recv(9000).decode()
                 if "[udp-test]" in packet:
                     messages.append(packet)
+                elif " interpreted as false" in packet:
+                    self.assertTrue(packet.startswith("<30>"), packet)
+                    false_settings.append(packet.split("INFO ", 1)[1])
+        self.assertEqual(false_settings, ["MQTT_INSECURE=' no ' interpreted as false",
+                                          "SNAPSHOT_INSECURE='0' interpreted as false"])
+        for notice in false_settings:
+            self.assertEqual(stderr.getvalue().count(notice), 1)
         # Apply the same isolation to stderr as to the UDP packets above.
         self.assertNotIn("[udp-test]", stderr.getvalue())
         for line, prefix in zip(messages, ("<30>", "<28>", "<27>", "<31>")):
@@ -167,10 +237,10 @@ class MqttErrors(unittest.TestCase):
         start_mqtt(settings(), self.emit)
         self.topics = subscriptions(settings())
 
-    def test_floorplan_failures_reach_the_requested_log_destinations(self):
+    def test_mqtt_subscription_and_floorplan_failures_reach_the_requested_destinations(self):
         for destination in ("local syslog", "remote syslog", "stderr fallback"):
             remote = {"WELCOMEPI_SYSLOG_HOST": "192.0.2.1", "WELCOMEPI_SYSLOG_PORT": "514"}
-            config = settings(FLOORPLAN_TOPICS="lab,lab/+/motion",
+            config = settings(FLOORPLAN_TOPICS="lab,lab/+/motion", SNAPSHOT_TOPIC="camera",
                               **(remote if destination == "remote syslog" else {}))
             state = Occupancy()
             state.install(SimpleNamespace(tiles=[SimpleNamespace(names=("metal", "weld"))]))
@@ -189,7 +259,8 @@ class MqttErrors(unittest.TestCase):
                         Artwork.load(missing)
                     client = start_mqtt(config, handle)
                     client.on_connect(client, None, {}, 0)
-                    grants = [128 if t in ("/lab/#", "tools/update") else 2 for t, _ in subscriptions(config)]
+                    denied = ("/lab/#", "tools/update", "/camera/#", "checkins/insert")
+                    grants = [128 if t in denied else 2 for t, _ in subscriptions(config)]
                     client.on_subscribe(client, None, 7, grants)
                     for topic, payload in (("lab/WELD/motion", b"lime"), ("lab/unknown", b"100"),
                                            ("/lab/WELD/motion", b"\xff\nbad"), ("other/unknown", b"unrelated")):
@@ -198,8 +269,9 @@ class MqttErrors(unittest.TestCase):
                 lines = stderr.getvalue().splitlines()
                 artwork_error = f"Floorplan SVG missing: {missing}. Falling back to {DEFAULT_SVG}"
                 self.assertEqual(sum("ERROR " + artwork_error in line for line in lines), 1)
-                subscription = "MQTT subscription failed for '/lab/#': subscription refused (128)"
-                self.assertEqual(sum(subscription in line for line in lines), 1)
+                failures = [f"MQTT subscription failed for {t!r}: subscription refused (128)" for t in denied]
+                for failure in failures:
+                    self.assertEqual(sum(failure in line for line in lines), 1)
                 self.assertEqual(sum("no matching shop name or alias" in line and
                                      "topic='lab/unknown' payload=b'100'" in line for line in lines), 1)
                 self.assertEqual(sum("unparsable payload" in line and
@@ -210,21 +282,28 @@ class MqttErrors(unittest.TestCase):
                 if destination == "stderr fallback":
                     syslog.assert_not_called()
                 else:
-                    self.assertNotIn("tools/update", stderr.getvalue())
                     records = [call.args[0].getMessage() for call in syslog.return_value.handle.call_args_list]
                     self.assertEqual(records.count(artwork_error), 1)
-                    self.assertEqual(records.count(subscription), 1)
-                    self.assertTrue(any("tools/update" in record for record in records))
+                    for failure in failures:
+                        self.assertEqual(records.count(failure), 1)
                     self.assertFalse(any("payload=" in record for record in records))
 
     def test_short_suback_identifies_refused_and_missing_floorplan_filters(self):
         self.client.on_connect(self.client, None, {}, 0)
         grants = [128 if topic == "floorplan/#" else 2 for topic, _ in self.topics[:-1]]
-        with self.assertLogs("welcomepi.inputs.floorplan_subscription", "ERROR") as log:
+        with self.assertLogs("welcomepi.inputs.subscription", "ERROR") as log:
             self.client.on_subscribe(self.client, None, 7, grants)
         self.assertIn("'floorplan/#': subscription refused", log.output[0])
         self.assertIn("'/floorplan/#': missing grant", log.output[1])
-        self.emit.assert_called_once_with("disconnected")
+        self.emit.assert_called_once_with("disconnected", ("floorplan/#", "/floorplan/#"))
+
+    def test_surplus_acknowledgment_entries_leave_the_batch_unconfirmed(self):
+        self.client.on_connect(self.client, None, {}, 0)
+        grants = [2] * (len(self.topics) + 1)
+        with self.assertLogs("welcomepi.inputs.subscription", "ERROR") as log:
+            self.client.on_subscribe(self.client, None, 7, grants)
+        self.assertIn(f"received {len(grants)} grants for {len(self.topics)} filters", log.output[0])
+        self.emit.assert_called_once_with("disconnected", tuple(topic for topic, _ in self.topics))
 
     def test_connack_subscription_rejection_and_keepalive_driver_reasons(self):
         with self.assertLogs("welcomepi.inputs", level="ERROR") as log:
@@ -242,11 +321,14 @@ class MqttErrors(unittest.TestCase):
 
     def test_information_acl_refusal_preserves_door_and_directory_subscriptions(self):
         topic = "volunteer_tasks/update"
-        grants = [128 if name == topic else 2 for name, _ in self.topics]
+        denied = Mock(value=135, is_failure=True)
+        denied.__str__ = lambda _: "Not authorized"
+        grants = [denied if name == topic else 2 for name, _ in self.topics]
         self.client.on_connect(self.client, None, {}, 0)
         with self.assertLogs("welcomepi.inputs", level="ERROR") as logs:
-            self.client.on_subscribe(self.client, None, 7, grants)
+            self.client.on_subscribe(self.client, None, 7, grants, SimpleNamespace(ReasonString="ACL denied"))
         self.assertIn(topic, logs.output[0])
+        self.assertIn("Not authorized (135) — ACL denied", logs.output[0])
         self.emit.assert_called_once_with("subscribed", (topic,))
 
     def test_tls_uses_configured_ca_or_system_trust(self):
@@ -256,9 +338,29 @@ class MqttErrors(unittest.TestCase):
                 self.client.tls_set.reset_mock()
                 start_mqtt(settings(MQTT_TLS="true", **config), self.emit)
                 self.client.tls_set.assert_called_once_with(ca_certs=expected)
-        self.client.tls_set.reset_mock()
-        start_mqtt(settings(MQTT_TLS="false", MQTT_CAFILE=path), self.emit)
+        self.client.tls_insecure_set.assert_not_called()
+        self.client.reset_mock()
+        start_mqtt(settings(MQTT_TLS="true", MQTT_INSECURE="yEs", MQTT_CAFILE=path), self.emit)
+        self.client.assert_has_calls([call.tls_set(cert_reqs=ssl.CERT_NONE), call.tls_insecure_set(True),
+                                      call.reconnect_delay_set(min_delay=1, max_delay=30),
+                                      call.connect_async("localhost", 8883, keepalive=30)])
+        self.client.reset_mock()
+        start_mqtt(settings(MQTT_TLS="false", MQTT_INSECURE="true", MQTT_CAFILE=path), self.emit)
         self.client.tls_set.assert_not_called()
+        self.client.tls_insecure_set.assert_not_called()
+
+    def test_only_1_yes_or_true_enable_each_insecure_setting(self):
+        self.assertFalse(settings().mqtt_insecure)
+        self.assertFalse(settings().snapshot_insecure)
+        for value in ("1", " yes ", "YES", "True", "true", "0", "false", "no", "on", "typo", "2", "", " "):
+            expected = value in ("1", " yes ", "YES", "True", "true")
+            for name in ("MQTT_INSECURE", "SNAPSHOT_INSECURE"):
+                with self.subTest(name=name, value=value):
+                    config = settings(**{name: value})
+                    self.assertEqual(config.mqtt_insecure, expected and name == "MQTT_INSECURE")
+                    self.assertEqual(config.snapshot_insecure, expected and name == "SNAPSHOT_INSECURE")
+        with self.assertRaisesRegex(ValueError, "MQTT_TLS"):
+            settings(MQTT_TLS="unknown")
 
     def test_v2_disconnect_preserves_broker_reason(self):
         reason = Mock(value=135, is_failure=True)
@@ -274,7 +376,9 @@ class MqttErrors(unittest.TestCase):
         with self.assertLogs("welcomepi.inputs", level="ERROR") as log:
             timeout()
         self.assertIn("ACK timed out", log.output[0])
-        self.assertIn("requested floorplan filters: floorplan/#, /floorplan/#", log.output[0])
+        self.assertIn("requested filters: checkins/insert", log.output[0])
+        self.emit.assert_called_once_with("subscription_pending", tuple(t for t, _ in self.topics))
+        self.emit.reset_mock()
         self.client.on_subscribe(self.client, None, 7, [2] * len(self.topics))
         self.emit.assert_not_called()
         self.client.on_subscribe(self.client, None, 8, [2] * len(self.topics))
@@ -288,16 +392,16 @@ class MqttErrors(unittest.TestCase):
             with self.assertRaises(OSError):
                 start_mqtt(settings(MQTT_TLS="true"), self.emit)
         self.assertIn(mqtt.error_string(mqtt.MQTT_ERR_NO_CONN), log.output[0])
-        self.assertIn("requested floorplan filters: floorplan/#, /floorplan/#", log.output[0])
+        self.assertIn("requested filters: checkins/insert", log.output[0])
         self.assertIn("certificate verify failed", log.output[1])
 
     def test_subscribe_exception_reports_attempted_filters(self):
         self.client.subscribe.side_effect = ValueError("Invalid subscription filter")
-        with self.assertLogs("welcomepi.inputs.floorplan_subscription", "ERROR") as log:
+        with self.assertLogs("welcomepi.inputs.subscription", "ERROR") as log:
             self.client.on_connect(self.client, None, {}, 0)
         self.assertIn("Invalid subscription filter", log.output[0])
-        self.assertIn("requested floorplan filters: floorplan/#, /floorplan/#", log.output[0])
-        self.emit.assert_called_once_with("disconnected")
+        self.assertIn("floorplan/#, /floorplan/#", log.output[0])
+        self.emit.assert_called_once_with("disconnected", tuple(t for t, _ in self.topics))
 
 
 class MqttSocketError(unittest.TestCase):

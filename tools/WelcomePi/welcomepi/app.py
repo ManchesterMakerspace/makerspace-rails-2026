@@ -17,7 +17,7 @@ from .data import RailsData, database_provider
 from .impact import WeeklyImpact, read_impact
 from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
 from .ledger import Details, LedgerData
-from .logs import SNAPSHOT_LOG, driver_detail
+from .logs import AVATAR_LOG, SNAPSHOT_LOG, driver_detail
 from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
@@ -144,7 +144,8 @@ class Kiosk:
 
     def fetch_photo(self, message, payload):
         try:
-            photo = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source)
+            photo = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source,
+                                  insecure=self.settings.snapshot_insecure)
         except Exception as error:
             self.stats.unparsed(message, payload, str(error) or type(error).__name__)
             self.release_snapshot()
@@ -320,8 +321,9 @@ class Kiosk:
         if error:
             if name in ("information", "information_layout") and not isinstance(error, PyMongoError):
                 LOG.warning("Information screen unavailable (%s)", type(error).__name__)
-            elif name == "avatar" and not isinstance(error, PyMongoError):
-                LOG.warning("Slack avatar unavailable (%s)", type(error).__name__)
+            elif name == "avatar":
+                detail = driver_detail(error) if isinstance(error, PyMongoError) else type(error).__name__
+                AVATAR_LOG.error("Custom Ledger avatar %s unavailable: %s", tag[2].file_id, detail)
             else:
                 LOG.error("MongoDB %s failed: %s", name, driver_detail(error))
         value = None if error else future.result()
@@ -533,6 +535,8 @@ class Kiosk:
             self.change(*args)
         elif kind == "information_change":
             self.information_changed(*args)
+        elif kind == "subscription_pending":
+            self.stats.set_subscription(None, *args)
         elif kind in ("subscribed", "disconnected", "resync"):
             if kind != "resync":
                 self.stats.set_subscription(kind == "subscribed", *args)
@@ -679,7 +683,8 @@ class Kiosk:
                                                 insets=self.settings.insets, stroke=self.settings.font_stroke,
                                                 information_layout=self.information_layout, strip=strip, qr_bounds=bounds)
                 if show_reminder:
-                    panel = scan_reminder(output.size, self.settings.insets, self.settings.font_stroke)
+                    panel = scan_reminder(output.size, self.settings.insets, self.settings.font_stroke,
+                                          self.settings.scan_nfc_reminder_coverage_percent)
                 qr_visible = bool(bounds) and not self.display.lost_signal
                 if qr_visible and panel:
                     qr_x, qr_y, side = bounds[0]

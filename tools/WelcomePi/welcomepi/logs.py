@@ -13,8 +13,10 @@ from pymongo.errors import OperationFailure
 
 
 LOCAL_SYSLOG = Path("/dev/log")
+CONFIG_LOG = logging.getLogger("welcomepi.config")
 HDMI_CABLE_LOG = logging.getLogger("welcomepi.display.cable")
-FLOORPLAN_SUBSCRIPTION_LOG = logging.getLogger("welcomepi.inputs.floorplan_subscription")
+MQTT_SUBSCRIPTION_LOG = logging.getLogger("welcomepi.inputs.subscription")
+AVATAR_LOG = logging.getLogger("welcomepi.ledger.avatar")
 FLOORPLAN_MESSAGE_LOG = logging.getLogger("welcomepi.occupancy.message")
 FLOORPLAN_ART_LOG = logging.getLogger("welcomepi.occupancy.artwork")
 SNAPSHOT_LOG = logging.getLogger("welcomepi.snapshot")
@@ -92,7 +94,8 @@ def kiosk_logging(settings):
     sink.setFormatter(formatter)
     queue = SimpleQueue()
     handler = QueueHandler(queue)
-    stderr_loggers = (HDMI_CABLE_LOG, FLOORPLAN_SUBSCRIPTION_LOG, FLOORPLAN_MESSAGE_LOG, FLOORPLAN_ART_LOG, SNAPSHOT_LOG)
+    stderr_loggers = (CONFIG_LOG, HDMI_CABLE_LOG, MQTT_SUBSCRIPTION_LOG, FLOORPLAN_MESSAGE_LOG, FLOORPLAN_ART_LOG,
+                      SNAPSHOT_LOG, AVATAR_LOG)
     if sink is not stderr:
         # Keep per-message sensor and snapshot diagnostics on the Pi.
         handler.addFilter(lambda record: record.name not in (FLOORPLAN_MESSAGE_LOG.name, SNAPSHOT_LOG.name))
@@ -115,6 +118,11 @@ def kiosk_logging(settings):
         for logger in stderr_loggers:
             logger.addHandler(stderr)
     try:
+        # Log after both sinks are ready, once per setting at kiosk or commissioning startup.
+        for name, value, enabled in (("MQTT_INSECURE", settings.mqtt_insecure_value, settings.mqtt_insecure),
+                                     ("SNAPSHOT_INSECURE", settings.snapshot_insecure_value, settings.snapshot_insecure)):
+            if not enabled:
+                CONFIG_LOG.info("%s=%s interpreted as false", name, "<unset>" if value is None else repr(value))
         yield
     finally:
         if sink is not stderr:

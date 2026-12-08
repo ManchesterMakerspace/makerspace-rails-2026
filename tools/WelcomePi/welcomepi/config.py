@@ -28,6 +28,10 @@ def positive_interval(env, key, default, unit):
     return interval
 
 
+def insecure_enabled(value):
+    return value is not None and value.strip().lower() in ("1", "yes", "true")
+
+
 def pixels(env, key, default=0):
     value = env.get(key, str(default))
     if not (value.isascii() and value.isdecimal()):
@@ -100,7 +104,18 @@ class Settings:
     floorplan_svg_path: Path = DEFAULT_SVG
     floorplan_decay_interval_seconds: int = 60
     location_names: tuple[str, ...] = ()
-    min_scan_nfc_reminder_interval: int = 180
+    min_scan_nfc_reminder_interval: int = 509
+    scan_nfc_reminder_coverage_percent: float = 20
+    mqtt_insecure_value: str | None = field(default=None, repr=False)
+    snapshot_insecure_value: str | None = field(default=None, repr=False)
+
+    @property
+    def mqtt_insecure(self):
+        return insecure_enabled(self.mqtt_insecure_value)
+
+    @property
+    def snapshot_insecure(self):
+        return insecure_enabled(self.snapshot_insecure_value)
 
     def welcomes_location(self, location):
         return self.location_patterns is None or any(pattern.search(location) for pattern in self.location_patterns)
@@ -169,6 +184,12 @@ class Settings:
         stroke = pixels(env, "WELCOMEPI_FONT_STROKE")
         if stroke > 3:
             raise ValueError("WELCOMEPI_FONT_STROKE must be between 0 and 3 pixels")
+        try:
+            coverage = float(env.get("SCAN_NFC_REMINDER_COVERAGE_PERCENT", cls.scan_nfc_reminder_coverage_percent))
+        except ValueError:
+            raise ValueError("SCAN_NFC_REMINDER_COVERAGE_PERCENT must be between 10 and 100") from None
+        if not 10 <= coverage <= 100:
+            raise ValueError("SCAN_NFC_REMINDER_COVERAGE_PERCENT must be between 10 and 100")
         artwork = env.get("FLOORPLAN_SVG_PATH") or DEFAULT_SVG.name
         artwork_path = DEFAULT_SVG.parent / artwork if os.path.basename(artwork) == artwork else Path(artwork)
         return cls(required("MLAB_URI"), required("LEDGER_URI"), required("MQTT_HOST"),
@@ -183,6 +204,8 @@ class Settings:
                    dim_after_minutes=positive_interval(env, "WELCOMEPI_DIM_AFTER_MINUTES", 15, "minutes"),
                    min_scan_nfc_reminder_interval=positive_interval(env, "MIN_SCAN_NFC_REMINDER_INTERVAL",
                                                                    cls.min_scan_nfc_reminder_interval, "seconds"),
+                   scan_nfc_reminder_coverage_percent=coverage,
+                   mqtt_insecure_value=env.get("MQTT_INSECURE"), snapshot_insecure_value=env.get("SNAPSHOT_INSECURE"),
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    opportunity_min_points=minimum, idle_display=idle_display,
                    floorplan_topics=floorplan_filters(env.get("FLOORPLAN_TOPICS", "floorplan/#")),

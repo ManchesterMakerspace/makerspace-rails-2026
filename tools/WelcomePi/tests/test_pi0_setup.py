@@ -181,9 +181,10 @@ class Commissioning(unittest.TestCase):
     def test_refused_subscription_fails_and_closes(self):
         client = Mock()
         def refused(settings, emit):
-            emit("disconnected")
+            emit("disconnected", ("activity/checkins/#", "members/update"))
             return client
-        with patch.object(check, "start_mqtt", side_effect=refused), self.assertRaises(check.CheckFailed):
+        with patch.object(check, "start_mqtt", side_effect=refused), \
+                self.assertRaisesRegex(check.CheckFailed, "activity/checkins/#, members/update"):
             check.probe_mqtt(self.settings, watch=False)
         client.disconnect.assert_called_once()
         client.loop_stop.assert_called_once()

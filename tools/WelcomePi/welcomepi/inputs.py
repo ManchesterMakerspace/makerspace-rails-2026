@@ -3,6 +3,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+import ssl
 import sys
 from threading import RLock, Timer
 import time
@@ -12,7 +13,7 @@ from bson.errors import BSONError
 import paho.mqtt.client as mqtt
 
 from .checkin_payload import CheckinFormatError, parse_checkin
-from .logs import FLOORPLAN_SUBSCRIPTION_LOG, SNAPSHOT_LOG, driver_detail
+from .logs import MQTT_SUBSCRIPTION_LOG, SNAPSHOT_LOG, driver_detail
 from .mqtt_receipt import MessagePreview
 from .occupancy import appearance
 from .recent import COPY_INTERVAL, Checkin, compatible_names
@@ -186,6 +187,7 @@ def subscriptions(settings):
 
 def start_mqtt(settings, emit, stats=None):
     topics = subscriptions(settings)
+    filters = tuple(topic for topic, _ in topics)
     feed = DoorFeed(on_persisted_checkin=lambda at: emit("information_change", "checkins", at),
                     on_checkin_time=stats.checkin if stats is not None else None)
     pending = None
@@ -201,11 +203,7 @@ def start_mqtt(settings, emit, stats=None):
 
     def log_batch_failure(message):
         # A failed request or absent ACK has no per-filter broker result.
-        if settings.floorplan_topics:
-            FLOORPLAN_SUBSCRIPTION_LOG.error("%s (requested floorplan filters: %s)",
-                                            message, ", ".join(settings.floorplan_topics))
-        else:
-            LOG.error("%s", message)
+        MQTT_SUBSCRIPTION_LOG.error("%s (requested filters: %s)", message, ", ".join(filters))
 
     def request_subscriptions(client):
         nonlocal pending, timer
@@ -215,11 +213,11 @@ def start_mqtt(settings, emit, stats=None):
                 rc, mid = client.subscribe(topics)
             except (OSError, ValueError) as error:
                 log_batch_failure(f"MQTT subscribe failed: {driver_detail(error)}")
-                emit("disconnected")
+                emit("disconnected", filters)
                 return
             if rc != mqtt.MQTT_ERR_SUCCESS:
                 log_batch_failure(f"MQTT subscribe failed: {reason_text(rc, mqtt.error_string)}")
-                emit("disconnected")
+                emit("disconnected", filters)
                 return
             pending = mid
 
@@ -227,6 +225,7 @@ def start_mqtt(settings, emit, stats=None):
                 with subscription_lock:
                     if timer is deadline:
                         log_batch_failure(f"MQTT subscription ACK timed out after 20 seconds (packet {mid}). Retrying.")
+                        emit("subscription_pending", filters)
                         request_subscriptions(client)
 
             deadline = Timer(20, timed_out)
@@ -252,17 +251,18 @@ def start_mqtt(settings, emit, stats=None):
             if mid != pending:
                 return
             clear_subscription()
+        grants = grants or ()
         refused = {topic: reason_text(qos, lambda _: "subscription refused", properties)
                    for (topic, _), qos in zip(topics, grants) if getattr(qos, "value", qos) not in (0, 1, 2)}
         for topic, _ in topics[len(grants):]:
             refused[topic] = f"missing grant (received {len(grants)} of {len(topics)} grants)"
         for topic, why in refused.items():
-            logger = FLOORPLAN_SUBSCRIPTION_LOG if topic in settings.floorplan_topics else LOG
-            logger.error("MQTT subscription failed for %r: %s", topic, why)
+            MQTT_SUBSCRIPTION_LOG.error("MQTT subscription failed for %r: %s", topic, why)
         if len(grants) > len(topics):
             log_batch_failure(f"MQTT subscription failed: received {len(grants)} grants for {len(topics)} filters")
-        if len(grants) != len(topics) or any(topic in refused for topic, _ in CORE_TOPICS):
-            emit("disconnected")
+            emit("disconnected", filters)
+        elif len(grants) < len(topics) or any(topic in refused for topic, _ in CORE_TOPICS):
+            emit("disconnected", tuple(refused))
         elif refused:
             # A Pi with the original ACL can still trust its identity subscriptions.
             emit("subscribed", tuple(refused))
@@ -323,7 +323,10 @@ def start_mqtt(settings, emit, stats=None):
     try:
         args = {"callback_api_version": mqtt.CallbackAPIVersion.VERSION2} if hasattr(mqtt, "CallbackAPIVersion") else {}
         client = mqtt.Client(client_id=settings.mqtt_id, clean_session=True, **args)
-        if settings.mqtt_tls:
+        if settings.mqtt_tls and settings.mqtt_insecure:
+            client.tls_set(cert_reqs=ssl.CERT_NONE)
+            client.tls_insecure_set(True)
+        elif settings.mqtt_tls:
             client.tls_set(ca_certs=settings.mqtt_cafile)
         if settings.mqtt_user:
             client.username_pw_set(settings.mqtt_user, settings.mqtt_password)

@@ -51,11 +51,9 @@ def probe_mqtt(settings, watch):
             record, _, topic, fresh = args
             if fresh and (record.uid or record.name) and settings.welcomes_location(record.location):
                 events.put((kind, topic, bool(record.uid)))
-        elif kind == "subscribed":
+        elif kind in ("subscribed", "disconnected"):
             refused = args[0] if args else ()
             events.put((kind, *refused))
-        elif kind == "disconnected":
-            events.put((kind,))
 
     def wait_for(kind, seconds, timeout_message):
         deadline = time.monotonic() + seconds
@@ -69,7 +67,10 @@ def probe_mqtt(settings, watch):
             if event == kind:
                 return details
             if event == "disconnected":
-                raise CheckFailed("Broker disconnected or refused a subscription. Check TLS and broker ACLs.")
+                message = "Broker disconnected or refused a subscription. Check TLS and broker ACLs."
+                if details:
+                    message += " Failed or unconfirmed filters: " + ", ".join(details)
+                raise CheckFailed(message)
 
     # A second client with the kiosk's ID would disconnect the live display.
     settings = replace(settings, mqtt_id="wpi-check-" + uuid4().hex[:10])

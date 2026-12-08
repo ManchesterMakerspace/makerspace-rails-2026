@@ -2,6 +2,11 @@ from contextlib import closing, redirect_stderr
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
+from pathlib import Path
+from shutil import which
+import ssl
+import subprocess
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from types import SimpleNamespace
 import time
@@ -97,7 +102,7 @@ class SnapshotIntake(unittest.TestCase):
 
         started, resume = Event(), Event()
         invalid = b"http://camera/very-long-name?details=<original>&id=55, time"
-        def fail(*args):
+        def fail(*args, **kwargs):
             started.set()
             self.assertTrue(resume.wait(5))
             raise ValueError("image <invalid>")
@@ -139,6 +144,11 @@ class SnapshotHTTP(unittest.TestCase):
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.path == "/to-https":
+                    self.send_response(302)
+                    self.send_header("Location", self.server.https_target)
+                    self.end_headers()
+                    return
                 if self.path in ("/redirect", "/bad-redirect", "/missing-host", "/loop"):
                     self.send_response(302)
                     self.send_header("Location", {"/redirect": "/exact", "/loop": "/loop",
@@ -184,6 +194,34 @@ class SnapshotHTTP(unittest.TestCase):
     def test_camera_url_with_credentials(self):
         url = self.base.replace("://", "://user:pw@") + "/camera"
         self.assertEqual(download(url, len(self.png)), self.png)
+
+    @unittest.skipUnless(which("openssl"), "OpenSSL CLI for a temporary self-signed camera certificate")
+    def test_snapshot_tls_on_redirect_is_independent_of_mqtt_tls(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        cert, key, config = (folder / name for name in ("cert.pem", "key.pem", "openssl.cnf"))
+        config.write_text("[req]\ndistinguished_name=subject\nprompt=no\n[subject]\nCN=camera.test\n")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-config", str(config), "-out", str(cert), "-keyout", str(key)], check=True, capture_output=True)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        secure = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), self.server.RequestHandlerClass))
+        secure.socket = context.wrap_socket(secure.socket, server_side=True)
+        self.server.https_target = f"https://127.0.0.1:{secure.server_port}/exact"
+        Thread(target=secure.serve_forever, daemon=True).start()
+        self.addCleanup(secure.shutdown)
+        payload = (self.base + "/to-https").encode()
+        for options, succeeds in [({}, False), ({"MQTT_INSECURE": "yes", "SNAPSHOT_INSECURE": "unknown"}, False),
+                                  ({"SNAPSHOT_INSECURE": "1"}, True)]:
+            with self.subTest(options=options), closing(Kiosk(Settings.load(dict(ENV, **options)), Mock(), Mock(),
+                                                              Mock(output=None))) as kiosk:
+                kiosk.emit("camera_snapshot", MessagePreview.from_payload("camera", payload, NOW, 0), payload)
+                kiosk.snapshot_work.submit(lambda: None).result(10)
+                if succeeds:
+                    kind, (image, _), _deadline = kiosk.events.get_nowait()
+                    self.assertEqual((kind, image.size), ("photo_ready", (12, 6)))
+                else:
+                    self.assertIn(b"CERTIFICATE_VERIFY_FAILED", kiosk.stats.stats_html())
+                    self.assertFalse(kiosk.snapshot_slot.locked())
 
     def test_snapshot_outcomes_on_stderr_with_every_log_destination(self):
         for destination in ("stderr", "local syslog", "remote syslog"):

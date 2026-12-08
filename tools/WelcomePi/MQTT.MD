@@ -10,7 +10,8 @@ Edit `/etc/welcomepi.env` on the Pi and restart `welcomepi.service` after saving
 | --- | --- |
 | `MQTT_HOST` | Required. Broker hostname, for example `mqtt.example.org`. |
 | `MQTT_TLS` | Defaults to `true`. Set to `false` for a plaintext listener. |
-| `MQTT_CAFILE` | Optional path to a PEM file containing the trusted CA certificate or bundle for the TLS broker. Unset or empty uses the OS trust store. The kiosk, `check` and `watch-door` all use this setting when TLS is enabled. |
+| `MQTT_CAFILE` | Optional path to a PEM file containing the trusted CA certificate or bundle for the TLS broker. Unset or empty uses the OS trust store. The kiosk, `check` and `watch-door` use this setting when verifying the broker. |
+| `MQTT_INSECURE` | With MQTT TLS enabled, `1`, `yes`, or `true` skips certificate and hostname verification and ignores `MQTT_CAFILE`. Matching ignores case and surrounding whitespace. All other values and unset mean false. The connection still requires a TLS handshake, and the kiosk cannot authenticate the broker when this override is enabled. [Paho TLS options](https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html#paho.mqtt.client.Client.tls_insecure_set) |
 | `MQTT_PORT` | Optional integer. Defaults to `8883` with TLS and `1883` with TLS disabled. |
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | Set both for the password-authenticated ACL below. The client sends credentials only when a username is configured. |
 | `MQTT_CLIENT_ID` | Defaults to `welcomepi-<hostname>`. Each running kiosk needs a unique ID. Commissioning uses a separate generated `wpi-check-…` ID with the same credentials. |
@@ -18,7 +19,7 @@ Edit `/etc/welcomepi.env` on the Pi and restart `welcomepi.service` after saving
 | `WELCOMEPI_LOCATION_PATTERNS` | Optional JSON array of case-insensitive regexes, e.g. `["^Main Entrance$"]`. Unset allows greetings from every door. An empty array disables door welcomes. Matching uses the document's `where`, then `reader`, then the literal `blank:`. A fresh check-in from any location dismisses an open information card. |
 | `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between scheduled reads of the open information-card list. Defaults to 300. |
 
-For a broker signed by a private CA, copy the CA's public certificate to the Pi, for example to `/etc/welcomepi/broker-ca.pem`, and make it readable by the `welcomepi` service account. Set `MQTT_CAFILE=/etc/welcomepi/broker-ca.pem` in `/etc/welcomepi.env`. Use a hostname in `MQTT_HOST` that matches the broker certificate. An unreadable or invalid CA file causes MQTT startup to fail.
+For a broker signed by a private CA, copy the CA's public certificate to the Pi, for example to `/etc/welcomepi/broker-ca.pem`, and make it readable by the `welcomepi` service account. Set `MQTT_CAFILE=/etc/welcomepi/broker-ca.pem` in `/etc/welcomepi.env`. Use a hostname in `MQTT_HOST` that matches the broker certificate. With verification enabled, an unreadable or invalid CA file causes MQTT startup to fail.
 
 ## What crosses the broker
 
@@ -44,7 +45,10 @@ as parsed and leave the dim timer alone. Only rejected readings appear in
 The same integer readings can show **Scan fob below for personalized recommendations**
 on the awake public board when a local reader is connected. Set
 `MIN_SCAN_NFC_REMINDER_INTERVAL` to the minimum seconds after a displayed reminder,
-local tap, or displayed welcome before another reading can show the prompt (default 180).
+local tap, or displayed welcome before another reading can show the prompt (default 509).
+Each new prompt picks a random position inside the HDMI insets. Set
+`SCAN_NFC_REMINDER_COVERAGE_PERCENT` to the percentage of that area the box should
+occupy, from 10 through 100 (default 20).
 
 | Sensor payload | This topic's contribution |
 | --- | --- |
@@ -66,10 +70,12 @@ is configured with `FLOORPLAN_DECAY_INTERVAL_SECONDS` (default 60). At zero the 
 topic's contribution. A malformed reading updates the shop's latest message and leaves decay running.
 
 If a lamp stays monochrome, follow `sudo journalctl -b -u welcomepi.service -f`
-on the Pi. A subscription error names each refused or missing floorplan filter
+on the Pi. A subscription error names each refused or missing MQTT filter
 on stderr and in the configured syslog. If the request fails or times out before
-the broker returns individual grants, the error lists the requested floorplan
-filters. Refused filters also appear in commissioning diagnostics. Granted door
+the broker returns individual grants, the error lists the requested filters.
+On `/stats.html`, **MQTT subscriptions** lists failed or unconfirmed filters by their exact
+names, including leading slashes. The next complete successful acknowledgment clears
+the list. Refused filters also appear in commissioning diagnostics. Granted door
 and directory subscriptions can still support member welcomes.
 
 For a rejected floorplan message, stderr shows the original topic, the payload
@@ -85,6 +91,8 @@ payload update the existing row's time. Floorplan and Mongo rows show a 24-byte 
 Set `SNAPSHOT_TOPIC=camera/snapshots` to subscribe to `camera/snapshots/#` and `/camera/snapshots/#` at QoS 2. The floorplan filter rules apply. Blank or unset disables this input. Live and retained deliveries use the actual topic. A case-insensitive `test` suffix skips snapshot processing. An overlapping subscription still handles the message normally.
 
 Publish an HTTP(S) URL, optionally followed by a literal comma or space and a timestamp. For example, send `https://camera.example.org/entry.jpg,2026-12-07 12:45 EST`. The first delimiter ends the URL. Its trimmed remainder is the caption. Without a delimiter, trailing characters illegal in URLs are removed. A missing caption uses the local Eastern receipt date and time.
+
+`SNAPSHOT_INSECURE` accepts `1`, `yes`, or `true` to skip certificate and hostname verification for camera HTTPS fetches and their HTTPS redirects. It follows the same parsing rules as `MQTT_INSECURE`, which controls broker verification separately. At startup, every value that resolves to false is logged with its setting name and interpretation to stderr and configured syslog. A missing value appears as `<unset>`.
 
 The kiosk accepts one download or pending image at a time. The eight-second HTTP deadline includes DNS, redirects, headers and body. The default `SNAPSHOT_MAX_BYTES=1048576` permits an exact fit. The image must also fit a fixed 2,073,600-pixel budget (width × height), checked from its header before decoding. Oversized responses, invalid redirects, HTTP errors and image decoding failures appear with the full original payload and error in **Recent Unparsed messages**. Anyone with access to the kiosk's LAN statistics page can read failed URLs, including query strings and any embedded credentials. Busy deliveries, test topics and timeouts waiting for a QR are ordinary discards.
 

@@ -6,6 +6,8 @@ When `SNAPSHOT_TOPIC` is configured, the MQTT callback reserves one slot for a c
 
 The service writes each matching snapshot topic to stderr. For nonempty deliveries, a receipt number ties the topic to the failed URL check, fetch error or downloaded byte count, and any image rejection. For a decoded image, the log identifies the first HDMI presentation, any reason the kiosk is waiting for a QR, and whether the wait expired. Ignored deliveries also record their reason. Operators can follow these entries with `journalctl -b -u welcomepi.service -f` even when a remote collector handles syslog.
 
+Snapshot HTTPS requests verify the certificate and hostname by default. `SNAPSHOT_INSECURE=true` skips those checks in the snapshot download process, including after redirects.
+
 The kiosk tracks workshop occupancy in RAM from its configured floorplan MQTT
 subscriptions. It updates the strip on the public board and all public information
 cards, and the independently cached LAN board. Decay continues during member visits
@@ -22,8 +24,11 @@ state. Each load retries the configured artwork. If it is missing, the service l
 an error to the configured log and stderr and tries the bundled default. An initial
 artwork failure leaves the other kiosk functions available.
 The service logs reload errors and retains the last working strip.
-Floorplan subscription failures identify the affected MQTT filters on stderr
-and in syslog. For messages with an unknown shop or an unparsable payload,
+Subscription failures identify each refused or missing MQTT filter on stderr
+and in the configured syslog. **MQTT subscriptions** on `/stats.html` lists the
+failed filters. A batch submission failure or acknowledgment timeout lists the
+unconfirmed filters. A fully successful acknowledgment clears the list.
+For messages with an unknown shop or an unparsable payload,
 stderr includes the reason, topic and payload.
 [Workshop occupancy lamps](../tools/WelcomePi/README.md#workshop-occupancy-lamps)
 
@@ -53,7 +58,9 @@ produces one warning naming the port. Reconnection produces an INFO entry.
 Both also go to stderr, visible in `journalctl -b -u welcomepi.service`,
 including when syslog goes to a remote collector. Local taps only
 control the display. Database access is read-only. The optional Slack credential
-reads the current Ledger avatar into RAM.
+reads the current Ledger avatar into RAM. If a custom avatar fails to load,
+stderr and the configured syslog report the failing step. The character sheet
+uses its rank icon when the private image is unavailable.
 
 The kiosk lays out every page within the configured `WELCOMEPI_INSET` margins,
 with individual edge overrides for monitor overscan. The LAN image uses the same
@@ -133,8 +140,10 @@ A whole-number reading of 1–100 on a monitored topic containing a configured
 `LOCATION_NAME` substring resets the dim timer, including on retained delivery.
 With a connected local NFC reader, that reading can also show a scan reminder
 on the awake public board. The first reading is eligible immediately. A displayed
-reminder, local tap, or displayed welcome starts the cooldown again (180 seconds
-by default). The HDMI overlay lasts until the next full redraw. The cached LAN
+reminder, local tap, or displayed welcome starts the cooldown again (509 seconds
+by default). Each reminder covers `SCAN_NFC_REMINDER_COVERAGE_PERCENT` of the
+drawable HDMI area (10–100%, default 20%) at a random position inside the
+configured insets. The HDMI overlay lasts until the next full redraw. The cached LAN
 image continues to show the underlying public board.
 These readings, a fresh arrival at any door, or a local tap (including an unrecognized fob)
 restore normal brightness on the awake board. Background refreshes and replayed arrivals
@@ -176,6 +185,12 @@ heartbeat cancellations during that shutdown and report live heartbeat failures.
 fresh door event at a matching location after subscribing. Both diagnostics use the service account
 and a separate MQTT client ID. The kiosk and both diagnostics verify TLS brokers
 using the CA bundle specified by `MQTT_CAFILE` or the OS trust store by default.
+Setting `MQTT_INSECURE=true` skips broker certificate and hostname verification
+on TLS connections for all three clients.
+Both `MQTT_INSECURE` and `SNAPSHOT_INSECURE` accept `1`, `yes` or `true`,
+ignoring case and surrounding whitespace. For each other value, startup logs
+the setting name, original value and false result on stderr and in the configured
+syslog. An absent setting appears as `<unset>` and also resolves to false.
 They print results to the operator's terminal
 and exit unsuccessfully on a failed check.
 

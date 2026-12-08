@@ -386,11 +386,21 @@ class Reads(TestCase):
         self.assertEqual(details.sections[0][1], [("Maker", "25.5 XP"), ("Deepest cleared skill", "Lathe"),
                                                    ("Recorded achievements", "1")])
         self.assertEqual(details.sections[1][1], [("First Build", "1")])
+        db.ledger_avatars.update_one({"_id": "current:" + key}, {"$unset": {"avatar512": ""}})
+        with self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
+            self.assertIsNone(self.ledger.details(self.member, self.now).avatar)
+        self.assertIn("missing a file reference", log.output[0])
+        with patch.object(self.ledger, "database") as database, self.assertLogs("welcomepi.ledger.avatar", "ERROR") as log:
+            database.return_value.ledger_avatars.find_one.side_effect = ServerSelectionTimeoutError("unavailable")
+            self.assertIsNone(self.ledger.artwork(self.member, {"rank": 1}, "U123"))
+        self.assertIn("ServerSelectionTimeoutError", log.output[0])
         db.ledger_avatars.update_one({"_id": "current:" + key}, {"$set": {"rank": 2}})
-        self.assertIsNone(self.ledger.details(self.member, self.now).avatar)
+        with self.assertNoLogs("welcomepi.ledger.avatar"):
+            self.assertIsNone(self.ledger.details(self.member, self.now).avatar)
         db.ledger_avatars.update_one({"_id": "current:" + key}, {"$set": {"rank": 1}})
         db.ledger_participants.update_one({"_id": key}, {"$set": {"preferences.avatars": False}})
-        self.assertIsNone(self.ledger.details(self.member, self.now).avatar)
+        with self.assertNoLogs("welcomepi.ledger.avatar"):
+            self.assertIsNone(self.ledger.details(self.member, self.now).avatar)
         db.ledger_catalog.insert_one({"_id": "control", "paused": True})
         self.assertEqual(self.ledger.details(self.member, self.now).sections[0][1][0][0], "The Ledger is paused.")
         db.ledger_catalog.delete_one({"_id": "control"})
