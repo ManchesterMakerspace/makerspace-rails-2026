@@ -903,7 +903,7 @@ class Controller(unittest.TestCase):
         self.scan("AA")
         self.scan("AA")
         self.assertFalse(self.frames[-1].greeting)
-        ref = Avatar("F1", "rev", "")
+        ref = Avatar("F1", "rev")
         self.finish("details", Details([], 2, ref))
         avatar_tag = next(t for n, t in self.k.jobs if n == "avatar")
         self.k.jobs[("avatar", avatar_tag)].set_running_or_notify_cancel()

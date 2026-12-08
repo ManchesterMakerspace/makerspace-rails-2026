@@ -60,9 +60,11 @@ including when syslog goes to a remote collector. Local taps only
 control the display. Database access is read-only. The optional Slack credential
 reads the current Ledger avatar into RAM. When the 512-pixel download fails
 content validation, the kiosk tries Slack's other private URL if available,
-then the same revision's 1254-pixel JPEG if it has a recorded checksum.
-It verifies that checksum before resizing and rechecks consent and the current
-revision before display. For each image request that receives HTML, stderr and
+then the same revision's 1254-pixel JPEG. For either size, the kiosk checks
+the requested file ID against Slack's authenticated file metadata, requires
+the exact reported byte count, and fully decodes a JPEG of the expected dimensions.
+It rechecks consent and the current revision before display.
+For each image request that receives HTML, stderr and
 the configured syslog record the Slack file ID, HTTP status and HTML source
 before any fallback. Long responses span numbered records up to the existing
 download limit. The character sheet uses its rank icon when the private image
