@@ -12,7 +12,7 @@ from bson.errors import BSONError
 import paho.mqtt.client as mqtt
 
 from .checkin_payload import CheckinFormatError, parse_checkin
-from .logs import FLOORPLAN_SUBSCRIPTION_LOG, driver_detail
+from .logs import FLOORPLAN_SUBSCRIPTION_LOG, SNAPSHOT_LOG, driver_detail
 from .mqtt_receipt import MessagePreview
 from .occupancy import appearance
 from .recent import COPY_INTERVAL, Checkin, compatible_names
@@ -277,16 +277,23 @@ def start_mqtt(settings, emit, stats=None):
         emit("disconnected")
 
     def received(_client, _data, msg):
+        snapshot = any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.snapshot_topics)
         if not msg.payload:
+            if snapshot:
+                SNAPSHOT_LOG.info("Received MQTT snapshot on %r, ignored empty payload", msg.topic)
             return
         now, at = datetime.now(UTC), time.monotonic()
         if stats is not None:
             stats.received(msg.topic, now, at)
         preview = None
-        if (not msg.topic.lower().endswith("test") and
-                any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.snapshot_topics)):
+        if snapshot:
             preview = MessagePreview.from_payload(msg.topic, msg.payload, now, at)
-            emit("camera_snapshot", preview, msg.payload)
+            test_topic = msg.topic.lower().endswith("test")
+            SNAPSHOT_LOG.info("Received MQTT snapshot #%d on %r (%d bytes, retained=%s)%s",
+                              preview.order, msg.topic, len(msg.payload), msg.retain,
+                              ", ignored test suffix" if test_topic else "")
+            if not test_topic:
+                emit("camera_snapshot", preview, msg.payload)
         parsed_location = False
         if any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
             preview = preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at)

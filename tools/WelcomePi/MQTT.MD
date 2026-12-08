@@ -88,6 +88,8 @@ Publish an HTTP(S) URL, optionally followed by a literal comma or space and a ti
 
 The kiosk accepts one download or pending image at a time. The eight-second HTTP deadline includes DNS, redirects, headers and body. The default `SNAPSHOT_MAX_BYTES=1048576` permits an exact fit. The image must also fit a fixed 2,073,600-pixel budget (width × height), checked from its header before decoding. Oversized responses, invalid redirects, HTTP errors and image decoding failures appear with the full original payload and error in **Recent Unparsed messages**. Anyone with access to the kiosk's LAN statistics page can read failed URLs, including query strings and any embedded credentials. Busy deliveries, test topics and timeouts waiting for a QR are ordinary discards.
 
+Every matching delivery writes its actual topic to stderr. Nonempty receipts include a number, payload length and retained flag. Use the number to follow the validation, HTTP fetch and HDMI display outcome, including why the kiosk ignored a delivery or waited for a QR. [Reading snapshot diagnostics on the Pi](README.md#camera-snapshots)
+
 | Publisher | Topic or subscription filter | What WelcomePi does |
 | --- | --- | --- |
 | Door activity publisher | `activity/checkins/#` | Receives activity such as `welcome` and `processed`. The last topic segment identifies the sending reader. A fresh name-only arrival can show a first-name greeting. A card UID lets the kiosk look up the assigned member and check eligibility for the agenda. |

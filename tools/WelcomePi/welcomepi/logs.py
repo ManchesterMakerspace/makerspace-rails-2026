@@ -17,6 +17,7 @@ HDMI_CABLE_LOG = logging.getLogger("welcomepi.display.cable")
 FLOORPLAN_SUBSCRIPTION_LOG = logging.getLogger("welcomepi.inputs.floorplan_subscription")
 FLOORPLAN_MESSAGE_LOG = logging.getLogger("welcomepi.occupancy.message")
 FLOORPLAN_ART_LOG = logging.getLogger("welcomepi.occupancy.artwork")
+SNAPSHOT_LOG = logging.getLogger("welcomepi.snapshot")
 
 
 def driver_detail(error):
@@ -91,10 +92,10 @@ def kiosk_logging(settings):
     sink.setFormatter(formatter)
     queue = SimpleQueue()
     handler = QueueHandler(queue)
-    stderr_loggers = (HDMI_CABLE_LOG, FLOORPLAN_SUBSCRIPTION_LOG, FLOORPLAN_MESSAGE_LOG, FLOORPLAN_ART_LOG)
+    stderr_loggers = (HDMI_CABLE_LOG, FLOORPLAN_SUBSCRIPTION_LOG, FLOORPLAN_MESSAGE_LOG, FLOORPLAN_ART_LOG, SNAPSHOT_LOG)
     if sink is not stderr:
-        # Rejected sensor payloads belong on the Pi's stderr only.
-        handler.addFilter(lambda record: record.name != FLOORPLAN_MESSAGE_LOG.name)
+        # Keep per-message sensor and snapshot diagnostics on the Pi.
+        handler.addFilter(lambda record: record.name not in (FLOORPLAN_MESSAGE_LOG.name, SNAPSHOT_LOG.name))
     listener = QueueListener(queue, sink)
     root = logging.getLogger()
     old_handlers, old_level, old_raise = root.handlers[:], root.level, logging.raiseExceptions

@@ -341,6 +341,7 @@ class PublicFrames(unittest.TestCase):
 
     def offer_photo(self, color, caption="Camera at noon"):
         self.assertTrue(self.k.snapshot_slot.acquire(False))
+        self.k.snapshot_source = "Snapshot #7 on 'camera/snapshots'"
         photo = Image.new("RGB", (160, 80), color), caption
         self.k.handle(("photo_ready", photo, self.at + 30))
         return photo
@@ -354,7 +355,10 @@ class PublicFrames(unittest.TestCase):
                 base = self.frame()
                 physical_base = self.display.output.present.call_args.args[0]
                 self.offer_photo("magenta")
-                public = self.frame()
+                with self.assertLogs("welcomepi.snapshot", "INFO") as log:
+                    public = self.frame()
+                self.assertEqual([record.getMessage() for record in log.records],
+                                 ["Snapshot #7 on 'camera/snapshots' displayed on HDMI (public board)"])
                 physical = self.display.output.present.call_args.args[0]
                 bounds = []
                 strip = lamp_strip(size, self.k.screen, self.k.variant, dimmed, SETTINGS.insets, self.k.lamps)
@@ -383,10 +387,15 @@ class PublicFrames(unittest.TestCase):
         baseline = self.frame()
         self.offer_photo("red")
         self.at = 29
-        self.frame()
-        self.assertTrue(self.k.snapshot_slot.locked())
-        self.at = 30
-        self.frame()
+        with self.assertLogs("welcomepi.snapshot", "INFO") as log:
+            self.frame()
+            self.assertTrue(self.k.snapshot_slot.locked())
+            self.at = 30
+            self.frame()
+        self.assertEqual([record.getMessage() for record in log.records], [
+            "Snapshot #7 on 'camera/snapshots' display deferred (HDMI is disconnected)",
+            "Snapshot #7 on 'camera/snapshots' not displayed within 30 seconds (HDMI is disconnected)",
+        ])
         self.assertFalse(self.k.snapshot_slot.locked())
         self.assertIsNone(self.k.active_photo)
         first = self.offer_photo("magenta")
@@ -396,11 +405,18 @@ class PublicFrames(unittest.TestCase):
         self.k.screen.show("agenda", self.at, member)
         self.k.screen.greeting = False
         self.k.screen.last_activity = self.at
-        self.frame()  # The final agenda QR needs completed reads.
-        self.assertTrue(self.k.snapshot_slot.locked())
-        self.k.data.update(reservations=[], opportunities=[], events=[])
-        self.k.dirty = True
-        private = self.frame()
+        with self.assertLogs("welcomepi.snapshot", "INFO") as log:
+            self.frame()  # The final agenda QR needs completed reads.
+            self.assertTrue(self.k.snapshot_slot.locked())
+            self.k.data.update(reservations=[], opportunities=[], events=[])
+            self.k.dirty = True
+            private = self.frame()
+            self.k.dirty = True
+            self.frame()  # Redraws do not produce duplicate success messages.
+        self.assertEqual([record.getMessage() for record in log.records], [
+            "Snapshot #7 on 'camera/snapshots' display deferred (no visible QR on the personalized agenda page)",
+            "Snapshot #7 on 'camera/snapshots' displayed on HDMI (personal agenda)",
+        ])
         self.assertIsNone(ImageChops.difference(private, baseline).getbbox())
         self.assertIs(self.k.active_photo, first)
         self.assertFalse(self.k.snapshot_slot.locked())
@@ -429,6 +445,23 @@ class PublicFrames(unittest.TestCase):
         self.assertNotIn((0, 255, 0), private.getdata())
         self.k.screen.show("board", self.at)
         self.assertIn((0, 255, 0), self.frame().getdata())
+
+    def test_snapshot_reports_why_it_expired_on_a_personal_page(self):
+        self.display.output = Mock(size=FULL_HD)
+        self.k.screen.show("details", self.at, Mock(first="Member"))
+        self.frame()
+        self.offer_photo("red")
+        with self.assertLogs("welcomepi.snapshot", "INFO") as log:
+            self.frame()
+            self.at = 15
+            self.frame()
+            self.at = 30
+            self.frame()
+        self.assertEqual([record.getMessage() for record in log.records], [
+            "Snapshot #7 on 'camera/snapshots' display deferred (no visible QR on the personalized details page)",
+            "Snapshot #7 on 'camera/snapshots' not displayed within 30 seconds (no visible QR on the personalized details page)",
+        ])
+        self.assertFalse(self.k.snapshot_slot.locked())
 
     def test_wait_window_expires_while_resizing_on_hdmi(self):
         self.display.output = Mock(size=FULL_HD)
@@ -474,8 +507,9 @@ class PublicFrames(unittest.TestCase):
         self.k.screen.show("board", self.at)
         self.offer_photo("red")
         self.display.output.present.side_effect = OSError("HDMI lost")
-        with self.assertLogs("welcomepi.app", "WARNING"):
+        with self.assertLogs("welcomepi.app", "WARNING"), self.assertLogs("welcomepi.snapshot", "INFO") as log:
             self.frame()
+        self.assertIn("display deferred (HDMI presentation failed, retry pending)", log.output[0])
         self.assertTrue(self.k.snapshot_slot.locked())
         self.assertIsNone(self.k.public_photo_token)
         self.at += 30
