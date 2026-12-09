@@ -2,7 +2,7 @@
 
 WelcomePi is a read-only entrance kiosk for Raspberry Pi OS Lite **Trixie or Bookworm**. It draws directly to one HDMI display with Pillow and KMS. A successful door check-in or a tap on the local PN532 wakes the display and greets a member. Local taps only control this screen.
 
-For a **Pi Zero W at 720p**, follow the [step-by-step setup guide](setup-pi0.MD). It covers the workstation transfer, GPIO wiring, Pi installer and separate first-welcome checks at the kiosk and the door. A working kiosk can [enroll for automatic updates from master](setup-pi0.MD#8-enable-automatic-updates-from-master).
+For a **Pi Zero W at 720p**, follow the [step-by-step setup guide](setup-pi0.MD). It covers the workstation transfer, GPIO wiring, Pi installer and separate first-welcome checks at the kiosk and the door. A working kiosk can [enroll for automatic updates from master](setup-pi0.MD#8-enable-automatic-updates-from-master). With Raspberry Pi OS's read-only root overlay enabled, an enrolled kiosk checks for updates before its first launch and can start the SD-card release offline. [Overlay setup and boot checks](setup-pi0.MD#raspberry-pi-os-read-only-root-overlay)
 
 ## Install on a Pi 4 or Pi 5
 

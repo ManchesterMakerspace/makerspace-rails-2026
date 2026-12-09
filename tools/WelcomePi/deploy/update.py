@@ -8,8 +8,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile
 
@@ -24,6 +25,8 @@ CHANNEL = "refs/heads/welcomepi-deploy"
 UNIT = "welcomepi.service"
 APP = Path("/opt/welcomepi")
 RAM = Path("/run/welcomepi-update")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+VERIFY_UNIT = "welcomepi-update-verify.service"
 
 
 def sync_dir(directory):
@@ -99,17 +102,35 @@ class Host:
     def active(self):
         return subprocess.run(["systemctl", "is-active", "--quiet", UNIT]).returncode == 0
 
+    def failed(self):
+        return subprocess.run(["systemctl", "is-failed", "--quiet", UNIT]).returncode == 0
+
     def restart(self, restoring=False):
         if restoring:
             subprocess.run(["systemctl", "reset-failed", UNIT], check=True)
         subprocess.run(["systemctl", "restart", UNIT], check=True)
+        self.check_running()
+
+    def check_running(self, first_launch=False):
         args = ["systemctl", "show", UNIT, "-p", "ActiveState", "-p", "SubState", "-p", "InvocationID"]
+        if first_launch:
+            args.extend(["-p", "NRestarts"])
         initial = subprocess.check_output(args).splitlines()
+        if first_launch and b"NRestarts=0" not in initial:
+            raise RuntimeError("WelcomePi restarted during its first launch")
         time.sleep(12)  # More than two RestartSec intervals for this service.
         final = subprocess.check_output(args).splitlines()
         if (initial != final or b"ActiveState=active" not in final or b"SubState=running" not in final or
                 not any(line.startswith(b"InvocationID=") and len(line) > 13 for line in final)):
-            raise RuntimeError("WelcomePi did not stay running after restart")
+            raise RuntimeError("WelcomePi did not stay running after launch")
+
+    def queue_restored_start(self):
+        # The verifier is ordered after the kiosk. Waiting on its restart here can deadlock.
+        subprocess.run(["systemctl", "reset-failed", UNIT], check=True)
+        subprocess.run(["systemctl", "--no-block", "restart", UNIT], check=True)
+
+    def queue_verification(self):
+        subprocess.run(["systemctl", "--no-block", "start", VERIFY_UNIT], check=True)
 
     def as_builder(self, args, cwd, ram, writable=None):
         import pwd
@@ -211,7 +232,7 @@ class Installation:
                 if release.is_hash(path.name, 64) and path not in retained:
                     shutil.rmtree(path)
 
-    def prepare(self, files, checksum, active):
+    def prepare(self, files, checksum, active, scratch):
         candidate = self.releases / checksum
         if candidate.exists():  # Previously deployed rollback release, already complete.
             return candidate
@@ -225,61 +246,102 @@ class Installation:
             env = self.venvs / release.digest(requirements)
             env.mkdir()
             try:
-                self.host.build_venv(env, candidate / "requirements.txt", self.ram)
+                self.host.build_venv(env, candidate / "requirements.txt", scratch)
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise DependencyBuildError("Dependency installation failed") from exc
         point(candidate / ".venv", env)
         sync_dir(self.releases)
         return candidate
 
-    def recover(self):
-        pending = load(self.pending)
-        if pending:
-            self.select(self.current, pending["previous"])
-            self.host.restart(restoring=True)
-            if pending["rollback"]:
-                self.select(self.previous, pending["rollback"])
-            else:
-                self.previous.unlink(missing_ok=True)
-            self.pending.unlink()
-            sync_dir(self.root)
-            self.prune()
-            print("Restored the last working WelcomePi release.")
+    def recover(self, pending, restart=None):
+        self.select(self.current, pending["previous"])
+        if restart:
+            restart()
+        if pending["rollback"]:
+            self.select(self.previous, pending["rollback"])
+        else:
+            self.previous.unlink(missing_ok=True)
+        self.pending.unlink()
+        sync_dir(self.root)
+        self.prune()
+        print("Restored the last working WelcomePi release.")
 
-    def activate(self, files, checksum, revision, active):
-        self.prune()  # Discard incomplete staging left by an interrupted preparation.
+    def confirm(self, previous):
+        self.select(self.previous, previous)
+        self.pending.unlink()
+        sync_dir(self.root)
+        print(f"Activated WelcomePi {self.active_release(self.current).name}.")
+
+    def verify_boot(self):
+        pending = load(self.pending)
+        if not pending.get("boot_id") or pending["boot_id"] != BOOT_ID.read_text().strip():
+            return
+        if self.active_release(self.current).name == pending["previous"]:
+            # The pre-launch worker was interrupted before switching the link.
+            self.recover(pending)
+            return
         try:
-            candidate = self.prepare(files, checksum, active)
+            self.host.check_running(first_launch=True)
+        except (OSError, subprocess.CalledProcessError, RuntimeError):
             try:
-                self.host.check_imports(candidate, self.ram)
+                save(self.rejected, {"revision": pending["revision"]})
+            finally:
+                # If the rollback is interrupted (including while requesting the restart),
+                # the next normal poll must finish restoring the kiosk, even offline.
+                rollback = {"previous": pending["previous"], "rollback": pending["rollback"]}
+                save(self.pending, rollback)
+                self.recover(rollback, self.host.queue_restored_start)
+            raise
+        self.confirm(pending["previous"])
+        self.prune()
+
+    def activate(self, files, checksum, revision, active, boot):
+        # systemd disposes of the boot unit's PrivateTmp even if the builder times out.
+        scratch = Path(tempfile.gettempdir()) if boot else self.ram
+        try:
+            candidate = self.prepare(files, checksum, active, scratch)
+            try:
+                self.host.check_imports(candidate, scratch)
             except (OSError, subprocess.CalledProcessError) as exc:
                 save(self.rejected, {"revision": revision})
                 raise RuntimeError("Candidate imports failed; this revision is held") from exc
-            if not self.host.active():  # A dependency build can outlast the start of maintenance.
+            if not boot and not self.host.active():  # Maintenance may start during a build.
                 return False
 
             rollback = self.active_release(self.previous).name if self.previous.is_symlink() else None
-            save(self.pending, {"previous": active.name, "rollback": rollback})
+            pending = {"previous": active.name, "rollback": rollback}
+            if boot:
+                pending.update(boot_id=BOOT_ID.read_text().strip(), revision=revision)
+            save(self.pending, pending)
             self.select(self.current, checksum)
+            if boot:
+                print(f"Selected WelcomePi {checksum} for its first launch.")
+                return True
             try:
                 self.host.restart()
             except (OSError, subprocess.CalledProcessError, RuntimeError):
                 try:
                     save(self.rejected, {"revision": revision})
                 finally:
-                    self.recover()
+                    self.recover(pending, partial(self.host.restart, restoring=True))
                 raise
-            self.select(self.previous, active.name)
-            self.pending.unlink()
-            sync_dir(self.root)
-            print(f"Activated WelcomePi {checksum}.")
+            self.confirm(active.name)
             return True
         finally:
             if not self.pending.exists():
                 self.prune()
 
-    def poll(self):
-        self.recover()  # Also works offline after a power loss in the activation window.
+    def poll(self, boot=False):
+        pending = load(self.pending)
+        if not boot and pending.get("boot_id") and pending["boot_id"] == BOOT_ID.read_text().strip():
+            # The first launch owns this switch. A timer can also retry an interrupted verifier.
+            if self.host.active() or self.host.failed():
+                self.host.queue_verification()
+            return
+        if pending:
+            restart = None if boot else partial(self.host.restart, restoring=True)
+            self.recover(pending, restart)  # Restore the working link even when GitHub is offline.
+        self.prune()  # Reclaim incomplete staging after a timeout, including while offline.
         active = self.active_release(self.current)
         rejected = load(self.rejected).get("revision")
         cached = load(self.cache)
@@ -295,29 +357,49 @@ class Installation:
             manifest = release.read_manifest(self.channel.file(revision, release.MANIFEST, 4096))
             checksum = manifest["sha256"]
             if checksum != active.name:
-                if not self.host.active():  # Leave deliberately stopped kiosks in maintenance.
+                if not boot and not self.host.active():  # Leave stopped kiosks in maintenance.
                     return
                 data = self.channel.file(revision, release.ARCHIVE, release.MAX_BYTES)
                 files = release.unpack(data, checksum)
                 try:
-                    if not self.activate(files, checksum, revision, active):
+                    if not self.activate(files, checksum, revision, active, boot):
                         return
                 except DependencyBuildError:
-                    save(self.retry, {"revision": revision, "after": time.monotonic() + 3600})
+                    if not boot:
+                        save(self.retry, {"revision": revision, "after": time.monotonic() + 3600})
                     raise
+                if boot:
+                    return  # The verifier will commit the selection after the kiosk launches.
                 active = self.active_release(self.current)
         # Remember only a handled revision. A failed fetch or build is retried, even with ETags.
         save(self.cache, {"active": active.name, "rejected": rejected, "revision": revision, "etag": etag})
 
+    def boot_check(self):
+        # systemd limits the entire oneshot, including flock and all builder subprocesses.
+        # Wi-Fi, DNS and the clock can still be coming up after network.target.
+        while True:
+            try:
+                self.poll(boot=True)
+                return
+            except HTTPError:
+                raise
+            except URLError as exc:
+                print(f"Waiting for the release channel: {exc.reason}", file=sys.stderr, flush=True)
+                time.sleep(3)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("enroll", "poll"))
+    parser.add_argument("command", choices=("enroll", "poll", "boot", "verify"))
     args = parser.parse_args()
     try:
         installation = Installation()
         if args.command == "enroll":
             installation.enroll()
+        elif args.command == "boot":
+            installation.boot_check()
+        elif args.command == "verify":
+            installation.verify_boot()
         else:
             installation.poll()
     except (OSError, RuntimeError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:

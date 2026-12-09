@@ -80,10 +80,10 @@ index 6bbd6bb..bf27490 100644
  ### My payment failed
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..7b50ad3
+index 0000000..bc48a0b
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,73 @@
 +---
 +title: WelcomePi updates
 +description: Configure the entrance display, prepare information cards and manage automatic updates.
@@ -149,6 +149,8 @@ index 0000000..7b50ad3
 +Kiosk operators can enroll a working entrance display in automatic updates. Complete a local fob tap and a door check-in first. On the Pi, run `sudo bash setup.sh enable-updates` from `~/WelcomePi`. The Pi checks for a tested release about every five minutes. [Update enrollment and recovery guide](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/setup-pi0.MD#8-enable-automatic-updates-from-master)
 +
 +Run `systemctl list-timers welcomepi-update.timer` to see the next check. To check immediately, run `sudo systemctl start welcomepi-update.service`. A new app release briefly restarts the display and returns it to the generic board. The kiosk keeps running through a failed download and restores its previous version after a failed startup check.
++
++On a Raspberry Pi OS read-only root overlay, an enrolled kiosk checks for up to 60 seconds before its first launch each boot. If GitHub is unavailable, it launches the working release on the SD card. Updates downloaded into the overlay disappear on reboot. For an existing Pi, disable the overlay, reboot, refresh the host installer and verify the offline baseline before enabling the overlay again. Inspect boot ordering with `sudo journalctl -b -o short-monotonic -u welcomepi-update-boot -u welcomepi -u welcomepi-update-verify`. [Overlay setup and boot checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/setup-pi0.MD#raspberry-pi-os-read-only-root-overlay)
 +
 +For an update problem, inspect `sudo journalctl -b -u welcomepi-update.service`. The setup guide covers held releases and pausing updates for host maintenance. After a successful update, confirm one welcome at the kiosk reader and another from a real door check-in.
 +
