@@ -215,6 +215,33 @@ class Feed:
 
 
 class StartupCheck(unittest.TestCase):
+    def test_only_enrollment_orders_boot_check_kiosk_and_verifier(self):
+        deploy = PUBLISHER.parent
+        kiosk = (deploy.parent / "welcomepi.service").read_text()
+        enrolled = (deploy / "current.conf").read_text().splitlines()
+        boot = (deploy / "welcomepi-update-boot.service").read_text().splitlines()
+        verifier = (deploy / update.VERIFY_UNIT).read_text().splitlines()
+        self.assertNotIn("welcomepi-update", kiosk)
+        self.assertIn("Wants=welcomepi-update-boot.service " + update.VERIFY_UNIT, enrolled)
+        self.assertIn("After=welcomepi-update-boot.service", enrolled)
+        self.assertIn("After=" + update.UNIT, verifier)
+        self.assertIn("PartOf=" + update.UNIT, verifier)
+        self.assertNotIn("network-online.target", "\n".join(boot))
+        self.assertIn("TimeoutStartSec=60s", boot)
+        self.assertIn("TimeoutStartFailureMode=kill", boot)
+        self.assertIn("ConditionPathExists=!/run/welcomepi-update/boot-attempt", boot)
+        gates = [line for line in boot if line.startswith("ExecCondition=")]
+        self.assertIn("--types overlay --mountpoint /", gates[0])
+        self.assertIn("touch /run/welcomepi-update/boot-attempt", gates[1])
+        self.assertIn("is-enabled --quiet welcomepi-update.timer", gates[2])
+
+    def test_first_launch_detects_an_early_automatic_restart(self):
+        restarted = b"ActiveState=active\nSubState=running\nInvocationID=second\nNRestarts=1"
+        with patch.object(update.subprocess, "check_output", return_value=restarted), \
+                patch.object(update.time, "sleep") as sleep, self.assertRaises(RuntimeError):
+            update.Host().check_running(first_launch=True)
+        sleep.assert_not_called()
+
     def test_flapping_or_inactive_service_fails_the_health_check(self):
         running = b"ActiveState=active\nSubState=running\nInvocationID=first\n"
         for after in (running, running.replace(b"first", b"second"), b"ActiveState=failed\n"):
@@ -238,7 +265,11 @@ class PiUpdates(unittest.TestCase):
         self.feed = Feed()
         self.host = Mock(spec=update.Host)
         self.host.active.return_value = True
+        self.host.failed.return_value = False
         self.pi = update.Installation(self.app, ram, self.host, self.feed)
+        boot_id = root / "boot_id"
+        boot_id.write_text("first-boot\n")
+        self.enterContext(patch.object(update, "BOOT_ID", boot_id))
         write_tree(self.app, {**BASE, ".venv/bin/python": b"installed interpreter"})
         self.pi.enroll()
         self.baseline = self.pi.active_release(self.pi.current)
@@ -254,6 +285,109 @@ class PiUpdates(unittest.TestCase):
         with patch.object(update, "write_file") as write:
             self.pi.poll()
             write.assert_not_called()
+
+    def test_overlay_boot_selects_before_launch_and_timer_defers_to_verifier(self):
+        self.host.active.return_value = False
+        self.feed.put({**BASE, "welcomepi/change.py": b"# updated"})
+        self.pi.boot_check()
+        self.assertEqual(self.pi.active_release(self.pi.current).name, self.feed.checksum)
+        self.assertTrue(self.pi.pending.exists())
+        self.host.check_imports.assert_called_once()
+        self.host.active.assert_not_called()
+        self.host.restart.assert_not_called()
+        self.pi.poll()  # The kiosk has not started yet.
+        self.host.queue_verification.assert_not_called()
+        self.host.active.return_value = True
+        self.pi.poll()  # The kiosk has started and the verifier owns this switch.
+        self.host.queue_verification.assert_called_once_with()
+        self.assertEqual(len(self.feed.tags), 1)
+        self.pi.verify_boot()
+        self.pi.verify_boot()
+        self.host.check_running.assert_called_once_with(first_launch=True)
+        self.assertEqual(self.pi.active_release(self.pi.previous), self.baseline)
+        self.assertFalse(self.pi.pending.exists())
+        self.pi.poll()
+        self.host.restart.assert_not_called()
+
+    def test_boot_unchanged_offline_and_corrupt_release_keep_baseline(self):
+        self.pi.boot_check()
+        with patch.object(self.feed, "head", side_effect=URLError("Wi-Fi offline")), \
+                patch.object(update.time, "sleep", side_effect=TimeoutError("boot budget")), \
+                self.assertRaisesRegex(TimeoutError, "budget"):
+            self.pi.boot_check()
+        self.feed.put({**BASE, "welcomepi/change.py": b"# updated"})
+        self.feed.archive = self.feed.archive[:-1]
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.pi.boot_check()
+        self.pi.verify_boot()
+        self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
+        self.assertFalse(self.pi.pending.exists())
+        self.assertEqual(self.host.mock_calls, [])
+
+    def test_boot_recovers_when_network_becomes_ready(self):
+        with patch.object(self.feed, "head", side_effect=[URLError("DNS"), (self.feed.revision, None)]), \
+                patch.object(update.time, "sleep") as sleep:
+            self.pi.boot_check()
+        sleep.assert_called_once()
+        self.assertEqual(update.load(self.pi.cache)["active"], self.baseline.name)
+
+    def test_failed_first_launch_rolls_back_and_holds_revision(self):
+        self.feed.put({**BASE, "welcomepi/change.py": b"# broken"})
+        self.pi.boot_check()
+        self.host.check_running.side_effect = RuntimeError("crashed")
+        with self.assertRaisesRegex(RuntimeError, "crashed"):
+            self.pi.verify_boot()
+        self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
+        self.assertFalse(self.pi.pending.exists())
+        self.host.queue_restored_start.assert_called_once_with()
+        self.pi.poll()
+        self.assertEqual(update.load(self.pi.rejected)["revision"], self.feed.revision)
+        self.host.check_imports.assert_called_once()
+        self.host.restart.assert_not_called()
+
+    def test_timer_recovers_interrupted_boot_rollback_even_offline(self):
+        self.feed.put({**BASE, "welcomepi/change.py": b"# broken"})
+        self.pi.boot_check()
+        self.host.active.return_value = False
+        self.host.failed.return_value = True
+        self.pi.poll()
+        self.host.queue_verification.assert_called_once_with()
+        self.host.check_running.side_effect = RuntimeError("crashed")
+        self.host.queue_restored_start.side_effect = OSError("restart interrupted")
+        with self.assertRaisesRegex(OSError, "restart interrupted"):
+            self.pi.verify_boot()
+        self.assertTrue(self.pi.pending.exists())
+        with patch.object(self.feed, "head", side_effect=URLError("offline")), self.assertRaises(URLError):
+            self.pi.poll()
+        self.host.restart.assert_called_once_with(restoring=True)
+        self.assertFalse(self.pi.pending.exists())
+        self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
+
+    def test_interrupted_boot_build_is_pruned_and_retried_by_timer(self):
+        self.feed.put({**BASE, "requirements.txt": b"changed"})
+        # SIGKILL during pip leaves incomplete trees but never changes current.
+        with patch.object(self.pi, "prune", side_effect=[None, KeyboardInterrupt]), \
+                self.assertRaises(KeyboardInterrupt):
+            self.host.build_venv.side_effect = KeyboardInterrupt
+            self.pi.boot_check()
+        self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
+        self.assertTrue(list(self.pi.venvs.iterdir()))
+        self.assertFalse(self.pi.pending.exists())
+        self.assertFalse(self.pi.retry.exists())
+        self.host.build_venv.side_effect = None
+        self.pi.poll()
+        self.assertEqual(self.pi.active_release(self.pi.current).name, self.feed.checksum)
+        self.host.restart.assert_called_once_with()
+
+    def test_next_boot_recovers_an_interrupted_selection_before_network(self):
+        self.feed.put({**BASE, "welcomepi/change.py": b"# updated"})
+        self.pi.boot_check()
+        update.BOOT_ID.write_text("second-boot\n")
+        with patch.object(self.feed, "head", side_effect=URLError("offline")), self.assertRaises(URLError):
+            self.pi.poll(boot=True)
+        self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
+        self.host.restart.assert_not_called()
+        self.assertFalse(self.pi.pending.exists())
 
     def test_enrollment_includes_installed_svg_in_the_baseline(self):
         app = self.app.parent / "kiosk-with-lamps"

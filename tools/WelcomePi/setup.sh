@@ -52,6 +52,10 @@ esac
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 [[ -r "$source_dir/welcomepi/__main__.py" ]] || die "The WelcomePi source directory is incomplete."
 board=$(/usr/bin/python3 -I "$source_dir/pi0/configure_boot.py" --check-platform)
+if findmnt --noheadings --output FSTYPE --types overlay --mountpoint / >/dev/null; then
+    echo "The root overlay is active. Changes to installed files and enrollment will disappear at reboot." >&2
+    echo "For a permanent installation, disable the overlay in raspi-config and reboot before setup." >&2
+fi
 
 exec 9>/run/lock/welcomepi-setup.lock
 flock 9
@@ -77,14 +81,20 @@ install_updater() {
     install -d -m 0755 "$helper" /etc/systemd/system/welcomepi.service.d
     install -m 0644 "$source_dir"/deploy/{update,release}.py "$helper/"
     /usr/bin/python3 -E -s -B "$helper/update.py" enroll
+    if systemctl is-active --quiet welcomepi.service; then
+        # Enrollment or host maintenance can happen after this boot's first launch.
+        install -d -m 0755 /run/welcomepi-update
+        touch /run/welcomepi-update/boot-attempt
+    fi
     install -m 0644 "$source_dir/deploy/current.conf" /etc/systemd/system/welcomepi.service.d/10-current.conf
-    install -m 0644 "$source_dir"/deploy/welcomepi-update.{service,timer} /etc/systemd/system/
+    install -m 0644 "$source_dir"/deploy/welcomepi-update{.service,.timer,-boot.service,-verify.service} /etc/systemd/system/
 }
 
 if [[ $1 == enable-updates ]]; then
     [[ -x "$app/.venv/bin/python" && -f /etc/welcomepi.env ]] || die "Run the install step first."
     install_updater
     systemctl daemon-reload
+    exec 9>&-
     systemctl enable --now welcomepi-update.timer
     echo "Automatic updates enabled. Check with systemctl list-timers welcomepi-update.timer"
     exit 0
@@ -126,6 +136,7 @@ fi
 /usr/bin/python3 -I "$source_dir/pi0/configure_boot.py"
 install -m 0644 "$source_dir/welcomepi.service" /etc/systemd/system/welcomepi.service
 systemctl daemon-reload
+exec 9>&-
 systemctl try-restart welcomepi.service
 
 echo "Installed. Configure credentials with sudoedit /etc/welcomepi.env, then sudo reboot."

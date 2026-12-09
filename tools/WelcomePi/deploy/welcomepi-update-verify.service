@@ -1,0 +1,23 @@
+[Unit]
+Description=Verify the first launch of a WelcomePi overlay update
+After=welcomepi.service
+PartOf=welcomepi.service
+ConditionPathExists=/run/welcomepi-update/boot-attempt
+ConditionPathExists=/opt/welcomepi/update-pending.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock /run/lock/welcomepi-setup.lock /usr/bin/python3 -E -s -B -u /usr/local/lib/welcomepi-update/update.py verify
+RuntimeDirectory=welcomepi-update
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+ProtectSystem=strict
+ReadWritePaths=/opt/welcomepi /run/lock
+InaccessiblePaths=-/etc/welcomepi.env
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+LimitCORE=0
+MemorySwapMax=0

@@ -173,7 +173,7 @@ systemctl show welcomepi.service -p InvocationID
 sudo journalctl -b -u welcomepi-update.service --no-pager
 ```
 
-Enrollment saves the installed code as the first rollback copy, adopts the existing virtual environment and enables a timer. The first poll after boot runs at about two minutes, then about five minutes after each check finishes. Starting the update service checks immediately. An unchanged release should leave both the `readlink` result and the kiosk's `InvocationID` unchanged, including on repeated checks. Diagnostics in steps 6 and 7 follow the active release.
+Enrollment saves the installed code as the first rollback copy, adopts the existing virtual environment and enables a timer. The timer polls about two minutes after boot, then about five minutes after each check finishes. Enrolled kiosks with an active root overlay also check before their first launch. Starting the update service checks immediately. An unchanged release should leave both the `readlink` result and the kiosk's `InvocationID` unchanged, including on repeated checks. Diagnostics in steps 6 and 7 follow the active release.
 
 | Change reaching master | Expected result |
 | --- | --- |
@@ -186,7 +186,7 @@ GitHub publishes only the runtime ZIP and manifest, together in one commit. A da
 
 ### Recovery and maintenance
 
-- A network or checksum failure leaves the current service running for the next check. If Python dependency installation fails, the Pi waits an hour before retrying that revision. A newer revision can proceed on the next poll.
+- A network or checksum failure leaves the working release available for the next check. A dependency build failure during the pre-launch check can retry on the regular timer. If a timer-driven build fails, the Pi waits an hour before retrying that revision. A newer revision can proceed on the next poll.
 - Failed imports hold the candidate before activation. If the restarted kiosk fails its 12-second startup check, the updater selects the previous release, restarts it and holds the failed revision. An interrupted switch also restores the last working release on the next check, even offline.
 - Inspect `sudo journalctl -b -u welcomepi-update.service -u welcomepi.service`. The Pi picks up a corrected release on `master` automatically. To retry the same held revision **after repairing its cause**, clear its retry records and start a check.
 
@@ -196,6 +196,24 @@ GitHub publishes only the runtime ZIP and manifest, together in one commit. A da
   ```
 
 - Pause future checks with `sudo systemctl disable --now welcomepi-update.timer`. Let an in-progress update finish. To maintain OS packages, boot settings, units or the updater itself, transfer the current scripts using step 3 and run `sudo bash setup.sh install`. On an enrolled kiosk this refreshes the host components and preserves the selected runtime. Reboot for boot changes. Resume with `sudo systemctl enable --now welcomepi-update.timer`.
+
+### Raspberry Pi OS read-only root overlay
+
+Install and enroll on the writable SD-card root. For an existing overlay kiosk, disable the overlay with `sudo raspi-config`, reboot, and confirm `findmnt -n -o FSTYPE /` reports the underlying filesystem. Make the boot partition writable during host maintenance if it is separately protected.
+
+Transfer the current scripts, run `sudo bash setup.sh install` and confirm the update timer is enabled. Run a normal update, check the working release with `readlink /opt/welcomepi/current`, and verify the board and a local tap. This release is the offline baseline. Enable the root overlay, select the desired boot partition protection, and reboot. [Raspberry Pi OS overlay settings](https://www.raspberrypi.com/documentation/computers/configuration.html#enable-or-disable-overlay-file-system)
+
+With an active overlay, `welcomepi-update-boot.service` gets up to 60 seconds for the shared lock, network and release preparation before the kiosk's first launch. When a new release is ready, the kiosk launches it directly and `welcomepi-update-verify.service` checks that the same process stays up for 12 seconds. On a failed launch, the verifier selects the previous release and restarts the kiosk. When GitHub is unreachable or staging runs out of time, WelcomePi launches the SD-card baseline and the timer retries. The overlay discards downloaded releases, dependency builds and held-revision records at reboot. To refresh the offline baseline or persist a configuration change, repeat maintenance with the overlay disabled.
+
+On a test Pi, check the root mount, selected release and journal after an online boot with a newer published release.
+
+```sh
+findmnt -n -o FSTYPE /
+readlink /opt/welcomepi/current
+sudo journalctl -b -o short-monotonic -u welcomepi-update-boot -u welcomepi -u welcomepi-update-verify
+```
+
+Look for `overlay`, the selected release, and the first kiosk launch after the boot check. Restart the service and verify there is one boot attempt in this boot's journal. Reboot with GitHub unreachable and confirm the kiosk starts the recorded SD-card baseline within the boot check's budget. Restore connectivity and verify the timer installs the published release. Disabling the timer pauses both checks. Change timer enablement on the writable root to persist it across reboots.
 
 ### Optional RAM journal for a dedicated kiosk
 

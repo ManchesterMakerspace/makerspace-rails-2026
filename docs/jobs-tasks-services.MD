@@ -230,6 +230,13 @@ On a commissioned Pi, `sudo bash setup.sh enable-updates` installs the
 [update service](../tools/WelcomePi/deploy/welcomepi-update.service) and
 [timer](../tools/WelcomePi/deploy/welcomepi-update.timer). It polls the public
 GitHub ref two minutes after boot and five minutes after each check finishes.
+On an enrolled Pi with an active root overlay and enabled timer, a
+[boot check](../tools/WelcomePi/deploy/welcomepi-update-boot.service) also runs
+once before the kiosk's first launch. It has 60 seconds to prepare a verified
+release. On timeout or download failure, the kiosk starts the SD-card baseline.
+A [verifier](../tools/WelcomePi/deploy/welcomepi-update-verify.service)
+checks a newly selected release for 12 seconds and rolls back a failed launch.
+The overlay discards runtime updates on reboot.
 `sudo systemctl start welcomepi-update.service` checks immediately. Equal
 checksums skip activation. A changed release reuses the venv or builds new
 dependencies as `welcomepi-build`. After a successful import check it switches
