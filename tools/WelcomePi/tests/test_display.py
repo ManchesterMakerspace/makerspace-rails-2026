@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from itertools import product
 import json
@@ -15,7 +15,7 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw
 from welcomepi.config import Settings
 from welcomepi.display import Display, Output, orientation, scanout
 from welcomepi.impact import Metric, WeeklyImpact
-from welcomepi.ledger import Avatar, Details, PrivateFileRedirect, fetch_avatar
+from welcomepi.ledger import Avatar, Details, Suggestion, PrivateFileRedirect, fetch_avatar
 from welcomepi.render import BoardQR, Canvas, font, information_pages, qr_image, qr_modules, render, scan_reminder, section_pages, wrap
 from welcomepi.state import HOME, INFORMATION_TITLES, Identity, Screen, UTC
 
@@ -337,6 +337,34 @@ class Layout(unittest.TestCase):
                 _, count = render((480, 320), s, self.now, data, variant=variant)
                 self.assertGreater(count, 1)
             qr.assert_not_called()
+
+    def test_suggestion_fits_into_unused_agenda_space_without_changing_qr_or_page_count(self):
+        member = Identity(1, 2, "01", "Test", "member", 10**15)
+        screen = Screen(0)
+        screen.scan(member, True, 0)
+        screen.greeting = False
+        data = {"reservations": [], "opportunities": [], "events": [("Wood class", "Noon")]}
+        suggestion = Suggestion("Explore a lathe checkout. Ask a shop approver about training.", self.now+timedelta(days=1))
+        def draw(data, size, page=0):
+            bounds = []
+            with patch.object(Canvas, "heading", autospec=True, side_effect=Canvas.heading) as heading:
+                image, count = render(size, screen, self.now, data, page=page, variant=0, qr_bounds=bounds)
+            return image, count, bounds, [call.args[3] for call in heading.call_args_list]
+        base, pages, qr, labels = draw(data, (1920, 1080))
+        frame, count, updated_qr, headings = draw({**data, "agenda_suggestion": suggestion}, (1920, 1080))
+        self.assertEqual((count, updated_qr), (pages, qr))
+        self.assertTrue(qr)
+        x, y, side = qr[0]
+        box = (x, y, x+side, y+side)
+        self.assertIsNone(ImageChops.difference(frame.crop(box), base.crop(box)).getbbox())
+        self.assertEqual(headings, labels + ["Suggested next steps"])
+        crowded = dict(data, reservations=[("Machine", "Noon")] * 30)
+        for page in (0, 1):
+            base, pages, qr, _ = draw(crowded, (480, 320), page)
+            frame, count, updated_qr, headings = draw({**crowded, "agenda_suggestion": suggestion}, (480, 320), page)
+            self.assertEqual((pages, qr), (count, updated_qr))
+            self.assertNotIn("Suggested next steps", headings)
+            self.assertIsNone(ImageChops.difference(frame, base).getbbox())
 
     def test_tap_badge_opposes_agenda_qr_or_expected_corner_until_last_local_screen(self):
         member = Identity(1, 2, "01", "Test", "member", 10**15)

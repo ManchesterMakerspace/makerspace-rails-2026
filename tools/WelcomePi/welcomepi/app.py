@@ -16,12 +16,12 @@ from pymongo.errors import PyMongoError
 from .data import RailsData, database_provider
 from .impact import WeeklyImpact, read_impact
 from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
-from .ledger import Details, LedgerData
+from .ledger import Details, LedgerData, Suggestion
 from .logs import AVATAR_LOG, SNAPSHOT_LOG, driver_detail
 from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
-from .render import VARIANT_COUNT, agenda_ready, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
+from .render import VARIANT_COUNT, agenda_complete, agenda_ready, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
 from .snapshot import Snapshot, camera_name, load_snapshot
 from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
 from .web import WebState, serve, system_statistics
@@ -388,6 +388,13 @@ class Kiosk:
                     self.load_request_queue()
                 self.dirty = True
                 return
+            if name == "agenda_suggestion":
+                if not isinstance(value, Suggestion) or value.expiration <= self.wall():
+                    value = None
+                if self.data.get(name) != value:
+                    self.data[name] = value
+                    self.dirty = True
+                return
             if name == "avatar":
                 details = self.data.get("details")
                 if details and details.avatar == tag[2]:
@@ -731,6 +738,13 @@ class Kiosk:
                     image.paste(*panel)
                 output.present(image)
                 if (self.screen.local and self.screen.page == "agenda" and not self.screen.greeting
+                        and not self.display.lost_signal and agenda_complete(data)
+                        and self.screen.scope is not None and (not self.screen.scope or "request_queue" in data)
+                        and (self.screen.member.role != "admin" or "system_statistics" in data)
+                        and not self.data.get("suggestion_lookup_started")):
+                    self.data["suggestion_lookup_started"] = True
+                    self.submit("agenda_suggestion", self.screen_tag(), self.ledger.suggestion, self.screen.member, now)
+                if (self.screen.local and self.screen.page == "agenda" and not self.screen.greeting
                         and not self.display.lost_signal and self.presented_agenda != self.screen_tag()):
                     self.presented_agenda = self.screen_tag()
                     self.load_request_queue()
@@ -779,6 +793,14 @@ class Kiosk:
             if self.occupancy.decay(at):
                 self.update_lamps(True)
         self.screen.tick(at, now)
+        details = self.data.get("details")
+        for suggestion in (self.data.get("agenda_suggestion"), details.suggestion if isinstance(details, Details) else None):
+            if isinstance(suggestion, Suggestion) and suggestion.expiration <= now:
+                if details and details.suggestion is suggestion:
+                    details.suggestion = None
+                else:
+                    self.data.pop("agenda_suggestion", None)
+                self.dirty = True
         day = now.astimezone(EASTERN).date()
         if day != self.day:
             self.day = day

@@ -682,9 +682,9 @@ class Canvas:
                 y += self.line
         return count
 
-    def personal(self, screen, data, bounds, page, badge):
+    def personal(self, screen, data, bounds, page, badge, now=None):
         if badge:
-            cue = "Next: character or private kudos" if screen.sequence[-2] == screen.page else ""
+            cue = "Next: personal details" if screen.sequence[-2] == screen.page else ""
         elif screen.page == "details":
             cue = "Tap again to clear this screen."
         else:
@@ -710,7 +710,10 @@ class Canvas:
                 sections.append(("Volunteer opportunities", data.get("opportunities", [])))
         else:
             details = data.get("details")
-            sections = details.sections if details else []
+            sections = list(details.sections) if details else []
+            if screen.local and details and details.suggestion and now and details.suggestion.expiration > now:
+                sections.insert(1 if sections and sections[0][0] == "Character sheet" else 0,
+                                ("Suggested next steps", [(details.suggestion.paragraph, "")]))
             if details and not any(rows for _, rows in sections):
                 sections = [("Member details", [("No received kudos or current checkouts.", "")])]
         inset = self.pad // 2
@@ -746,6 +749,24 @@ class Canvas:
             if qr:
                 qr_x = self.w - self.pad - qr.width if self.media_left else self.pad
                 self.paste_qr(qr, qr_x, bottom - qr.height if self.lower_header else y)
+            suggestion = data.get("agenda_suggestion")
+            if p == 0 and screen.local and suggestion and now and suggestion.expiration > now:
+                regions = [(x, y, width, bottom)]
+                if qr:
+                    qr_top = bottom - qr.height if self.lower_header else y
+                    left = x if self.media_left else qr_x + qr.width + self.pad
+                    right = qr_x - self.pad if self.media_left else x + width
+                    regions = [(left, y, right - left, bottom), (x, y, width, qr_top - self.pad),
+                               (x, qr_top + qr.height + self.pad, width, bottom)]
+                for left, top, room, end in regions:
+                    if room < self.bold.getlength("Suggested next steps") + self.bold.size * 1.5 + 2 * self.stroke:
+                        continue
+                    lines = wrap(suggestion.paragraph, self.body, room - 2 * self.stroke)
+                    if top + (1 + len(lines)) * self.line <= end:
+                        self.heading(left, top, "Suggested next steps", room)
+                        for index, line in enumerate(lines, 1):
+                            self.text(left, top + index * self.line, line, self.body)
+                        break
         return len(pages)
 
 
@@ -837,7 +858,7 @@ def draw_page(canvas, screen, now, data, page, information_layout=information_pa
         badge = canvas.tap_badge(screen)
         bounds, _ = canvas.header(screen, today, date, rank=rank,
                                   corner_width=badge.width + canvas.pad if badge else 0)
-        count = canvas.personal(screen, data, bounds, page, badge)
+        count = canvas.personal(screen, data, bounds, page, badge, now)
         if badge:
             qr_above = canvas.lower_header
             if canvas.qr_position:

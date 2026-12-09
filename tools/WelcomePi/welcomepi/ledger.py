@@ -1,5 +1,6 @@
 """Read the Ledger's character sheet, delivered kudos and current private artwork."""
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from email.message import Message
 from http.client import HTTPException
 from io import BytesIO
@@ -27,11 +28,18 @@ class Avatar:
     full_file_id: str = ""
 
 
+@dataclass(frozen=True)
+class Suggestion:
+    paragraph: str
+    expiration: datetime
+
+
 @dataclass
 class Details:
     sections: list
     rank: int | None = None
     avatar: Avatar | None = None
+    suggestion: Suggestion | None = None
 
 
 def deepest_skill(tools, cleared):
@@ -121,6 +129,20 @@ class LedgerData:
             return None
         return Avatar(small["file_id"], current["revision"], full["file_id"])
 
+    def suggestion(self, member, now):
+        try:
+            if not member.valid(now) or self.paused():
+                return None
+            row = self.database().ledger_checkout_suggestions.find_one(
+                {"_id": str(member.member_id), "expiration": {"$gt": now}}, ["paragraph", "expiration"]) or {}
+        except PyMongoError:
+            return None  # The suggestion is optional on both personal screens.
+        text, end = row.get("paragraph"), row.get("expiration")
+        if not isinstance(text, str) or not text.strip() or len(text) > 500 or not isinstance(end, datetime):
+            return None
+        end = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
+        return Suggestion(text.strip(), end) if end > now else None
+
     def details(self, member, now):
         db = self.database()
         key = str(member.member_id)
@@ -133,7 +155,7 @@ class LedgerData:
             if not rows:
                 rows = [("Want to thank a user for their help? Type /kudos in Slack to send a thank you!", "")]
             return Details([("Kudos received", rows),
-                            ("Current checkouts", self.rails.checkouts(member, now))])
+                            ("Current checkouts", self.rails.checkouts(member, now))], suggestion=self.suggestion(member, now))
         if self.paused():
             return Details([("Character sheet", [("The Ledger is paused.", "")])])
         rank = participant["rank"]
@@ -153,7 +175,7 @@ class LedgerData:
         if participant.get("import_pending"):
             metrics.append(("Verified history import pending", ""))
         return Details([("Character sheet", rows), ("Progress", metrics)], rank,
-                       self.artwork(member, participant, uid))
+                       self.artwork(member, participant, uid), self.suggestion(member, now))
 
     def download(self, member, ref):
         image = fetch_avatar(self.token, ref)
