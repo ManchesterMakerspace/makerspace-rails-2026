@@ -420,6 +420,8 @@ class Reads(TestCase):
             self.assertEqual(finish.astimezone(EASTERN).hour, 0)
 
     def test_private_kudos_only_after_recipient_delivery(self):
+        self.assertEqual(self.ledger.details(self.member, self.now).sections[0],
+                         ("Kudos received", [("Want to thank a user for their help? Type /kudos in Slack to send a thank you!", "")]))
         for i, status in enumerate(["delivered", "pending", "failed", "delivered"]):
             self.ledger_db.ledger_evidence.insert_one({"kind": "kudos", "public": False, "recipient": str(self.id),
                 "message": f"Thanks {i}", "deliveries": {"recipient": {"status": status}}, "at": self.now + timedelta(days=i)})

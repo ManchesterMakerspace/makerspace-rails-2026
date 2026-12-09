@@ -129,7 +129,10 @@ class LedgerData:
             kudos = db.ledger_evidence.find(
                 {"kind": "kudos", "recipient": key, "deliveries.recipient.status": "delivered"},
                 ["message", "at"]).sort([("at", -1), ("_id", -1)])
-            return Details([("Kudos received", [(r["message"], "") for r in kudos if r.get("message")]),
+            rows = [(r["message"], "") for r in kudos if r.get("message")]
+            if not rows:
+                rows = [("Want to thank a user for their help? Type /kudos in Slack to send a thank you!", "")]
+            return Details([("Kudos received", rows),
                             ("Current checkouts", self.rails.checkouts(member, now))])
         if self.paused():
             return Details([("Character sheet", [("The Ledger is paused.", "")])])
