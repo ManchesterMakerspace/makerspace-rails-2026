@@ -130,7 +130,7 @@ def run_checks(settings, args):
             ("Rails member, card and check-in reads", read_collections, (settings.rails_uri, ("members", "cards", "checkins"))),
             ("Checkout screen reads", read_collections,
              (settings.rails_uri, ("checkout_approvers", "tool_checkout_requests", "tool_groups", "tool_checkouts", "tools", "shops"))),
-            ("Ledger participant read", read_collections, (settings.ledger_uri, ("ledger_participants",))),
+            ("Ledger participant read", read_collections, (settings.ledger_uri, ("ledger_participants", "ledger_checkout_suggestions"))),
         ])
     checks.append(("MQTT", probe_mqtt, (settings, args.mode == "watch-door")))
     failed = False

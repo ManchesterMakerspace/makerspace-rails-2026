@@ -419,6 +419,28 @@ class Reads(TestCase):
             self.assertEqual(finish - begin, timedelta(hours=hours))
             self.assertEqual(finish.astimezone(EASTERN).hour, 0)
 
+    def test_suggestion_is_member_scoped_and_expires_without_changing_details(self):
+        key = str(self.id)
+        text = "Explore the lathe checkout. Ask a shop approver about training."
+        end = self.now + timedelta(hours=1)
+        self.ledger_db.ledger_checkout_suggestions.insert_many([
+            {"_id": key, "paragraph": text, "expiration": end, "dm": {"ts": "private"}},
+            {"_id": str(ObjectId()), "paragraph": "Different member", "expiration": end}])
+        details = self.ledger.details(self.member, self.now)
+        self.assertEqual(details.suggestion.paragraph, text)
+        self.assertEqual(set(vars(details.suggestion)), {"paragraph", "expiration"})
+        self.assertEqual([title for title, _ in details.sections], ["Kudos received", "Current checkouts"])
+        self.db.slack_users.insert_one({"member_id": self.id, "slack_id": "U123"})
+        self.ledger_db.ledger_participants.insert_one({"_id": key, "opted_in": True, "rank": 0})
+        sheet = self.ledger.details(self.member, self.now)
+        self.assertEqual(sheet.sections[0][0], "Character sheet")
+        self.assertEqual(sheet.suggestion, details.suggestion)
+        self.assertIsNone(self.ledger.details(self.member, end).suggestion)
+        self.ledger_db.ledger_catalog.insert_one({"_id": "control", "paused": True})
+        self.assertIsNone(self.ledger.suggestion(self.member, self.now))
+        with patch.object(self.ledger, "database", side_effect=ServerSelectionTimeoutError("down")):
+            self.assertIsNone(self.ledger.suggestion(self.member, self.now))
+
     def test_private_kudos_only_after_recipient_delivery(self):
         self.assertEqual(self.ledger.details(self.member, self.now).sections[0],
                          ("Kudos received", [("Want to thank a user for their help? Type /kudos in Slack to send a thank you!", "")]))

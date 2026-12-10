@@ -1,5 +1,7 @@
 # Member Statuses
 
+The Ledger uses an unmerged `activeMember` with an unexpired `expirationTime` for checkout suggestions. This includes paid-up membership without a recurring subscription. Generation and the local WelcomePi paragraph do not require game participation. This consumer never changes membership status.
+
 ## Continuous paid membership balance and status writes
 
 `MembershipPaidLifecycle` evaluates the old persisted expiration before every

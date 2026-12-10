@@ -13,7 +13,7 @@ from welcomepi.config import Settings
 from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.inputs import DoorFeed, start_mqtt, subscriptions
-from welcomepi.ledger import Avatar, Details
+from welcomepi.ledger import Avatar, Details, Suggestion
 from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.reader import CardPresence
 from welcomepi.recent import Checkin
@@ -912,6 +912,69 @@ class Controller(unittest.TestCase):
         self.assertNotIn("avatar", self.k.data)
         self.assertEqual(self.k.screen.member.first, "Lee")
         self.assertTrue(self.frames[-1].greeting)
+
+    def test_suggestion_loads_after_complete_local_agenda_and_expires_without_tapping(self):
+        self.preload()
+        self.scan("AA")
+        self.finish("opportunities", [("Sweep", "1 pt")])
+        self.at += 3
+        self.k.tick()
+        self.assertFalse(self.frames[-1].greeting)
+        self.assertFalse(any(n == "agenda_suggestion" for n, _ in self.k.jobs))
+        self.finish("events", [])
+        self.finish("reservations", [])
+        tag = self.k.screen_tag()
+        self.assertNotIn(("agenda_suggestion", tag), self.frames[-1].jobs)
+        self.assertIn(("agenda_suggestion", tag), self.k.jobs)
+        value = Suggestion("Explore a checkout. Ask an approver.", self.k.wall() + timedelta(seconds=5))
+        self.finish("agenda_suggestion", value)
+        self.assertEqual(self.frames[-1].data["agenda_suggestion"], value)
+        self.assertEqual(self.k.screen_tag(), tag)
+        self.assertNotIn("agenda_suggestion", self.k.board_data)
+        self.at += 5
+        self.k.tick()
+        self.assertNotIn("agenda_suggestion", self.frames[-1].data)
+        self.assertNotIn(("agenda_suggestion", tag), self.k.jobs)
+
+    def test_suggestion_waits_for_admin_statistics_and_checkout_queue(self):
+        self.pairs[0][0]["role"] = "admin"
+        self.preload()
+        self.scan("AA")
+        self.finish("checkout_scope", ApprovalScope(tools=frozenset(["lathe"])))
+        self.finish("opportunities", [])
+        self.finish("reservations", [])
+        self.finish("events", [])
+        self.at += 3
+        self.k.tick()
+        tag = self.k.screen_tag()
+        self.assertIn(("request_queue", tag), self.k.jobs)
+        self.finish("request_queue", [("Pat", "Lathe")])
+        self.assertNotIn(("agenda_suggestion", tag), self.k.jobs)
+        self.finish("system_statistics", [("Uptime", "One day")])
+        self.assertIn(("agenda_suggestion", tag), self.k.jobs)
+        self.assertNotIn(("agenda_suggestion", tag), self.frames[-1].jobs)
+
+    def test_suggestion_ignores_door_and_late_answers_from_previous_local_fob(self):
+        self.preload()
+        self.scan("AA", False)
+        self.finish("reservations", [])
+        self.finish("opportunities", [])
+        self.finish("events", [])
+        self.at += 3
+        self.k.tick()
+        self.assertFalse(any(n == "agenda_suggestion" for n, _ in self.k.jobs))
+        self.scan("AA")
+        self.finish("reservations", [])
+        self.finish("opportunities", [])
+        self.finish("events", [])
+        self.at += 3
+        self.k.tick()
+        tag = self.k.screen_tag()
+        self.k.jobs["agenda_suggestion", tag].set_running_or_notify_cancel()
+        self.scan("BB")
+        self.finish("agenda_suggestion", Suggestion("Previous member", self.k.wall()+timedelta(hours=1)), tag=tag)
+        self.assertNotIn("agenda_suggestion", self.k.data)
+        self.assertNotIn("agenda_suggestion", self.k.board_data)
 
     def test_admin_local_queue_waits_for_hdmi_and_late_rows_cannot_follow_grant_changes(self):
         self.pairs[0][0]["role"] = "admin"

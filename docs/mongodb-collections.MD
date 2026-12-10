@@ -1,5 +1,7 @@
 # MongoDB Collections
 
+WelcomePi reads one external Ledger collection, `ledger_checkout_suggestions`, for personalized next steps. The string Rails member ID is its `_id`. Only `paragraph` and a future BSON UTC `expiration` are projected on a local card session. The Ledger owns the collection, its regular expiration index and any Slack DM receipt in the separate Ledger database. Rails does not write it or create its indexes.
+
 ## Staff calendar occurrences
 
 `GoogleEvent` owns the top-level `google_events` collection. Each record represents one
