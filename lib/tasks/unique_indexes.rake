@@ -268,7 +268,7 @@ namespace :data do
 
     # Keep compound uniqueness and repair lookup/outbox indexes with the same
     # release-time entry point as core indexes. MongoDB rejects duplicate data.
-    [FixTicket, FixTicketEvent, FixTicketReveal, ToolGroup].each(&:create_indexes)
+    [FixTicket, FixTicketEvent, FixTicketReveal, ToolGroup, WelcomepiStation].each(&:create_indexes)
 
     # The former key treated every group target as tool_id=null, preventing
     # multiple distinct group volunteer requests. Replace it before clients opt in.

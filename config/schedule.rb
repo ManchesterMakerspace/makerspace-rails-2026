@@ -21,6 +21,7 @@
 
 every 10.minutes do
   runner 'FixTicketDeliveryRecoveryJob.perform_later'
+  runner 'ReservationAttendanceReceipt.retry_pending!'
 end
 
 every 1.minute do

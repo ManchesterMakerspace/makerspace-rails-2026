@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import signal
 import threading
@@ -111,6 +112,7 @@ def load_settings(args: argparse.Namespace) -> Settings:
     for name, env_name in SETTING_ENV.items():
         values[name] = (
             getattr(args, name)
+            or (os.getenv("RESERVATIONS_TIMEFRAME") if name == "window_hours" else None)
             or os.getenv(env_name)
             or file_values.get(name)
             or defaults.get(name)
@@ -123,7 +125,7 @@ def load_settings(args: argparse.Namespace) -> Settings:
     values["refresh_minutes"] = float(values["refresh_minutes"])
     values["window_hours"] = float(values["window_hours"])
     values["mqtt_tls"] = parse_bool(values["mqtt_tls"])
-    if values["refresh_minutes"] <= 0 or values["window_hours"] <= 0:
+    if values["refresh_minutes"] <= 0 or not math.isfinite(values["window_hours"]) or values["window_hours"] <= 0:
         raise ValueError("refresh_minutes and window_hours must be greater than zero")
     ZoneInfo(values["timezone_name"])
     return Settings(**values)
@@ -215,6 +217,10 @@ class ReservationDaemon:
 
     def payload(self, reservation: dict[str, Any]) -> str:
         start, end = reservation["start_at"], reservation["end_at"]
+        def short_time(value):
+            local = value.astimezone(self.local_tz)
+            return f"{local:%b} {local.day}, {local.hour % 12 or 12}:{local:%M %p}"
+
         member = self.names["members"].get(str(reservation.get("member_id")), {})
         shop = self.names["shops"].get(str(reservation.get("shop_id")), {})
         tools = [
@@ -226,10 +232,8 @@ class ReservationDaemon:
             "status": reservation.get("status"),
             "title": reservation.get("title"),
             "start_at": int(start.timestamp()),
-            "start_at_short": start.astimezone(self.local_tz).strftime(
-                "%b %-d, %-I:%M %p"
-            ),
-            "end_at_short": end.astimezone(self.local_tz).strftime("%b %-d, %-I:%M %p"),
+            "start_at_short": short_time(start),
+            "end_at_short": short_time(end),
             "shop": shop.get("name", str(reservation.get("shop_id"))),
             "tools": tools,
             "member": {

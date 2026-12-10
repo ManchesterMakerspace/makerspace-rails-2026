@@ -28,7 +28,7 @@ module EventsCalendar
         reservations = reservations.where(shop_id: shop.id)
         blackouts = blackouts.where(shop_id: shop.id)
       end
-      reservations.includes(:shop).each do |r|
+      ReservationReadCache.rows(reservations).each do |r|
         rows << entry('Reservation', r.title, r.start_at, r.end_at, r.shop&.name)
       end
       blackouts.includes(:shop).each do |b|

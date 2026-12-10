@@ -15,7 +15,7 @@ class Admin::ReservationsController < ApplicationController
     end
     reservations = reservations.where(:end_at.gt => Time.current) if params[:future] == "true"
 
-    render json: reservations.order_by(start_at: :asc),
+    render json: ReservationReadCache.rows(reservations, upcoming_only: params[:future] == 'true'),
       each_serializer: ReservationSerializer,
       adapter: :attributes,
       scope: current_member

@@ -28,7 +28,7 @@ Every YAML key has a same-named kebab-case CLI option. Environment variables are
 
 `MLAB_URI` (required), `MONGO_DATABASE`, `MQTT_HOST` (required), `MQTT_PORT`,
 `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_CLIENT_ID`, `MQTT_TLS`,
-`MQTT_TOPIC_PREFIX`, `REFRESH_MINUTES`, `WINDOW_HOURS`, `TIMEZONE`, and
+`MQTT_TOPIC_PREFIX`, `REFRESH_MINUTES`, `RESERVATIONS_TIMEFRAME` (hours, with `WINDOW_HOURS` as a fallback), `TIMEZONE`, and
 `LOG_LEVEL`.
 
 Topics use the resource's human-readable name without modification:

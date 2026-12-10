@@ -33,6 +33,8 @@ INFORMATION_SCREENS_BY_COLLECTION = {
     "volunteer_credits": ("impact",),
     "volunteer_events": ("impact",),
     "tool_checkouts": ("impact",),
+    "tool_checkout_requests": (),
+    "tool_groups": (),
     "checkout_approvers": (),  # Assignment changes invalidate a local member's approval scope.
     "fix_tickets": ("tasks",),
     "shops": ("tasks", "reservations"),
@@ -144,6 +146,14 @@ class DoorFeed:
                 reason = "duplicate delivery"
             CHECKIN_LOG.warning("MQTT check-in on %s ignored for welcome: %s", topic, reason)
             return ("checkin", record, monotonic, topic, False)
+        if topic == "welcomepi_stations/changed":
+            if retained:
+                return None
+            operation, _, body = payload.decode("utf-8").split(None, 2)
+            if operation != "changed":
+                return None
+            identifier = json_util.loads(body)["document"]["_id"]
+            return ("station_changed", str(identifier))
         if (topic, 2) not in TOPICS:
             return None
         collection, operation = topic.split("/")
@@ -183,7 +193,8 @@ def reason_text(reason, legacy, properties=None):
 
 def subscriptions(settings):
     floorplan = [(topic, 2) for topic in settings.floorplan_topics + settings.snapshot_topics]
-    return list(dict.fromkeys(TOPICS + floorplan))
+    station = [("welcomepi_stations/changed", 2)] if settings.reservation_token else []
+    return list(dict.fromkeys(TOPICS + floorplan + station))
 
 
 def start_mqtt(settings, emit, stats=None):

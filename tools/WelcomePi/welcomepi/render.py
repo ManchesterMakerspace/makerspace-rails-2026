@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 import qrcode
 
 from .impact import Metric
-from .state import EASTERN, HOME, INFORMATION_TITLES
+from .state import EASTERN, HOME, INFORMATION_TITLES, RESERVATION_SCAN_PROMPT, clock_label
 
 
 VARIANT_COUNT = 4
@@ -235,6 +235,29 @@ def palette_for(variant, dimmed):
     return ((DIM_LIGHT, DIM_DARK) if dimmed else (LIGHT, DARK))[variant % 2]
 
 
+def attendance_panel(size, insets, stroke, notice, page):
+    w, h = drawable_size(size, insets)
+    width = max(1, w * 9 // 10)
+    title, rows = notice
+    face = font(body_size(w, h))
+    bold = font(face.size, True)
+    pad, line = face.size, round(face.size * 1.5)
+    available = max(1, width - 2 * pad)
+    headings = wrap(title, bold, available)
+    lines = [part for row in rows for part in wrap(row, face, available)]
+    capacity = max(1, (h - 2 * pad) // line - len(headings))
+    count = max(1, ceil(len(lines) / capacity))
+    chunk = lines[page * capacity:(page + 1) * capacity]
+    height = min(h, 2 * pad + line * (len(headings) + len(chunk)))
+    image = Image.new("RGB", (width, height), DARK.paper)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, width - 1, height - 1), outline="white", width=2)
+    for i, label in enumerate(headings + chunk):
+        draw.text((pad, pad + i * line), label, font=bold if i < len(headings) else face,
+                  anchor="lt", fill="white", stroke_width=stroke)
+    return (image, (insets[0] + (w - width) // 2, insets[1] + (h - height) // 2)), count
+
+
 def lamp_strip(size, screen, variant, dimmed, insets, snapshot):
     """Return an upright strip image and its position in full display coordinates."""
     if not snapshot or (screen.page != "board" and screen.page not in INFORMATION_TITLES):
@@ -265,6 +288,7 @@ def lamp_strip(size, screen, variant, dimmed, insets, snapshot):
 class Canvas:
     def __init__(self, size, *, variant=0, dimmed=False, stroke=0, admin=False):
         self.w, self.h = size
+        self.variant = variant
         self.stroke = stroke
         # Top-right, bottom-left, top-left, bottom-right for the QR or rank icon.
         self.lower_header = variant % 2 == 1
@@ -399,6 +423,8 @@ class Canvas:
                 headline = f"{today:%a, %b} {today.day}"
         elif screen.page in INFORMATION_TITLES:
             kicker, headline = date, INFORMATION_TITLES[screen.page]
+            if screen.page == "reservations":
+                headline = screen.reservation_heading
         else:
             kicker = f"Active member  ·  {date}"
             first = display_name(screen.member.first)
@@ -446,6 +472,75 @@ class Canvas:
         return top, bottom - height - gap, bottom - height
 
     def board(self, screen, today, date, data, page):
+        if "reservation_stripe" not in data:
+            return self.board_content(screen, today, date, data, page)
+        # On the smallest monitors alternate full board and reservation pages.
+        # On larger monitors the stripe has its own space on every board page.
+        rows = data["reservation_stripe"]
+        prompt = data.get("attendance_enabled", True) and any(timing[3] for _, timing in rows)
+        panel_lines = []
+        for row, timing in rows:
+            ongoing, late, ending, _ = timing
+            parts = [("In progress" if ongoing else "Upcoming", self.palette.accent),
+                     (row.status.title(), {"unpaid": "#ff3030", "pending": "#ff901f"}.get(row.status))]
+            def time_label(moment):
+                local = moment.astimezone(EASTERN)
+                prefix = "" if local.date() == today.date() else f"{local:%b} {local.day} "
+                return prefix + clock_label(local)
+            parts += [(time_label(row.start), "#ff2020" if late else None), ("–", None),
+                      (time_label(row.end), "#ff2020" if ending else None)]
+            lines = [[(s, None)] for s in wrap(f"{row.title} · {row.owner} · {row.resources}", self.small, self.width)]
+            spans, used = [], 0
+            for label, color in parts:
+                width = self.small.getlength(label + " ")
+                if spans and used + width > self.width:
+                    lines.append(spans)
+                    spans, used = [], 0
+                spans.append((label, color))
+                used += width
+            lines.append(spans)
+            panel_lines.append(lines)
+        if not rows:
+            empty = "Reservations temporarily unavailable" if data.get("stripe_error") else "No matching reservations"
+            panel_lines = [[[(empty, None)]]]
+        cue = wrap(RESERVATION_SCAN_PROMPT, self.small, self.width) if prompt else []
+        step = self.small.size + max(4, self.stroke * 2 + 2)
+        compact = self.h - self.header_height(True) < 11 * self.line
+        capacity = max(1, min(4, (self.h - self.header_height(True) - self.pad * 2) // step - len(cue) - 2))
+        pages = [lines[i:i + capacity] for lines in panel_lines for i in range(0, len(lines), capacity)]
+        stripe_height = (1 + max(map(len, pages)) + len(cue)) * step + 2 * self.pad
+        if compact:
+            count = self.board_content(screen, today, date, data, page)
+            total = count + len(pages)
+            index = page % total - count
+            if index < 0:
+                return total
+            self.draw.rectangle((0, 0, self.w, self.h), fill=self.palette.paper)
+            bounds, qr = self.header(screen, today, date)
+            qr.avoid(0, bounds[0], self.w, bounds[1])
+            qr.paint()
+            y, _, _ = self.reserve_footer(bounds, self.small.size, 3)
+        else:
+            body = Canvas((self.w, self.h - stripe_height), variant=self.variant, dimmed=self.dimmed, stroke=self.stroke)
+            count = body.board_content(screen, today, date, data, page)
+            offset = stripe_height if self.lower_header else 0
+            self.image.paste(body.image, (0, offset))
+            x, y, side = body.qr_position
+            self.qr_position = (x, y + offset, side)
+            y = self.pad + self.small.size if self.lower_header else body.h
+            index, total = page % len(pages), max(count, len(pages))
+        self.draw.line((self.pad, y, self.w - self.pad, y), fill=self.palette.line)
+        y += 3
+        self.text(self.pad, y, "Reservations", self.small, self.palette.accent)
+        for spans in pages[index] + [[(s, self.palette.accent)] for s in cue]:
+            y += step
+            x = self.pad
+            for label, color in spans:
+                self.text(x, y, label, self.small, color)
+                x += self.small.getlength(label + " ")
+        return total
+
+    def board_content(self, screen, today, date, data, page):
         body_height = self.h - self.header_height(True) - 2 * self.pad - self.small.size
         arrivals = data.get("recent", [])
         columns = max(1, min(5, self.width // (self.small.size * 8)))

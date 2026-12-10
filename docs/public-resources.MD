@@ -104,6 +104,8 @@ existing maximum; existing task edits and event credits remain uncapped. See
 
 ### WelcomePi LAN resources
 
+The public HDMI/LAN board includes a station's configured reservation stripe, with booking title, member's first name and last initial, resources, status and local times. Personal scan confirmations appear only on HDMI. Station-authenticated JSON endpoints are `GET /api/welcomepi/station?hours=8` for grants and scoped stripe rows, `POST /api/welcomepi/reservations/display` for public display rows or a verified fob owner’s list, and the reservation `preview` and `confirm` POST endpoints for attendance. Preview requires a fob UID. Confirmation also requires the short-lived preview token. Managing stations and replacing tokens requires an authenticated admin portal session. [Station access](../tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
+
 The entrance Pi serves these read-only resources directly over HTTP on port 8080.
 Anyone with network access to that port can use them without credentials or parameters.
 

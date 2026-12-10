@@ -1,5 +1,13 @@
 # MongoDB Collections
 
+Rails stores the station name, creation and modification timestamps, authorization revision, SHA-256 digest and shop/physical-tool grants in top-level `welcomepi_stations`. Unique indexes cover the digest and case-insensitive name. An internal attendance guard serializes scan commits with admin mutations. Provision indexes before registering stations (`bundle exec rails runner 'WelcomepiStation.create_indexes'`). The ID-only MQTT notice excludes credentials, grants and guard updates.
+
+The top-level `reservation_cache_revisions` collection contains the current list revision and in-flight writer IDs. Each reservation has an optional `cache_revision`. The first read initializes the revision for existing databases. Legacy documents are loaded on demand. Readers bypass incomplete snapshots. Administrative station events use the existing `audit_logs` collection.
+
+WelcomePi attendance stores optional `checked_in_at`, `checked_out_at`, and `original_end_at` on `reservations`. A released booking uses its effective `end_at` for capacity and retains its original fee snapshot. Existing documents need no backfill.
+
+The top-level `reservation_attendance_receipts` collection belongs to Rails. Its unique scan ID is the document key. The committed result and pending Calendar/Slack targets support idempotent confirmation. Provision its TTL index `{expires_at: 1}` with `expireAfterSeconds: 0` during rollout (`bundle exec rails runner 'ReservationAttendanceReceipt.create_indexes'`). Receipts expire after one day, counted from successful handoff when external work is pending. The kiosk does not access this collection directly.
+
 WelcomePi reads one external Ledger collection, `ledger_checkout_suggestions`, for personalized next steps. The string Rails member ID is its `_id`. Only `paragraph` and a future BSON UTC `expiration` are projected on a local card session. The Ledger owns the collection, its regular expiration index and any Slack DM receipt in the separate Ledger database. Rails does not write it or create its indexes.
 
 ## Staff calendar occurrences

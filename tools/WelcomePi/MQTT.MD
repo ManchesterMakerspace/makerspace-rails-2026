@@ -1,6 +1,6 @@
 # WelcomePi MQTT
 
-WelcomePi subscribes to door arrivals, directory changes and changes to records used by the six information cards. The kiosk and its commissioning tools use a **read-only broker account**. A local PN532 tap controls the display locally. All MQTT publishing for these feeds happens upstream.
+WelcomePi subscribes to door arrivals, directory changes and changes to records used by the six information cards. The kiosk and its commissioning tools use a **read-only broker account**. Reservation check-in and checkout require **zero MQTT publish permissions**. The station sends its two-card confirmation to Rails over HTTPS. Rails writes MongoDB and the existing change-stream publisher publishes the update. Keep the Pi's MongoDB role collection-scoped to `find`. [Station token provisioning and write scope](README.md#reservation-attendance-and-station-permissions)
 
 ## Configure the Pi
 
@@ -116,7 +116,7 @@ A fresh change on one of the following collection topics triggers a read of the 
 | Reservations | `reservations`, `members`, `shops`, `tools` |
 | Impact | `tool_checkouts`, `volunteer_credits`, `volunteer_tasks`, `volunteer_events`, `eventbrite_events`, `members` |
 
-The bridge watches makerauth. A fresh `checkout_approvers` change invalidates the current local visitor's approval scope and triggers a fresh read. Personal pages also refresh every 15 seconds. The impact card reads kudos and group quest totals directly from Ledger on each data refresh. Its one-minute spotlight rotates locally.
+The bridge watches makerauth. A fresh `checkout_approvers` change invalidates the current local visitor's approval scope and triggers a fresh read. An open personal agenda refreshes the affected sections on MQTT changes, including tool checkout requests and tool groups. The stripe also refreshes at its configured fallback interval (30 minutes by default) and on reconnect. A provisioned station refetches its grants over HTTPS for its own ID on `welcomepi_stations/changed`. The broker receives only the station ID. The impact card reads kudos and group quest totals directly from Ledger on each data refresh. Its one-minute spotlight rotates locally.
 
 Messages start with an operation and its Unix publication time in seconds, followed by the document body. Change-stream messages use a `{"document": …}` envelope and the operation from the topic. Door activity also accepts a bare check-in document. The kiosk uses both the publication time and the check-in time to decide whether to wake the display. Both must be less than two minutes old and at most ten seconds ahead of the Pi. Retained check-ins do not trigger a greeting. Retained or incomplete directory updates trigger a directory refresh from MongoDB. [Message handling](welcomepi/inputs.py) · [Check-in parser](welcomepi/checkin_payload.py)
 
@@ -144,7 +144,7 @@ The following shell snippet prints a Mosquitto ACL fragment for the subscription
 collection_grants() {
     for collection in members cards checkins eventbrite_events invoice_options \
                       volunteer_tasks fix_tickets shops tools reservations \
-                      tool_checkouts checkout_approvers volunteer_credits volunteer_events
+                      tool_checkouts tool_checkout_requests tool_groups checkout_approvers volunteer_credits volunteer_events
     do
         for operation in insert update replace delete
         do
@@ -156,8 +156,10 @@ collection_grants() {
 printf '%s\n' 'user welcomepi' 'topic read activity/checkins/#'
 printf '%s\n' 'topic read floorplan/#' 'topic read /floorplan/#'
 collection_grants read
+printf '%s\n' 'topic read welcomepi_stations/changed'
 printf '\n%s\n' 'user changestream2mqtt'
 collection_grants write
+printf '%s\n' 'topic write welcomepi_stations/changed'
 printf '%s\n' '' 'user door-reader-01' \
     'topic write activity/checkins/reader-01' \
     'topic write activity/checkins/activeMember/reader-01'

@@ -24,13 +24,14 @@ RSpec.describe Service::ReservationSlackCanvas do
   end
 
   [1, 25].each do |count|
-    it "batches member and resource reads for #{count} canvas rows" do
-      date = Date.new(2026, 9, 15)
+    it "batches member and resource reads for #{count} historical canvas rows" do
+      date = zone.today - 1.day
+      start_at = zone.local(date.year, date.month, date.day, 10)
       resources = Array.new(count) { |index| Tool.new(shop: shop, name: "Tool #{index}") }
       Tool.collection.insert_many(resources.map(&:attributes))
       reservations = resources.each_with_index.map do |resource, index|
         Reservation.new(member: member, shop: shop, reservation_scope: 'tools', tool_ids: [resource.id.to_s],
-          title: "Booking #{index}", start_at: zone.local(2026, 9, 15, 10), end_at: zone.local(2026, 9, 15, 11))
+          title: "Booking #{index}", start_at: start_at, end_at: start_at + 1.hour)
       end
       Reservation.collection.insert_many(reservations.map(&:attributes))
 

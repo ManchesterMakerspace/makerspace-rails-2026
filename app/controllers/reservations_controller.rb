@@ -14,7 +14,7 @@ class ReservationsController < ApplicationController
     end
     reservations = reservations.where(:end_at.gt => parse_time(params[:start_at])) if params[:start_at].present?
     reservations = reservations.where(:start_at.lt => parse_time(params[:end_at])) if params[:end_at].present?
-    render json: reservations.order_by(start_at: :asc),
+    render json: ReservationReadCache.rows(reservations),
       each_serializer: ReservationSerializer,
       adapter: :attributes,
       scope: current_member
@@ -44,7 +44,7 @@ class ReservationsController < ApplicationController
     reservations = Reservation.blocking.where(:start_at.lt => day_end, :end_at.gt => day_start)
     reservations = reservations.where(shop_id: params[:shop_id]) if params[:shop_id].present?
 
-    render json: reservations.order_by(start_at: :asc),
+    render json: ReservationReadCache.rows(reservations),
       each_serializer: ReservationSerializer,
       adapter: :attributes,
       scope: current_member

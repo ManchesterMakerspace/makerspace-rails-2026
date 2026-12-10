@@ -104,6 +104,10 @@ Coverage includes query-count bounds, pending/expired/board eligibility, invalid
 selections, historical and legacy fees, and checkout revocation/price changes
 between preview and lock acquisition.
 
+## Station and reservation reads
+
+Rails uses a durable MongoDB list revision to select the Redis index of unexpired bookings. Warm reads batch matching records by ID and record revision. Cached bookings expire at their effective end times. History comes from MongoDB. Slack requests for a date window that has already ended use one projected reservation query. Slack, calendar and portal readers apply their own filters and serializers. Final authorization, payments and booking writes revalidate against MongoDB. Readers bypass pending generations. Station records use the configured cache default (one hour) after the indexed credential and revision check. [Operator guide](../tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
+
 ## Remaining work
 
 The shared evaluator still reads reservation session history per resource.
@@ -118,9 +122,9 @@ member IDs; link filters use correlated organization/order existence joins.
 Shared event names, start and end times, timezones, ticket names and public signup choices use a
 five-minute display cache with generation-fenced publication and MongoDB fallback.
 Signup choices also expire at Eastern midnight; mutation validation/member links
-remain live. Announcements use projected live reads scoped by channel bindings,
-and canvas rendering batches names/tools. Full snapshots, availability, payment
-reconciliation and delivery state are not cached.
+remain live. Announcements read reservations through the shared cache and scope them
+by channel bindings. Canvas rendering batches names and tools. Availability, payment
+reconciliation and delivery state are read directly.
 
 Run explicitly against disposable MongoDB/Redis using the normal test safety
 hooks (DatabaseCleaner deletes the selected test database's records):

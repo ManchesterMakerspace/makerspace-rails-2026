@@ -18,7 +18,7 @@ class ReservationAgendasController < ApplicationController
         { reservation_scope: "tools", tool_ids: @tool.id.to_s }
       )
     end
-    reservations = reservations.order_by(start_at: :asc).to_a
+    reservations = ReservationReadCache.rows(reservations, now: now, upcoming_only: true)
     @agenda_tools = Tool.where(
       shop_id: @shop.id,
       reservable: true,

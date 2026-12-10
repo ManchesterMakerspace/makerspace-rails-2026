@@ -13,6 +13,7 @@ from urllib.response import addinfourl
 from PIL import Image, ImageChops, ImageColor, ImageDraw
 
 from welcomepi.config import Settings
+from welcomepi.data import StripeReservation
 from welcomepi.display import Display, Output, orientation, scanout
 from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.ledger import Avatar, Details, Suggestion, PrivateFileRedirect, fetch_avatar
@@ -22,6 +23,28 @@ from welcomepi.state import HOME, INFORMATION_TITLES, Identity, Screen, UTC
 
 class Layout(unittest.TestCase):
     now = datetime(2026, 11, 23, 3, tzinfo=UTC)
+
+    def test_reservation_stripe_colors_both_times_and_each_status(self):
+        from dataclasses import replace
+        row = StripeReservation("Project", "Mara K.", "Wood · Lathe", "unpaid", self.now,
+                                self.now + timedelta(minutes=30), False)
+        self.assertEqual(row.timing(self.now), (True, False, False, True))
+        later = self.now + timedelta(milliseconds=1)
+        self.assertEqual(row.timing(later), (True, True, True, True))
+        self.assertEqual(replace(row, checked_in=True).timing(later), (True, False, True, True))
+        self.assertFalse(any(row.timing(row.end)))
+        for width, height in ((320, 240), (800, 480), (480, 800), (1920, 1080)):
+            for status, color in (("unpaid", "#ff3030"), ("pending", "#ff901f")):
+                booking = replace(row, status=status)
+                data = {"reservation_stripe": [(booking, booking.timing(later))]}
+                with patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as labels:
+                    _, count = render((width, height), Screen(0), later, data)
+                    for page in range(1, count):
+                        render((width, height), Screen(0), later, data, page)
+                    colored = [(c.args[3], c.args[5]) for c in labels.call_args_list if len(c.args) > 5]
+                    self.assertIn(("10:00 PM", "#ff2020"), colored)
+                    self.assertIn(("10:30 PM", "#ff2020"), colored)
+                    self.assertIn((status.title(), color), colored)
 
     def test_scan_reminder_coverage_and_random_positions_stay_in_upright_insets(self):
         insets = (17, 23, 31, 11)

@@ -145,15 +145,15 @@ class Reads(TestCase):
             self.db.reservations.insert_one({"member_id": member or self.id, "status": status,
                 "shop_id": shop, "tool_ids": [str(tool)], "start_at": self.now + timedelta(hours=start),
                 "end_at": self.now + timedelta(hours=end)})
-        for args in [(-1, 0, "approved"), (-1, 1, "pending"), (1, 3, "unpaid"), (11, 14, "approved"),
-                     (12, 15, "approved"), (2, 3, "denied"), (2, 3, "cancelled"), (2, 3, "approved", ObjectId())]:
+        for args in [(-1, 0, "approved"), (-1, 1, "pending"), (1, 3, "unpaid"), (7, 10, "approved"),
+                     (8, 15, "approved"), (2, 3, "denied"), (2, 3, "cancelled"), (2, 3, "approved", ObjectId())]:
             book(*args)
         rows = self.source.reservations(self.member, self.now)
         self.assertEqual(len(rows), 3)
         self.assertEqual(rows[0][0], "Wood · Lathe")
         self.assertIn("Pending", rows[0][1])
         self.assertIn("Mon 1:00 AM · Unpaid", rows[1][1])
-        self.assertIn("Mon 9:00 AM", rows[2][1])
+        self.assertIn("Mon 5:00 AM", rows[2][1])
 
     def test_personal_checkout_columns_sort_each_shop_and_include_own_open_groups(self):
         art, wood = ObjectId(), ObjectId()
@@ -354,6 +354,23 @@ class Reads(TestCase):
         self.assertIn("Unpaid", rows[1][1])
         self.assertNotIn("In progress", rows[1][1])
         self.assertIn("Approved", rows[2][1])
+
+    def test_scoped_reservations_match_shop_or_tool_and_sort_first(self):
+        wood, metal, art = [self.db.shops.insert_one({"name": n}).inserted_id for n in ("Wood", "Metal", "Art")]
+        saw = self.db.tools.insert_one({"name": "Saw", "shop_id": wood}).inserted_id
+        self.source.hours, self.source.tool_names, self.source.shop_names = 2, ("saw",), ("metal",)
+        for title, shop, tools, minutes in [("Unrelated", art, [], -90), ("Whole wood", wood, [], -60),
+                                            ("Metal booking", metal, [], 5), ("Saw booking", wood, [str(saw)], 30),
+                                            ("Beyond", metal, [], 125)]:
+            self.db.reservations.insert_one({"title": title, "shop_id": shop, "tool_ids": tools,
+                "member_id": self.id, "reservation_scope": "tools" if tools else "shop", "status": "approved",
+                "start_at": self.now + timedelta(minutes=minutes), "end_at": self.now + timedelta(hours=3)})
+        self.assertEqual([row.title for row in self.source.reservation_stripe(self.now)],
+                         ["Whole wood", "Metal booking", "Saw booking", "Beyond"])
+        self.assertEqual([title for title, _ in self.source.reservation_details(self.now)],
+                         ["Whole wood", "Metal booking", "Saw booking", "Unrelated"])
+        self.assertEqual([label for label, _ in self.source.reservations(self.member, self.now)],
+                         ["Wood", "Metal", "Wood · Saw", "Art"])
 
     def test_checkin_card_keeps_each_visit_in_last_24_elapsed_hours_across_dst(self):
         end = datetime(2026, 11, 1, 7, 5, tzinfo=UTC)

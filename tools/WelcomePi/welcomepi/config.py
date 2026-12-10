@@ -11,6 +11,11 @@ from .occupancy import DEFAULT_SVG
 
 
 HDMI_CONNECTORS = {"auto": None, "0": "HDMI-A-1", "1": "HDMI-A-2"}
+DEFAULT_RESERVATION_HOURS = 8
+
+
+def reservation_names(value):
+    return tuple(dict.fromkeys(name.strip().lower() for name in value.split(",") if name.strip()))
 
 
 def hdmi_connector(port):
@@ -108,6 +113,15 @@ class Settings:
     scan_nfc_reminder_coverage_percent: float = 20
     mqtt_insecure_value: str | None = field(default=None, repr=False)
     snapshot_insecure_value: str | None = field(default=None, repr=False)
+    reservation_hours: float = DEFAULT_RESERVATION_HOURS
+    stripe_refresh_minutes: int = 30
+    reservation_tools: tuple = ()
+    reservation_shops: tuple = ()
+    reservation_token: str = field(default="", repr=False)
+
+    @property
+    def reservation_scope(self):
+        return bool(self.reservation_tools or self.reservation_shops)
 
     @property
     def mqtt_insecure(self):
@@ -191,6 +205,9 @@ class Settings:
         if not 10 <= coverage <= 100:
             raise ValueError("SCAN_NFC_REMINDER_COVERAGE_PERCENT must be between 10 and 100")
         artwork = env.get("FLOORPLAN_SVG_PATH") or DEFAULT_SVG.name
+        hours = float(env.get("RESERVATIONS_TIMEFRAME", DEFAULT_RESERVATION_HOURS))
+        if not math.isfinite(hours) or hours <= 0:
+            raise ValueError("RESERVATIONS_TIMEFRAME must be a positive number of hours")
         artwork_path = DEFAULT_SVG.parent / artwork if os.path.basename(artwork) == artwork else Path(artwork)
         return cls(required("MLAB_URI"), required("LEDGER_URI"), required("MQTT_HOST"),
                    int(env.get("MQTT_PORT", "8883" if tls == "true" else "1883")), tls == "true",
@@ -207,6 +224,10 @@ class Settings:
                    scan_nfc_reminder_coverage_percent=coverage,
                    mqtt_insecure_value=env.get("MQTT_INSECURE"), snapshot_insecure_value=env.get("SNAPSHOT_INSECURE"),
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
+                   reservation_hours=hours, reservation_tools=reservation_names(env.get("RESERVATIONS_TOOLS", "")),
+                   reservation_shops=reservation_names(env.get("RESERVATIONS_SHOPS", "")),
+                   reservation_token=env.get("WELCOMEPI_RAILS_TOKEN", "").strip(),
+                   stripe_refresh_minutes=positive_interval(env, "RESERVATIONS_STRIPE_REFRESH_MINUTES", 30, "minutes"),
                    opportunity_min_points=minimum, idle_display=idle_display,
                    floorplan_topics=floorplan_filters(env.get("FLOORPLAN_TOPICS", "floorplan/#")),
                    snapshot_topics=floorplan_filters(env.get("SNAPSHOT_TOPIC", ""), "SNAPSHOT_TOPIC"),

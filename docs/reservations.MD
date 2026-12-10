@@ -1,5 +1,11 @@
 # Shop and Tool Reservations
 
+## Confirming attendance at a WelcomePi
+
+Admins manage stations and their shop and tool grants under **Member Portal Settings → WelcomePi Stations**. The stripe refreshes on MQTT changes and every 30 minutes by default. The personal agenda refreshes affected sections on change. A configured station reads the member fob and the **Reservations** information card within 30 seconds, in either order. The station can check in the member's approved, paid-up reservations from 30 minutes before the booked start until just before the end. Fee-free bookings qualify. Another member's current pending, unpaid or approved booking blocks a check-in for overlapping tools or a whole shop. Independent tools can proceed together.
+
+Early check-in records arrival without moving the booked start. From the start onward, a new pair of scans checks out the member's ongoing checked-in reservations in scope, including all tools in each multi-tool booking. Checkout takes priority over checking in another booking. It frees capacity immediately, preserves the booked charge and refreshes Calendar and Slack. At the exact start, checkout cancels the unused slot and records departure. The HDMI confirmation lists the resource and booked end on arrival or actual end on departure. [Station permissions and setup](../tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
+
 ## Group selection
 
 Reservation inputs accept `tool_group_ids` alongside `tool_ids`. The service
@@ -554,8 +560,8 @@ names/tool lookups. Destination discovery omits names; per-channel refreshes
 limit reservation reads to current/retained shop bindings, keeping uncertain
 bindings for safe routing. Blackout rules are filtered by shop/date before Ruby
 expands overnight intervals and DST. Current routing, availability and bookings
-are re-read under the channel lease and after canvas work. These reservation
-reads, fee reconciliation and delivery receipts are not cached in Redis. See
+are re-read under the channel lease and after canvas work. Reservation reads use
+the revision-checked Redis cache. Fee reconciliation and delivery receipts use MongoDB. See
 [read performance](reservation-performance.MD) for the repeatable benchmark.
 
 Before creating today's first post in a channel, the service looks up yesterday's

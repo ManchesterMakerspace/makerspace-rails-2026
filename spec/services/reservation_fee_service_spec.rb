@@ -228,8 +228,13 @@ RSpec.describe ReservationFeeService do
   end
 
   it "cleans up a persisted invoice when its creation notification raises, allowing a retry" do
-    allow_any_instance_of(Invoice).to receive(:send_rental_email).and_raise("notification unavailable")
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+    allow_any_instance_of(Invoice).to receive(:send_rental_email) do
+      expect(ReservationReadCache.rows(Reservation.all).size).to eq(1)
+      raise "notification unavailable"
+    end
     expect { book }.to raise_error("notification unavailable")
+    expect(ReservationReadCache.rows(Reservation.all)).to be_empty
     expect(Reservation.count).to eq(0)
     expect(Invoice.count).to eq(0)
     allow_any_instance_of(Invoice).to receive(:send_rental_email).and_call_original

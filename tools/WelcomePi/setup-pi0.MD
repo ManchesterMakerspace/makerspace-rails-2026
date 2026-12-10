@@ -142,6 +142,8 @@ public board. [LAN viewer and statistics](README.md#view-the-board-and-daemon-st
 
 Use a fob with one active card record linked to an unmerged **activeMember** whose `expirationTime` is in the future. Start each test on the **generic board** so a same-member arrival is visibly a first welcome.
 
+For a station that also checks members into reservations, provision its Rails credential and configure the tool or shop names before testing the two-card flow. [Reservation attendance and station permissions](README.md#reservation-attendance-and-station-permissions)
+
 1. **Local PN532.** Starting at the generic board, present the fob to the kiosk reader. Look for a large welcome with the member's first name. Confirm that “Member through” and the actual expiration date appear below the name. Even with cached data, the welcome should stay large for at least three seconds before the agenda opens. Check the active status and today's date. Hold the fob still briefly. The agenda should stay visible. Remove it. This local tap controls only the display. Look for **Welcome frame submitted in … ms** in the selected log. The warm-cache target is 500 ms from recognition to frame submission. The time for a sleeping monitor to light up is a separate measurement.
 2. **Return to the generic board.** Allow two minutes without eligible arrivals. To clear it sooner with a test member's consent, lift and present the same fob to advance through the screens indicated by **Tap Again**. The last screen can include private kudos. One more tap clears it.
 3. **Real door check-in via MQTT.** In the second SSH session run the following. Wait for **Listening** before presenting the fob at the **door reader**. Leave the kiosk reader untouched.
