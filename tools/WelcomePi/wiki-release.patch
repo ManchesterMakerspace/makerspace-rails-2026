@@ -1,6 +1,6 @@
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..90f9c4e
+index 0000000..968f580
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
 @@ -0,0 +1,79 @@
@@ -20,7 +20,7 @@ index 0000000..90f9c4e
 +
 +In **Member Portal Settings → WelcomePi Stations**, choose **Add station**, enter a name, and supply a 64-character hexadecimal token or select **Generate**. Copy it before saving. Install it as `WELCOMEPI_RAILS_TOKEN` in the Pi's private environment file and restart the kiosk service. In **Edit station**, select a shop and grant the entire shop or individual tools. Remove individual grants there. **Replace token** immediately revokes the prior token. **Delete station** requires confirmation and permanently removes access. Each change appears in the settings audit log.
 +
-+The reservation stripe refreshes on MQTT notifications and every 30 minutes by default. Adjust `RESERVATIONS_STRIPE_REFRESH_MINUTES` for the fallback interval and `RESERVATIONS_TIMEFRAME` for the lookahead in hours. A personal agenda refreshes the affected sections on change. During a Rails outage the kiosk shows the last successful scope, or its configured local shop and tool lists if a scope has never been fetched. Attendance resumes after authentication succeeds. The Pi needs read access to the ID-only station change topic. [Setup and permissions](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
++The reservation stripe refreshes on MQTT notifications and every 30 minutes by default. Adjust `RESERVATIONS_STRIPE_REFRESH_MINUTES` for the fallback interval and `RESERVATIONS_TIMEFRAME` for the lookahead in hours. A personal agenda refreshes the affected sections on change. During a Rails outage the kiosk shows the last successful scope, or its configured local shop and tool lists if a scope has never been fetched. Attendance resumes after authentication succeeds. The Pi accepts ID-only station notices and the original bridge’s station mutation topics. Grant broker read access for the installed bridge. [Setup and permissions](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
 +
 +## Open the board from another display
 +

@@ -174,6 +174,38 @@ class Inputs(unittest.TestCase):
         delete = f'delete {epoch} {{"document": {json_util.dumps({"_id": member["_id"]})} }}'.encode()
         self.assertEqual(feed.message("members/delete", delete, False, NOW, 9)[3], {"_id": member["_id"]})
 
+    def test_station_bridge_formats_only_emit_invalidation_metadata(self):
+        settings = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"})
+        operations = ("changed", "insert", "update", "replace", "delete")
+        topics = [(f"welcomepi_stations/{op}", 2) for op in operations]
+        self.assertTrue(set(topics).isdisjoint(subscriptions(settings)))
+        settings = replace(settings, reservation_token="unit-test", floorplan_topics=("#",), snapshot_topics=("#",))
+        self.assertTrue(set(topics).issubset(subscriptions(settings)))
+        emit, stats = Mock(), Mock()
+        with patch("welcomepi.inputs.mqtt.Client") as factory:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(settings, emit, stats)
+        station_id = ObjectId()
+        for op in operations:
+            doc = {"_id": station_id}
+            if op in ("insert", "update", "replace"):
+                doc.update(revision=4, token_digest="private", grants=["private"])
+            message = SimpleNamespace(topic=f"welcomepi_stations/{op}", retain=False,
+                                      payload=f'{op} 1 {json_util.dumps({"document": doc})}'.encode())
+            client.on_message(client, None, message)
+            args = (4,) if op == "update" else ()
+            emit.assert_called_once_with("station_changed", str(station_id), *args)
+            emit.reset_mock()
+            message.retain = True
+            client.on_message(client, None, message)
+            emit.assert_not_called()
+        for payload in (b'update 1 {"document":null}', b'update 1 {"document":{"name":"private"}}',
+                        b'insert 1 {"document":{"_id":"other"}}'):
+            client.on_message(client, None, SimpleNamespace(topic="welcomepi_stations/update",
+                                                            retain=False, payload=payload))
+        emit.assert_not_called()
+        stats.unparsed.assert_not_called()
+
     def test_subscribe_ack_before_trusting_cache_and_malformed_event(self):
         settings = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"})
         emit = Mock()
@@ -354,6 +386,20 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertTrue(any(n == "events" for n, _ in self.k.jobs))
         self.assertFalse(any(n == "reservations" for n, _ in self.k.jobs))
+
+    def test_station_notices_refresh_matching_station_and_preserve_scan_on_guard_update(self):
+        self.k.station = SimpleNamespace(online=True, metadata={"id": "mine", "revision": 3})
+        self.k.set_attendance_enabled(True)
+        self.k.stripe_due = 100
+        self.k.handle(("station_changed", "other", 4))
+        self.k.handle(("station_changed", "mine", 3))
+        self.assertEqual(self.k.stripe_due, 100)
+        self.assertTrue(self.k.attendance.online)
+        for notice in (("station_changed", "mine", 4), ("station_changed", "mine")):
+            self.k.stripe_due = 100
+            self.k.handle(notice)
+            self.assertEqual(self.k.stripe_due, 0)
+            self.assertFalse(self.k.attendance.online)
 
     def test_reservation_confirmation_in_either_physical_scan_order(self):
         self.preload()

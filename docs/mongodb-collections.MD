@@ -1,6 +1,6 @@
 # MongoDB Collections
 
-Rails stores the station name, creation and modification timestamps, authorization revision, SHA-256 digest and shop/physical-tool grants in top-level `welcomepi_stations`. Unique indexes cover the digest and case-insensitive name. An internal attendance guard serializes scan commits with admin mutations. Provision indexes before registering stations (`bundle exec rails runner 'WelcomepiStation.create_indexes'`). The ID-only MQTT notice excludes credentials, grants and guard updates.
+Rails stores the station name, creation and modification timestamps, authorization revision, SHA-256 digest and shop/physical-tool grants in top-level `welcomepi_stations`. Unique indexes cover the digest and case-insensitive name. An internal attendance guard serializes scan commits with admin mutations. Provision indexes before registering stations (`bundle exec rails runner 'WelcomepiStation.create_indexes'`). The patched bridge publishes an ID-only MQTT notice and suppresses guard updates. WelcomePi also accepts the original bridge’s full-document mutation notices and reads the authoritative configuration from Rails.
 
 The top-level `reservation_cache_revisions` collection contains the current list revision and in-flight writer IDs. Each reservation has an optional `cache_revision`. The first read initializes the revision for existing databases. Legacy documents are loaded on demand. Readers bypass incomplete snapshots. Administrative station events use the existing `audit_logs` collection.
 

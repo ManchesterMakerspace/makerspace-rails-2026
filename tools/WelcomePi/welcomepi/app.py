@@ -681,6 +681,9 @@ class Kiosk:
             self.change(*args)
         elif kind == "station_changed":
             if self.station and (not self.station.metadata or args[0] == self.station.metadata["id"]):
+                if (len(args) == 2 and self.station.online and self.station.metadata
+                        and args[1] == self.station.metadata["revision"]):
+                    return
                 self.clear_attendance()
                 self.set_attendance_enabled(False)
                 self.stripe_revision += 1

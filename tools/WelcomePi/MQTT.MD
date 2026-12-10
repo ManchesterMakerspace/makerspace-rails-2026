@@ -116,7 +116,7 @@ A fresh change on one of the following collection topics triggers a read of the 
 | Reservations | `reservations`, `members`, `shops`, `tools` |
 | Impact | `tool_checkouts`, `volunteer_credits`, `volunteer_tasks`, `volunteer_events`, `eventbrite_events`, `members` |
 
-The bridge watches makerauth. A fresh `checkout_approvers` change invalidates the current local visitor's approval scope and triggers a fresh read. An open personal agenda refreshes the affected sections on MQTT changes, including tool checkout requests and tool groups. The stripe also refreshes at its configured fallback interval (30 minutes by default) and on reconnect. A provisioned station refetches its grants over HTTPS for its own ID on `welcomepi_stations/changed`. The broker receives only the station ID. The impact card reads kudos and group quest totals directly from Ledger on each data refresh. Its one-minute spotlight rotates locally.
+The bridge watches makerauth. A fresh `checkout_approvers` change invalidates the current local visitor's approval scope and triggers a fresh read. An open personal agenda refreshes the affected sections on MQTT changes, including tool checkout requests and tool groups. The stripe also refreshes at its configured fallback interval (30 minutes by default) and on reconnect. A provisioned station refetches its grants over HTTPS when its ID appears on `welcomepi_stations/changed` or the legacy `insert`, `update`, `replace`, and `delete` topics under `welcomepi_stations/`. The patched bridge publishes only the ID. A legacy bridge publishes full station documents, including the digest and grants, on the broker. The kiosk discards those fields and ignores legacy updates that repeat its current online revision. The impact card reads kudos and group quest totals directly from Ledger on each data refresh. Its one-minute spotlight rotates locally.
 
 Messages start with an operation and its Unix publication time in seconds, followed by the document body. Change-stream messages use a `{"document": …}` envelope and the operation from the topic. Door activity also accepts a bare check-in document. The kiosk uses both the publication time and the check-in time to decide whether to wake the display. Both must be less than two minutes old and at most ten seconds ahead of the Pi. Retained check-ins do not trigger a greeting. Retained or incomplete directory updates trigger a directory refresh from MongoDB. [Message handling](welcomepi/inputs.py) · [Check-in parser](welcomepi/checkin_payload.py)
 
@@ -142,7 +142,7 @@ The following shell snippet prints a Mosquitto ACL fragment for the subscription
 
 ```sh
 collection_grants() {
-    for collection in members cards checkins eventbrite_events invoice_options \
+    for collection in welcomepi_stations members cards checkins eventbrite_events invoice_options \
                       volunteer_tasks fix_tickets shops tools reservations \
                       tool_checkouts tool_checkout_requests tool_groups checkout_approvers volunteer_credits volunteer_events
     do
