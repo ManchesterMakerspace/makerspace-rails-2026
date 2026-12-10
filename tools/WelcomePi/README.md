@@ -98,6 +98,7 @@ Set values in `/etc/welcomepi.env`. Restart the service after edits.
 
 | Variable | Use |
 | --- | --- |
+| `RAILS_URI` | HTTPS base URL for all WelcomePi requests to Rails. Defaults to `https://members.manchestermakerspace.org` when unset or blank. An explicit port or deployment path is supported. |
 | `MLAB_URI`, `LEDGER_URI` | Required. Read-only MongoDB URIs including the Rails source and Ledger database names respectively. Use the source database watched by ChangeStream2MQTT, normally `makerauth`. |
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS` | Host required. TLS defaults to `true` with port 8883. Explicit `false` defaults to 1883. |
 | `MQTT_CAFILE` | Optional PEM CA bundle for verifying the broker. Leave unset to use the OS trust store. [MQTT configuration](MQTT.MD#configure-the-pi) |
@@ -129,7 +130,7 @@ Grant MongoDB **find** access on these collections only. Aggregations use the sa
 | Rails | `members`, `cards`, `checkins`, `reservations`, `shops`, `tools`, `tool_checkouts`, `tool_checkout_requests`, `tool_groups`, `checkout_approvers`, `volunteer_tasks`, `volunteer_events`, `volunteer_credits`, `fix_tickets`, `eventbrite_events`, `slack_users` |
 | Ledger | `ledger_participants`, `ledger_catalog`, `ledger_awards`, `ledger_evidence`, `ledger_avatars`, `ledger_checkout_suggestions` |
 
-For the Eventbrite and rates cards, allow outbound HTTPS from the Pi to `members.manchestermakerspace.org` on port 443. The kiosk reads the public event and signup feeds without credentials. [Eventbrite feed](https://members.manchestermakerspace.org/eventbrite/events.json) · [Membership options feed](https://members.manchestermakerspace.org/api/invoice_options/signup)
+For the Eventbrite and rates cards, allow outbound HTTPS from the Pi to the host and port in `RAILS_URI` (default `members.manchestermakerspace.org:443`). The kiosk reads the public event and signup feeds without credentials. [Eventbrite feed](https://members.manchestermakerspace.org/eventbrite/events.json) · [Membership options feed](https://members.manchestermakerspace.org/api/invoice_options/signup)
 
 Grant the kiosk subscribe-only access to the door activity, directory and information-card topics in the MQTT guide. Grant the corresponding write access to the trusted door and change-stream publishers. With the original door and directory grants, the kiosk can still refresh each information card on its configured timer. For changes to trigger an earlier read, the broker must deliver the relevant collection topics. ChangeStream2MQTT sends **full member documents**, including sensitive fields. WelcomePi projects identity fields before queuing a directory event and keeps the directory, recent arrivals, agenda, kudos, and private image bytes in RAM. [Topics and broker ACL](MQTT.MD#what-crosses-the-broker)
 
@@ -226,7 +227,7 @@ The public HDMI and LAN stripe shows the booking title, member's first name and 
 
 | Principal | Grant needed for reservation attendance |
 | --- | --- |
-| WelcomePi on the portal | Verified HTTPS to `members.manchestermakerspace.org:443`. The Pi reads grants and stripe rows at `GET /api/welcomepi/station`, and uses the reservation display and preview endpoints. Only `POST /api/welcomepi/reservations/confirm` writes attendance. |
+| WelcomePi on the portal | Verified HTTPS to the portal configured by `RAILS_URI`. The Pi reads grants and stripe rows at `GET /api/welcomepi/station`, and uses the reservation display and preview endpoints. Only `POST /api/welcomepi/reservations/confirm` writes attendance. |
 | WelcomePi on MongoDB and Redis | Retain the existing collection-scoped MongoDB `find` grants. Rails owns the Redis cache, credentials, audit events and booking writes. |
 | WelcomePi on MQTT | Subscribe to the station change topics and the reservation, catalog, checkout and membership changes in the broker guide. WelcomePi accepts both ID-only and full-document station notices. The bridge publishes notifications. [Broker ACLs](MQTT.MD) |
 

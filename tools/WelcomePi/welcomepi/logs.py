@@ -62,7 +62,7 @@ class KioskFormatter(logging.Formatter):
         prefix = "%(asctime)s " + socket.gethostname() + " " if settings.syslog_server else ""
         super().__init__(prefix + "welcomepi[%(process)d]: %(levelname)s %(message)s", "%b %d %H:%M:%S")
         secrets = {settings.mqtt_password, settings.slack_token}
-        for uri in (settings.rails_uri, settings.ledger_uri):
+        for uri in (settings.mlab_uri, settings.ledger_uri):
             authority = uri.partition("://")[2].split("/", 1)[0]
             credentials, _, _ = authority.rpartition("@")
             password = credentials.partition(":")[2]

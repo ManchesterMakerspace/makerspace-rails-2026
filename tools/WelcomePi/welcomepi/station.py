@@ -11,14 +11,15 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
-from .portal import MAX_RESPONSE, PORTAL, NoRedirect
+from .config import DEFAULT_RAILS_URI
+from .portal import MAX_RESPONSE, NoRedirect
 
 LOG = logging.getLogger(__name__)
 EMPTY = {"shops": [], "tools": {}}
 
 
-def request(token, path, data=None):
-    req = Request(PORTAL + path, data=None if data is None else json.dumps(data).encode(),
+def request(token, url, data=None):
+    req = Request(url, data=None if data is None else json.dumps(data).encode(),
                   headers={"Accept": "application/json", "Content-Type": "application/json",
                            "Cache-Control": "no-store", "Authorization": "Bearer " + token})
     with build_opener(NoRedirect()).open(req, timeout=5) as response:
@@ -62,12 +63,15 @@ class Snapshot:
 
 
 class StationConnection:
-    def __init__(self, token, directory=None):
+    def __init__(self, token, directory=None, *, rails_uri=DEFAULT_RAILS_URI):
+        self.rails_uri = rails_uri
         self.token = token
         self.online = False
         self.metadata = None
         folder = directory or os.environ.get("STATE_DIRECTORY", "/var/lib/welcomepi")
-        self.path = Path(folder) / ("scope-" + sha256(token.encode()).hexdigest() + ".json")
+        # Preserve the deployed default portal cache across upgrades.
+        identity = token if rails_uri == DEFAULT_RAILS_URI else rails_uri + "\0" + token
+        self.path = Path(folder) / ("scope-" + sha256(identity.encode()).hexdigest() + ".json")
         try:
             value = json.loads(self.path.read_text("utf-8"))
             scope(value["scope"])
@@ -77,7 +81,7 @@ class StationConnection:
 
     def fetch(self, hours):
         try:
-            data = request(self.token, "/api/welcomepi/station?" + urlencode({"hours": hours}))
+            data = request(self.token, self.rails_uri + "/api/welcomepi/station?" + urlencode({"hours": hours}))
         except HTTPError as error:
             if error.code in (401, 403):
                 return Snapshot("", 0, EMPTY, [])
@@ -101,4 +105,4 @@ class StationConnection:
         body = {"hours": hours}
         if member:
             body["cardUid"] = member.uid
-        return decode_rows(request(self.token, "/api/welcomepi/reservations/display", body))
+        return decode_rows(request(self.token, self.rails_uri + "/api/welcomepi/reservations/display", body))

@@ -10,7 +10,7 @@ from bson import ObjectId
 from pymongo import MongoClient
 
 from . import portal
-from .config import DEFAULT_RESERVATION_HOURS
+from .config import DEFAULT_RAILS_URI, DEFAULT_RESERVATION_HOURS
 from .impact import Metric
 from .logs import MongoFailures
 from .recent import Checkin, RECENT_WINDOW, RecentCheckins
@@ -110,7 +110,8 @@ class PersonalSchedule:
 
 class RailsData:
     def __init__(self, database, organization_ids=(), *, hours=DEFAULT_RESERVATION_HOURS, tools=(), shops=(),
-                 attendance_enabled=False, refresh_minutes=30, station=None):
+                 attendance_enabled=False, refresh_minutes=30, station=None, rails_uri=DEFAULT_RAILS_URI):
+        self.rails_uri = rails_uri
         self.database = database
         self.organization_ids = organization_ids
         self.hours, self.tool_names, self.shop_names = hours, tools, shops
@@ -239,9 +240,9 @@ class RailsData:
 
     def information(self, command, now):
         if command == "eventbrite":
-            return portal.eventbrite()
+            return portal.eventbrite(self.rails_uri)
         if command == "rates":
-            return portal.rates()
+            return portal.rates(self.rails_uri)
         if command == "reservations":
             return self.reservation_details(now)
         if command == "tasks":

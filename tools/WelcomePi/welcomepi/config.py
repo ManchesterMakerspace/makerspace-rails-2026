@@ -6,12 +6,27 @@ import os
 import re
 import socket
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .occupancy import DEFAULT_SVG
 
 
 HDMI_CONNECTORS = {"auto": None, "0": "HDMI-A-1", "1": "HDMI-A-2"}
 DEFAULT_RESERVATION_HOURS = 8
+DEFAULT_RAILS_URI = "https://members.manchestermakerspace.org"
+
+
+def rails_base_url(value):
+    uri = value.strip() or DEFAULT_RAILS_URI
+    try:
+        parsed = urlsplit(uri)
+        if (parsed.scheme == "https" and parsed.hostname and parsed.username is None
+                and "?" not in uri and "#" not in uri and not any(c.isspace() for c in uri)
+                and (parsed.port is None or parsed.port > 0)):
+            return uri.rstrip("/")
+    except ValueError:
+        pass
+    raise ValueError("RAILS_URI must be an absolute HTTPS base URL without credentials, query, or fragment")
 
 
 def reservation_names(value):
@@ -76,7 +91,7 @@ def parse_location_patterns(value):
 
 @dataclass(frozen=True)
 class Settings:
-    rails_uri: str = field(repr=False)
+    mlab_uri: str = field(repr=False)
     ledger_uri: str = field(repr=False)
     mqtt_host: str
     mqtt_port: int
@@ -113,6 +128,7 @@ class Settings:
     scan_nfc_reminder_coverage_percent: float = 20
     mqtt_insecure_value: str | None = field(default=None, repr=False)
     snapshot_insecure_value: str | None = field(default=None, repr=False)
+    rails_uri: str = DEFAULT_RAILS_URI
     reservation_hours: float = DEFAULT_RESERVATION_HOURS
     stripe_refresh_minutes: int = 30
     reservation_tools: tuple = ()
@@ -224,6 +240,7 @@ class Settings:
                    scan_nfc_reminder_coverage_percent=coverage,
                    mqtt_insecure_value=env.get("MQTT_INSECURE"), snapshot_insecure_value=env.get("SNAPSHOT_INSECURE"),
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
+                   rails_uri=rails_base_url(env.get("RAILS_URI", "")),
                    reservation_hours=hours, reservation_tools=reservation_names(env.get("RESERVATIONS_TOOLS", "")),
                    reservation_shops=reservation_names(env.get("RESERVATIONS_SHOPS", "")),
                    reservation_token=env.get("WELCOMEPI_RAILS_TOKEN", "").strip(),

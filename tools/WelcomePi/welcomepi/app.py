@@ -1061,10 +1061,11 @@ class Kiosk:
 
 
 def run(settings, display, stop, art_revision=lambda: 0):
-    rails = RailsData(database_provider(settings.rails_uri), settings.organizations, hours=settings.reservation_hours,
+    rails = RailsData(database_provider(settings.mlab_uri), settings.organizations, hours=settings.reservation_hours,
                       tools=settings.reservation_tools, shops=settings.reservation_shops,
-                      refresh_minutes=settings.stripe_refresh_minutes,
-                      station=StationConnection(settings.reservation_token) if settings.reservation_token else None)
+                      refresh_minutes=settings.stripe_refresh_minutes, rails_uri=settings.rails_uri,
+                      station=StationConnection(settings.reservation_token, rails_uri=settings.rails_uri)
+                      if settings.reservation_token else None)
     ledger = LedgerData(database_provider(settings.ledger_uri), rails, settings.excluded, settings.slack_token)
     kiosk = Kiosk(settings, rails, ledger, display)
     reader = Thread(target=read_nfc, args=(settings, kiosk.emit, stop), daemon=True, name="PN532")

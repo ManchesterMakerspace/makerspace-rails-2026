@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 import json
 from urllib.request import Request, build_opener
 
-from .portal import MAX_RESPONSE, NoRedirect, PORTAL
+from .portal import MAX_RESPONSE, NoRedirect
 from .state import local_datetime
 
 
@@ -16,7 +16,7 @@ def station_request(settings, operation, uid, confirmation=None):
     body = {"cardUid": uid}
     if confirmation:
         body["confirmationToken"] = confirmation
-    request = Request(f"{PORTAL}/api/welcomepi/reservations/{operation}", data=json.dumps(body).encode(),
+    request = Request(f"{settings.rails_uri}/api/welcomepi/reservations/{operation}", data=json.dumps(body).encode(),
                       headers={"Authorization": "Bearer " + settings.reservation_token,
                                "Content-Type": "application/json", "Accept": "application/json"})
     for attempt in range(2):

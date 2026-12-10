@@ -17,6 +17,7 @@ class StationCache(unittest.TestCase):
             self.assertFalse(restored.online)
             self.assertEqual(restored.metadata["scope"]["shops"], ["s"])
             self.assertIsNone(StationConnection("station-b", folder).metadata)
+            self.assertIsNone(StationConnection("station-a", folder, rails_uri="https://portal.example").metadata)
             with patch("welcomepi.station.request", side_effect=HTTPError("url", 401, "", {}, None)):
                 restored.install(restored.fetch(8))
             self.assertEqual(StationConnection("station-a", folder).metadata["scope"], EMPTY)
