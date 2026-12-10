@@ -2,7 +2,7 @@ require 'rails_helper'
 
 RSpec.describe ReservationReadCache do
   include ReservationReadMeasurement
-  let(:store) { ActiveSupport::Cache::RedisCacheStore.new(url: ENV.fetch('REDIS_URL'), namespace: "station-spec-#{SecureRandom.hex(6)}", expires_in: 1.hour) }
+  let(:store) { ActiveSupport::Cache::RedisCacheStore.new(redis: REDIS, namespace: "station-spec-#{SecureRandom.hex(6)}", expires_in: 1.hour) }
   before { allow(Rails).to receive(:cache).and_return(store) }
   let(:shop) { create(:shop) }
   let!(:row) { create(:reservation, shop: shop, start_at: 10.minutes.ago, end_at: 35.minutes.from_now) }
