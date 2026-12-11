@@ -189,8 +189,9 @@ and Rails reads, including retries and fallbacks. An overdue first tap uses one
 live snapshot lookup to verify the UID and owner or confirm an unregistered card.
 
 `WelcomepiDirectory` serves synchronous, no-store reads to authenticated stations.
-Operators run `python directory_sync.py indexes` to create the five collections and their indexes and
-`python directory_sync.py roles` to provision the reader, tracker and publisher roles.
+Operators run `python directory_sync.py indexes` to create the five collections and their indexes.
+Provision the reader, tracker and publisher roles using Atlas custom database roles on M0 or
+`python directory_sync.py roles` on self-managed MongoDB.
 The independent ChangeStream2MQTT tracker commits the source marker, resume token,
 revision and changes before its optional publisher sends to MQTT. A head older
 than 60 seconds yields HTTP 503. A missing revision or replaced generation yields
