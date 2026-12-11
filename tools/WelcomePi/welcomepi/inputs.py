@@ -23,6 +23,7 @@ from .state import CARD_FIELDS, MEMBER_FIELDS, PERSONAL_SECONDS, UTC, uid_key
 LOG = logging.getLogger(__name__)
 CHECKIN_LOG = LOG.getChild("checkin")
 MUTATIONS = ("insert", "update", "replace", "delete")
+STATION_TOPICS = tuple(f"welcomepi_stations/{op}" for op in ("changed", *MUTATIONS))
 ACTIVITY = "activity/checkins/#"
 DIRECTORY_COLLECTIONS = ("members", "cards")
 INFORMATION_SCREENS_BY_COLLECTION = {
@@ -33,6 +34,8 @@ INFORMATION_SCREENS_BY_COLLECTION = {
     "volunteer_credits": ("impact",),
     "volunteer_events": ("impact",),
     "tool_checkouts": ("impact",),
+    "tool_checkout_requests": (),
+    "tool_groups": (),
     "checkout_approvers": (),  # Assignment changes invalidate a local member's approval scope.
     "fix_tickets": ("tasks",),
     "shops": ("tasks", "reservations"),
@@ -144,6 +147,22 @@ class DoorFeed:
                 reason = "duplicate delivery"
             CHECKIN_LOG.warning("MQTT check-in on %s ignored for welcome: %s", topic, reason)
             return ("checkin", record, monotonic, topic, False)
+        if topic in STATION_TOPICS:
+            if retained:
+                return None
+            operation, _, body = payload.decode("utf-8").split(None, 2)
+            if operation != topic.split("/")[1]:
+                return None
+            document = json_util.loads(body)["document"]
+            identifier = document.get("_id") if isinstance(document, dict) else None
+            if not isinstance(identifier, (ObjectId, str)) or not str(identifier).strip():
+                return None
+            # Legacy bridges also publish attendance_guard increments. The station
+            # revision changes on each admin edit, but stays the same on a scan.
+            revision = document.get("revision")
+            if operation == "update" and type(revision) is int:
+                return ("station_changed", str(identifier), revision)
+            return ("station_changed", str(identifier))
         if (topic, 2) not in TOPICS:
             return None
         collection, operation = topic.split("/")
@@ -183,7 +202,8 @@ def reason_text(reason, legacy, properties=None):
 
 def subscriptions(settings):
     floorplan = [(topic, 2) for topic in settings.floorplan_topics + settings.snapshot_topics]
-    return list(dict.fromkeys(TOPICS + floorplan))
+    station = [(topic, 2) for topic in STATION_TOPICS] if settings.reservation_token else []
+    return list(dict.fromkeys(TOPICS + floorplan + station))
 
 
 def start_mqtt(settings, emit, stats=None):
@@ -278,7 +298,12 @@ def start_mqtt(settings, emit, stats=None):
         emit("disconnected")
 
     def received(_client, _data, msg):
-        snapshot = any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.snapshot_topics)
+        station_notice = msg.topic in STATION_TOPICS
+        if station_notice and not settings.reservation_token:
+            return
+        # Station documents may include credentials and grants. Never send their
+        # payloads to camera, floorplan, or diagnostic previews on overlapping filters.
+        snapshot = not station_notice and any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.snapshot_topics)
         if not msg.payload:
             if snapshot:
                 SNAPSHOT_LOG.info("Received MQTT snapshot on %r, ignored empty payload", msg.topic)
@@ -296,7 +321,7 @@ def start_mqtt(settings, emit, stats=None):
             if not test_topic:
                 emit("camera_snapshot", preview, msg.payload)
         parsed_location = False
-        if any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
+        if not station_notice and any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
             preview = preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at)
             parsed_location = settings.matches_location(msg.topic) and appearance(msg.payload) is not None
             emit("floorplan", preview, msg.payload, parsed_location)

@@ -83,7 +83,7 @@ class ReservationService
           # invoice. Remove every invoice created for this new booking as well.
           # Use callback-free deletion so failed notifications cannot block cleanup.
           Invoice.where(reservation_id: reservation.id.to_s).delete_all
-          reservation.delete
+          ReservationReadCache.with_change { reservation.delete }
           raise
         end
         enqueue_external_syncs(reservation)
@@ -131,6 +131,7 @@ class ReservationService
         ReservationFeeService.confirm!(evaluation[:fee_lines] || [], attributes, reservation)
         reservation.assign_attributes(
           normalized.merge(
+            checked_in_at: nil,
             status: evaluation[:approval_reasons].present? ? "pending" : (evaluation[:fee_lines].present? ? "unpaid" : "approved"),
             approval_reasons: evaluation[:approval_reasons],
             approval_details: evaluation[:approval_details],
@@ -790,20 +791,22 @@ class ReservationService
       CatalogMutationLock.with(ids.reject { |id| id.start_with?('member-') }) { acquire.call(0) }
     end
 
-    def enqueue_external_syncs(reservation, previous_canvas_targets: [])
+    def enqueue_external_syncs(reservation, previous_canvas_targets: [], ensure_queued: false)
+      jobs = []
       if reservation.invoice.present? || (reservation.decided_at.present? && reservation.status.in?(%w[approved denied]))
-        ReservationFeeNotificationJob.perform_later(reservation.id.to_s)
+        jobs << ReservationFeeNotificationJob.perform_later(reservation.id.to_s)
       end
-      ReservationCalendarSyncJob.perform_later(reservation.id.to_s)
-      ReservationSlackReminderSyncJob.perform_later(reservation.id.to_s)
+      jobs << ReservationCalendarSyncJob.perform_later(reservation.id.to_s)
+      jobs << ReservationSlackReminderSyncJob.perform_later(reservation.id.to_s)
 
       targets = (Array(previous_canvas_targets) + slack_canvas_targets(reservation))
         .uniq
         .group_by(&:first)
       targets.each do |shop_id, shop_targets|
         dates = shop_targets.map { |(_, date)| date.iso8601 }.uniq
-        ReservationSlackCanvasSyncJob.perform_later(shop_id, dates)
+        jobs << ReservationSlackCanvasSyncJob.perform_later(shop_id, dates)
       end
+      raise ActiveJob::EnqueueError, 'Reservation sync was not enqueued' if ensure_queued && jobs.include?(false)
       ReservationSlackAnnouncementJob.enqueue_today
     end
 
@@ -823,5 +826,7 @@ class ReservationService
         end
         .map { |date| [reservation.shop_id.to_s, date] }
     end
+
+    public :with_shop_locks, :enqueue_external_syncs, :slack_canvas_targets
   end
 end

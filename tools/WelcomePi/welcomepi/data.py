@@ -1,6 +1,6 @@
 """Projected, read-only queries against the makerspace Rails collections."""
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import re
@@ -10,10 +10,11 @@ from bson import ObjectId
 from pymongo import MongoClient
 
 from . import portal
+from .config import DEFAULT_RAILS_URI, DEFAULT_RESERVATION_HOURS
 from .impact import Metric
 from .logs import MongoFailures
 from .recent import Checkin, RECENT_WINDOW, RecentCheckins
-from .state import (CARD_FIELDS, EASTERN, MEMBER_FIELDS, UTC, ApprovalScope, CardMatch, Directory, checkin_time, clock_label,
+from .state import (CARD_FIELDS, EASTERN, MEMBER_FIELDS, RESERVATION_SCAN_PROMPT, UTC, ApprovalScope, CardMatch, Directory, checkin_time, clock_label,
                     day_bounds, identify, local_datetime, uid_key)
 
 
@@ -84,10 +85,38 @@ def checkin_name(record, directory):
     return short_name(parts[0] if parts else None, parts[-1] if len(parts) > 1 else None)
 
 
+@dataclass(frozen=True)
+class StripeReservation:
+    title: str
+    owner: str
+    resources: str
+    status: str
+    start: datetime
+    end: datetime
+    checked_in: bool
+    in_scope: bool = False
+
+    def timing(self, now):
+        ongoing = self.start <= now < self.end
+        return (ongoing, ongoing and now > self.start and not self.checked_in,
+                ongoing and self.end - now < timedelta(minutes=30),
+                self.end > now and self.start <= now + timedelta(minutes=30))
+
+
+@dataclass(frozen=True)
+class PersonalSchedule:
+    rows: list
+
+
 class RailsData:
-    def __init__(self, database, organization_ids=()):
+    def __init__(self, database, organization_ids=(), *, hours=DEFAULT_RESERVATION_HOURS, tools=(), shops=(),
+                 attendance_enabled=False, refresh_minutes=30, station=None, rails_uri=DEFAULT_RAILS_URI):
+        self.rails_uri = rails_uri
         self.database = database
         self.organization_ids = organization_ids
+        self.hours, self.tool_names, self.shop_names = hours, tools, shops
+        self.attendance_enabled = attendance_enabled
+        self.refresh_minutes, self.station = refresh_minutes, station
 
     @property
     def db(self):
@@ -211,9 +240,9 @@ class RailsData:
 
     def information(self, command, now):
         if command == "eventbrite":
-            return portal.eventbrite()
+            return portal.eventbrite(self.rails_uri)
         if command == "rates":
-            return portal.rates()
+            return portal.rates(self.rails_uri)
         if command == "reservations":
             return self.reservation_details(now)
         if command == "tasks":
@@ -232,10 +261,10 @@ class RailsData:
                       if tool.get("name") and str(tool.get("shop_id")) in shops}
         return shops, tool_names
 
-    def _reservation_resources(self, now, hours, member=None):
+    def _reservation_resources(self, now, member=None, *, prefetch=False):
         query = {"status": {"$in": ["approved", "pending", "unpaid"]},
-                 "start_at": {"$lt": now + timedelta(hours=hours)}, "end_at": {"$gt": now}}
-        fields = ["start_at", "end_at", "shop_id", "tool_ids", "reservation_scope", "title", "status"]
+                 "start_at": {"$lt": now + timedelta(hours=self.hours, minutes=self.refresh_minutes if prefetch else 0)}, "end_at": {"$gt": now}}
+        fields = ["start_at", "end_at", "shop_id", "tool_ids", "reservation_scope", "title", "status", "checked_in_at"]
         if member:
             query["member_id"] = member.member_id
         else:
@@ -247,12 +276,53 @@ class RailsData:
             shops, tools = names(self.db.shops, shop_ids), names(self.db.tools, tool_ids)
         else:
             shops, tools = self._public_resources(shop_ids, tool_ids)
-        for row in rows:
+        matches = self._station_matcher()
+        for row in sorted(rows, key=lambda row: not matches(row)):
             resources = [shops.get(str(row.get("shop_id")))]
             resources.extend(tools.get(str(tool)) for tool in row.get("tool_ids") or [])
-            yield row, list(filter(None, resources))
+            yield row, list(filter(None, resources)), matches(row)
+
+    def _station_matcher(self):
+        config = self.station.metadata if self.station else None
+        if config is not None:
+            grants = config["scope"]
+            def matches(row):
+                shop = str(row.get("shop_id"))
+                return (shop in grants["shops"] or
+                        (shop in grants["tools"].values() if row.get("reservation_scope") == "shop"
+                         else any(grants["tools"].get(str(tool)) == shop for tool in row.get("tool_ids") or [])))
+            return matches
+
+        def named(collection, labels, fields):
+            if not labels:
+                return []
+            patterns = [re.compile("^" + re.escape(name) + "$", re.I) for name in labels]
+            return list(collection.find({"disabled": {"$ne": True}, "name": {"$in": patterns}}, fields))
+
+        shops = {str(row["_id"]) for row in named(self.db.shops, self.shop_names, ["_id"])}
+        tools = named(self.db.tools, self.tool_names, ["shop_id"])
+        parents = set(names(self.db.shops, {row.get("shop_id") for row in tools}, enabled_only=True))
+        ids = {str(row["_id"]) for row in tools if str(row.get("shop_id")) in parents}
+        return lambda row: (str(row.get("shop_id")) in shops or
+                            (str(row.get("shop_id")) in parents if row.get("reservation_scope") == "shop"
+                             else any(str(tool) in ids for tool in row.get("tool_ids") or [])))
+
+    def personal_snapshot(self, member, now):
+        return PersonalSchedule(self.personal_reservations(member, now))
+
+    def personal_reservations(self, member, now):
+        # Include the remainder of the two-minute personal session in the read.
+        if self.station and self.station.online:
+            return self.station.display(self.hours + 2 / 60, member)
+        rows = self._reservation_resources(now, member, prefetch=True)
+        return [StripeReservation(r.get("title") or "Reservation", "", " · ".join(resources), r["status"],
+                                  r["start_at"], r["end_at"], bool(r.get("checked_in_at")), match)
+                for r, resources, match in rows]
 
     def reservations(self, member, now):
+        return self.personal_labels(self.personal_reservations(member, now), now)
+
+    def personal_labels(self, rows, now):
         now = now.astimezone(UTC)
         today = now.astimezone(EASTERN).date()
 
@@ -262,29 +332,49 @@ class RailsData:
             return prefix + clock_label(dt)
 
         result = []
-        for row, resources in self._reservation_resources(now, 12, member):
-            label = " · ".join(resources) or row.get("title") or "Reservation"
-            period = f"{when(row['start_at'])} – {when(row['end_at'])}"
-            if row["status"] != "approved":
-                period += " · " + row["status"].title()
+        prompted = False
+        for row in rows:
+            if row.end <= now or row.start >= now + timedelta(hours=self.hours):
+                continue
+            label = row.resources or row.title
+            period = f"{when(row.start)} – {when(row.end)}"
+            if row.status != "approved":
+                period += " · " + row.status.title()
+            if self.attendance_enabled and row.in_scope and not prompted and row.start <= now + timedelta(minutes=30):
+                period += " · " + RESERVATION_SCAN_PROMPT
+                prompted = True
             result.append((label, period))
         return result
 
-    def reservation_details(self, now):
-        now = now.astimezone(UTC)
-        schedule = list(self._reservation_resources(now, 8))
-        ids = {object_id(row["member_id"]) for row, _ in schedule if row.get("member_id") is not None}
+    def public_reservations(self, now, *, stripe=False):
+        schedule = [(r, resources, match) for r, resources, match in self._reservation_resources(now, prefetch=stripe)
+                    if match or not stripe]
+        ids = {object_id(row["member_id"]) for row, _, _ in schedule if row.get("member_id") is not None}
         owners = {str(m["_id"]): short_name(m.get("firstname"), m.get("lastname"))
                   for m in self.db.members.find({"_id": {"$in": list(ids)}, "merged_at": None},
                                                 ["firstname", "lastname"])} if ids else {}
+        return [StripeReservation(row.get("title") or "Reservation", owners.get(str(row.get("member_id")), "Member"),
+                                  " · ".join(resources), row["status"], row["start_at"], row["end_at"],
+                                  bool(row.get("checked_in_at")), match) for row, resources, match in schedule]
+
+    def reservation_details(self, now):
         rows = []
-        for row, resources in schedule:
-            period = f"{local_datetime(row['start_at'])} – {local_datetime(row['end_at'])}"
-            details = [*resources, owners.get(str(row.get("member_id")), "Member"), period, row["status"].title()]
-            if row["start_at"] <= now:
+        prompted = False
+        schedule = (self.station.display(self.hours) if self.station and self.station.online
+                    else self.public_reservations(now))
+        for row in schedule:
+            period = f"{local_datetime(row.start)} – {local_datetime(row.end)}"
+            details = [row.resources, row.owner, period, row.status.title()]
+            if row.start <= now:
                 details.append("In progress")
-            rows.append((row.get("title") or "Reservation", " · ".join(details)))
+            if self.attendance_enabled and row.in_scope and not prompted and row.start <= now + timedelta(minutes=30):
+                details.append(RESERVATION_SCAN_PROMPT)
+                prompted = True
+            rows.append((row.title, " · ".join(filter(None, details))))
         return rows
+
+    def reservation_stripe(self, now):
+        return self.public_reservations(now, stripe=True)
 
     def _eventbrite_query(self, **dates):
         query = {**dates, "listed": True, "restricted": {"$ne": True},

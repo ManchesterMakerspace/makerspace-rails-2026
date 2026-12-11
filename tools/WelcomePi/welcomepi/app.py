@@ -2,7 +2,7 @@
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from queue import Empty, Queue
 from subprocess import SubprocessError
@@ -13,6 +13,7 @@ from xml.etree.ElementTree import ParseError
 from PIL import Image
 from pymongo.errors import PyMongoError
 
+from .attendance import Attendance
 from .data import RailsData, database_provider
 from .impact import WeeklyImpact, read_impact
 from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
@@ -21,8 +22,10 @@ from .logs import AVATAR_LOG, SNAPSHOT_LOG, driver_detail
 from .occupancy import Artwork, Occupancy
 from .reader import read_nfc
 from .recent import RecentCheckins
-from .render import VARIANT_COUNT, agenda_complete, agenda_ready, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
+from .render import VARIANT_COUNT, agenda_complete, agenda_ready, attendance_panel, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
 from .snapshot import Snapshot, camera_name, load_snapshot
+from .station import StationConnection
+from .data import PersonalSchedule
 from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
 from .web import WebState, serve, system_statistics
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
@@ -59,6 +62,16 @@ class Kiosk:
         self.identity_work = ThreadPoolExecutor(2, "directory")
         self.jobs = {}
         self.screen = Screen(clock())
+        hours = settings.reservation_hours
+        self.screen.reservation_heading = f"Reservations in the next {hours:g} hour{'s' if hours != 1 else ''}"
+        self.attendance = Attendance(settings, self.submit, clock)
+        self.station = rails.station if settings.reservation_token else None
+        self.agenda_changes = set()
+        self.personal_schedule = None
+        self.fallback_due = 0
+        self.stripe_rows = ()
+        self.stripe_revision = 0
+        self.stripe_due = 0
         self.directory = Directory()
         self.recent = RecentCheckins()
         # Subscribe before reading history when possible. A disconnected broker
@@ -81,6 +94,8 @@ class Kiosk:
         self.drawn_generation = -1
         self.data = {}
         self.board_data = {}
+        if settings.reservation_scope:
+            self.board_data["attendance_enabled"] = False
         self.next_board_refresh = 0
         self.page = 0
         self.page_count = 1
@@ -195,6 +210,10 @@ class Kiosk:
         future.add_done_callback(lambda done: self.emit("result", name, tag, done))
 
     def reset_directory(self, connected):
+        self.clear_attendance()
+        if connected:
+            self.stripe_revision += 1
+            self.stripe_due = 0
         self.epoch += 1
         self.revision += 1
         self.connected, self.trusted = connected, False
@@ -210,6 +229,8 @@ class Kiosk:
     def change(self, collection, operation, doc):
         self.information_changed(collection, self.clock())
         self.revision += 1
+        if self.attendance.affected_by(collection, doc, self.directory.cards.get(doc["_id"])):
+            self.clear_attendance()
         if collection == "cards":
             previous = self.directory.cards.get(doc["_id"])
             # A tap observed before reassignment must never greet the new
@@ -259,6 +280,8 @@ class Kiosk:
             if record is not None:
                 self.recent.add(record.with_member(member), now)
                 self.update_recent_board(now)
+            if local:
+                self.attendance.identify(uid_key(member.uid), at, "member", member)
             if seq < self.last_accepted or self.clock() - at >= PERSONAL_SECONDS:
                 LOG.warning("Card scan at %s ignored: %s", source,
                             "superseded by a newer scan" if seq < self.last_accepted else "expired during lookup")
@@ -269,7 +292,7 @@ class Kiosk:
                 self.screen.enrich_greeting(member)
                 self.preview_sequence = None
                 self.load_agenda(self.screen_tag(), member, now)
-                self.next_refresh = self.clock() + 15
+                self.next_refresh = float("inf")
                 continue
             self.last_accepted = seq
             self.screen.tick(at, now)
@@ -301,9 +324,14 @@ class Kiosk:
         if not tap or tap.read_ndef is not request or uid != tap.uid or not request.is_set():
             return
         self.local_tap = None
+        if command != "reservations":
+            self.clear_attendance()
         if command not in INFORMATION_TITLES or (self.trusted and uid in self.directory.by_uid):
             return
         at = self.clock()
+        if command == "reservations":
+            self.attendance.identify(uid, tap.at, command)
+            self.dirty = True
         if at - tap.at >= PERSONAL_SECONDS or self.screen.info_uid == uid:
             return
         self.screen.show_information(command, uid, at)
@@ -313,6 +341,53 @@ class Kiosk:
         if self.jobs.pop((name, tag), None) is not future or future.cancelled():
             return
         error = future.exception()
+        if error and self.station and self.station.online and (name == "reservations" or
+                (name == "information" and self.screen.page == "reservations")):
+            self.station.online = False
+            self.set_attendance_enabled(False)
+            self.clear_attendance()
+            self.stripe_due = self.clock()
+            self.agenda_changes.add("reservations")
+        if name.startswith("attendance_"):
+            if error and self.station and (not hasattr(error, "code") or error.code >= 500 or error.code == 401):
+                self.station.online = False
+                self.set_attendance_enabled(False)
+                self.stripe_due = self.clock()
+            if error:
+                LOG.warning("Reservation scan service unavailable (%s)", type(error).__name__)
+            self.attendance.result(name, tag[0], None if error else future.result())
+            if name == "attendance_confirm":
+                self.information_changed("reservations", self.clock())
+                self.next_refresh = self.clock()
+            self.dirty = True
+            return
+        if name == "station":
+            if tag != (self.stripe_revision,):
+                return
+            previous = self.station.metadata
+            if error:
+                self.station.online = False
+                self.stripe_due = min(self.stripe_due, self.clock() + 60)
+                if self.clock() >= self.fallback_due and self.has_display_scope():
+                    self.submit("stripe", tag, self.rails.reservation_stripe, self.wall())
+                    self.fallback_due = self.clock() + self.settings.stripe_refresh_minutes * 60
+            else:
+                snapshot = future.result()
+                self.station.install(snapshot)
+                self.stripe_rows = snapshot.rows
+            self.set_attendance_enabled(self.station.online and self.has_display_scope())
+            if previous != self.station.metadata:
+                self.clear_attendance()
+                self.agenda_changes.add("reservations")
+                if self.screen.page == "reservations":
+                    self.next_refresh = self.clock()
+            return
+        if name == "stripe":
+            if tag == (self.stripe_revision,):
+                self.stripe_rows = None if error else future.result()
+                if error:
+                    LOG.warning("Reservation stripe unavailable (%s)", type(error).__name__)
+            return
         if name == "floorplan_art":
             if error:
                 LOG.warning("Occupancy strip reload failed: %s", error)
@@ -367,6 +442,10 @@ class Kiosk:
         elif tag == ("board", self.day):
             self.set_board_rows(name, [("Temporarily unavailable", "")] if error else value)
         elif tag[:2] == self.screen_tag():
+            if name == "reservations":
+                self.personal_schedule = value if isinstance(value, PersonalSchedule) and not error else None
+                if self.personal_schedule is not None:
+                    value = self.rails.personal_labels(self.personal_schedule.rows, self.wall())
             if name == "information_layout":
                 if tag == self.data.get("layout_tag"):
                     self.data["layout_pages"] = value or [[("title", "Temporarily unavailable")]]
@@ -428,7 +507,31 @@ class Kiosk:
     def screen_tag(self):
         return self.screen.generation, self.screen.member.member_id if self.screen.member else None
 
+    def has_display_scope(self):
+        if self.station and self.station.metadata is not None:
+            scope = self.station.metadata["scope"]
+            return bool(scope["shops"] or scope["tools"])
+        return self.settings.reservation_scope
+
+    def set_attendance_enabled(self, enabled):
+        self.rails.attendance_enabled = self.attendance.online = enabled
+        self.set_board_rows("attendance_enabled", enabled)
+
     def information_changed(self, collection, received):
+        if self.screen.page in ("agenda", "welcome") and self.screen.member:
+            if collection in ("reservations", "shops", "tools"):
+                self.agenda_changes.add("reservations")
+            if collection == "eventbrite_events":
+                self.agenda_changes.add("events")
+            if collection in ("volunteer_tasks", "volunteer_events", "fix_tickets", "shops", "tools", "tool_checkouts", "members"):
+                self.agenda_changes.add("opportunities")
+            if collection in ("tool_checkout_requests", "tool_checkouts", "tool_groups", "checkins", "cards", "members", "shops", "tools"):
+                self.agenda_changes.add("request_queue")
+
+        if (self.settings.reservation_scope or self.station) and collection in ("shops", "tools", "reservations", "members"):
+            self.fallback_due = 0
+            self.stripe_revision += 1
+            self.stripe_due = 0
         if collection == "checkout_approvers" and self.screen.local and self.screen.member.reads_approver_assignment:
             # Change deliveries can omit the affected member on deletion. Recheck the local visit.
             self.screen.scope = None
@@ -447,10 +550,18 @@ class Kiosk:
     def update_recent_board(self, now):
         self.set_board_rows("recent", self.recent.rows(now))
 
+    def clear_attendance(self):
+        if self.attendance.notice:
+            self.dirty = True
+        self.attendance.clear()
+
     def scan(self, uid, local, at, source, record=None, *, after_paint=False, ndef_request=None):
         uid = uid_key(uid)
         self.local_tap = None
         if local:
+            if ndef_request is not None:
+                self.attendance.begin(uid, at)
+                self.dirty = True
             self.last_local_scan = at
             self.last_reminder_activity = max(at, self.last_reminder_activity)
             self.reminder_requested = False
@@ -458,6 +569,9 @@ class Kiosk:
             if self.screen.info_uid is not None:
                 self.screen.tick(at, self.wall())
                 if uid == self.screen.info_uid:
+                    if self.screen.page == "reservations" and ndef_request is not None:
+                        self.local_tap = LocalTap(uid, at, ndef_request)
+                        self.resolve_retapped_information(uid)
                     return  # A retap during this session keeps its original deadline.
             if self.screen.info_uid is not None:
                 self.screen.show("board", at)
@@ -473,6 +587,12 @@ class Kiosk:
         self.waiting[uid].append((self.sequence, local, at, source, record))
         if after_paint:
             self.uids_after_paint.add(uid)
+        else:
+            self.resolve(uid)
+
+    def resolve_retapped_information(self, uid):
+        if self.trusted and uid not in self.directory.by_uid:
+            self.allow_ndef(uid)
         else:
             self.resolve(uid)
 
@@ -492,6 +612,7 @@ class Kiosk:
             LOG.warning("Check-in at %s ignored: expired in the kiosk queue", source)
             return
         self.local_tap = None
+        self.clear_attendance()
         if self.screen.info_uid is not None:
             self.screen.show("board", at)
         if not can_greet:
@@ -539,6 +660,7 @@ class Kiosk:
         elif kind == "reader_connected":
             self.reader_connected, = args
             if not self.reader_connected:
+                self.clear_attendance()
                 self.reminder_requested = False
                 if self.visible_reminder:
                     self.dirty = True
@@ -557,6 +679,15 @@ class Kiosk:
             self.update_lamps(accepted)
         elif kind == "change":
             self.change(*args)
+        elif kind == "station_changed":
+            if self.station and (not self.station.metadata or args[0] == self.station.metadata["id"]):
+                if (len(args) == 2 and self.station.online and self.station.metadata
+                        and args[1] == self.station.metadata["revision"]):
+                    return
+                self.clear_attendance()
+                self.set_attendance_enabled(False)
+                self.stripe_revision += 1
+                self.stripe_due = self.fallback_due = 0
         elif kind == "information_change":
             self.information_changed(*args)
         elif kind == "subscription_pending":
@@ -582,10 +713,26 @@ class Kiosk:
             self.handle(event)
 
     def load_agenda(self, tag, member, now):
-        self.submit("reservations", tag, self.rails.reservations, member, now)
+        self.submit("reservations", tag, self.rails.personal_snapshot, member, now)
         self.submit("events", tag, self.rails.eventbrite, now)
         self.submit("opportunities", tag, self.rails.opportunities, member, now, self.settings.opportunity_count,
                     self.settings.opportunity_min_points)
+
+    def refresh_agenda_changes(self, now):
+        tag, member = self.screen_tag(), self.screen.member
+        for name in self.agenda_changes.copy():
+            if (name, tag) in self.jobs:
+                continue
+            self.agenda_changes.discard(name)
+            if name == "reservations":
+                self.submit(name, tag, self.rails.personal_snapshot, member, now)
+            elif name == "events":
+                self.submit(name, tag, self.rails.eventbrite, now)
+            elif name == "opportunities":
+                self.submit(name, tag, self.rails.opportunities, member, now, self.settings.opportunity_count,
+                            self.settings.opportunity_min_points)
+            elif name == "request_queue":
+                self.load_request_queue()
 
     def load_request_queue(self):
         if self.screen.scope and self.screen.local and self.presented_agenda == self.screen_tag():
@@ -723,6 +870,10 @@ class Kiosk:
                 if show_reminder:
                     panel = scan_reminder(output.size, self.settings.insets, self.settings.font_stroke,
                                           self.settings.scan_nfc_reminder_coverage_percent)
+                if self.attendance.notice:
+                    panel, self.attendance.notice_pages = attendance_panel(
+                        output.size, self.settings.insets, self.settings.font_stroke,
+                        self.attendance.notice, self.attendance.notice_page)
                 qr_visible = bool(bounds) and not self.display.lost_signal
                 if qr_visible and panel:
                     qr_x, qr_y, side = bounds[0]
@@ -787,12 +938,35 @@ class Kiosk:
 
     def tick(self):
         at, now = self.clock(), self.wall()
+        if self.attendance.tick(at):
+            self.dirty = True
+        if self.station or self.settings.reservation_scope:
+            if self.stripe_rows is None:
+                self.set_board_rows("stripe_error", True)
+            else:
+                self.set_board_rows("stripe_error", False)
+            cutoff = now + timedelta(hours=self.settings.reservation_hours)
+            if self.has_display_scope():
+                self.set_board_rows("reservation_stripe", [(r, r.timing(now)) for r in self.stripe_rows or ()
+                                                          if r.end > now and r.start < cutoff])
+            elif "reservation_stripe" in self.board_data:
+                self.board_data = {key: value for key, value in self.board_data.items() if key != "reservation_stripe"}
+                self.dirty = True
+            if at >= self.stripe_due and not any(name in ("stripe", "station") for name, _ in self.jobs):
+                if self.station:
+                    self.submit("station", (self.stripe_revision,), self.station.fetch,
+                                self.settings.reservation_hours + self.settings.stripe_refresh_minutes / 60)
+                else:
+                    self.submit("stripe", (self.stripe_revision,), self.rails.reservation_stripe, now)
+                self.stripe_due = at + self.settings.stripe_refresh_minutes * 60
         self.expire_photos(at)
         if at >= self.next_decay:
             self.next_decay = at + self.settings.floorplan_decay_interval_seconds
             if self.occupancy.decay(at):
                 self.update_lamps(True)
         self.screen.tick(at, now)
+        if self.screen.member and not self.screen.member.valid(now):
+            self.screen.show("board", at)
         details = self.data.get("details")
         for suggestion in (self.data.get("agenda_suggestion"), details.suggestion if isinstance(details, Details) else None):
             if isinstance(suggestion, Suggestion) and suggestion.expiration <= now:
@@ -811,13 +985,22 @@ class Kiosk:
                 self.screen.generation += 1
         if self.drawn_generation != self.screen.generation:
             for (name, tag), task in list(self.jobs.items()):
-                if (name not in ("snapshot", "lookup", "recent", "floorplan_art")
+                if (name not in ("snapshot", "lookup", "recent", "floorplan_art", "stripe", "station", "attendance_preview", "attendance_confirm")
                         and tag[:2] not in (self.screen_tag(), ("board", day))):
                     task.cancel()
             self.drawn_generation = self.screen.generation
             self.data = {}
+            self.personal_schedule = None
+            self.agenda_changes.clear()
             self.page, self.page_count, self.dirty = 0, 1, True
             self.next_page, self.next_refresh = at + 8, at
+        if self.screen.page == "agenda":
+            if self.personal_schedule is not None:
+                labels = self.rails.personal_labels(self.personal_schedule.rows, now)
+                if labels != self.data.get("reservations"):
+                    self.data["reservations"] = labels
+                    self.dirty = True
+            self.refresh_agenda_changes(now)
         if self.screen.page == "impact":
             self.update_spotlight(at)
         if at >= self.next_board_refresh:
@@ -857,7 +1040,7 @@ class Kiosk:
                 self.last_information_refresh = at
                 interval = self.settings.information_refresh_seconds
             else:
-                interval = 15
+                interval = float("inf") if self.screen.page in ("agenda", "welcome") else 15
             self.refresh(now)
             self.next_refresh = at + interval
 
@@ -878,7 +1061,11 @@ class Kiosk:
 
 
 def run(settings, display, stop, art_revision=lambda: 0):
-    rails = RailsData(database_provider(settings.rails_uri), settings.organizations)
+    rails = RailsData(database_provider(settings.mlab_uri), settings.organizations, hours=settings.reservation_hours,
+                      tools=settings.reservation_tools, shops=settings.reservation_shops,
+                      refresh_minutes=settings.stripe_refresh_minutes, rails_uri=settings.rails_uri,
+                      station=StationConnection(settings.reservation_token, rails_uri=settings.rails_uri)
+                      if settings.reservation_token else None)
     ledger = LedgerData(database_provider(settings.ledger_uri), rails, settings.excluded, settings.slack_token)
     kiosk = Kiosk(settings, rails, ledger, display)
     reader = Thread(target=read_nfc, args=(settings, kiosk.emit, stop), daemon=True, name="PN532")

@@ -13,6 +13,14 @@ required to use the feature or task named in its purpose.
 
 ## WelcomePi entrance kiosk
 
+| Setting | Where to set it | Purpose |
+| --- | --- | --- |
+| `RESERVATIONS_TIMEFRAME` | Pi or res2mqtt | Positive hours, default 8. Controls the stripe, personal agenda and reservations card. Publisher precedence is CLI, this variable, legacy `WINDOW_HOURS`, YAML, then default. |
+| `RESERVATIONS_TOOLS`, `RESERVATIONS_SHOPS` | Pi | Optional comma-separated exact names, case-insensitive. The union scopes display-only signage and offline fallback before the first successful portal scope. Registered stations use portal grants. |
+| `RAILS_URI` | Pi, optional | HTTPS base URL for public information feeds and every station API request, including attendance. Unset or blank defaults to `https://members.manchestermakerspace.org`. An explicit port or deployment path is supported. |
+| `WELCOMEPI_RAILS_TOKEN` | Pi, secret | 64-character hexadecimal station credential issued in Portal Settings. Omit for local display-only signage. Rails checks the digest and current revision in `welcomepi_stations`. [Provisioning and rotation](../tools/WelcomePi/README.md#reservation-attendance-and-station-permissions) |
+| `RESERVATIONS_STRIPE_REFRESH_MINUTES` | Pi | Positive whole minutes, default 30. Fallback interval for the combined grants and stripe request or the display-only MongoDB stripe. MQTT changes and reconnects refresh earlier. |
+
 The Pi's systemd service reads `/etc/welcomepi.env`. Its read-only database and
 broker accounts are provisioned independently of Rails. See the
 [example environment](../tools/WelcomePi/welcomepi.env.example) and

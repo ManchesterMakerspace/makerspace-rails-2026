@@ -7,7 +7,6 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .state import local_datetime
 
 
-PORTAL = "https://members.manchestermakerspace.org"
 MAX_RESPONSE = 2 * 1024 * 1024
 
 
@@ -16,9 +15,9 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def feed(path):
+def feed(url):
     # The public event feed permits shared caches to keep a response for hours.
-    request = Request(PORTAL + path, headers={"Accept": "application/json", "User-Agent": "WelcomePi",
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "WelcomePi",
                                               "Cache-Control": "no-cache"})
     with build_opener(NoRedirect()).open(request, timeout=5) as response:
         payload = response.read(MAX_RESPONSE + 1)
@@ -30,9 +29,9 @@ def feed(path):
     return rows
 
 
-def eventbrite():
+def eventbrite(rails_uri):
     rows = []
-    for event in feed("/eventbrite/events.json"):
+    for event in feed(rails_uri + "/eventbrite/events.json"):
         start = datetime.fromisoformat(event["starts_at"].replace("Z", "+00:00"))
         if event.get("source") == "Google":
             rows.append((event.get("name") or "Untitled event", local_datetime(start)))
@@ -48,8 +47,8 @@ def eventbrite():
     return rows
 
 
-def rates():
-    options = [row for row in feed("/api/invoice_options/signup")
+def rates(rails_uri):
+    options = [row for row in feed(rails_uri + "/api/invoice_options/signup")
                if not row.get("disabled") and row.get("amount") not in (None, "")]
     promotions = [row for row in options if row.get("isPromotion")]
     regular = sorted((row for row in options if not row.get("isPromotion")),

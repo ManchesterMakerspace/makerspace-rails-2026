@@ -172,9 +172,11 @@ class ReservationFeeService
     end
 
     def restore_reservation_fields!(reservation, original, changed_fields)
-      reservation.set(original.slice(*changed_fields))
-      missing_fields = changed_fields - original.keys
-      reservation.unset(*missing_fields) if missing_fields.present?
+      ReservationReadCache.with_change do
+        reservation.set(original.slice(*changed_fields))
+        missing_fields = changed_fields - original.keys
+        reservation.unset(*missing_fields) if missing_fields.present?
+      end
       reservation.reload
     end
     private :restore_reservation_fields!

@@ -7959,6 +7959,543 @@
         }
       }
     },
+    "/admin/welcomepi_stations": {
+      "get": {
+        "summary": "Index WelcomePi stations (admin only)",
+        "tags": [
+          "System configuration"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Station operation accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "grants",
+                      "revision",
+                      "created_at",
+                      "modified_at"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "integer"
+                      },
+                      "grants": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "shop_id",
+                            "whole_shop",
+                            "tool_ids"
+                          ],
+                          "properties": {
+                            "shop_id": {
+                              "type": "string"
+                            },
+                            "whole_shop": {
+                              "type": "boolean"
+                            },
+                            "tool_ids": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "modified_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Member session required"
+          },
+          "403": {
+            "description": "Administrator role required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create WelcomePi stations (admin only)",
+        "tags": [
+          "System configuration"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Station operation accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "grants",
+                    "revision",
+                    "created_at",
+                    "modified_at"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "grants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "shop_id",
+                          "whole_shop",
+                          "tool_ids"
+                        ],
+                        "properties": {
+                          "shop_id": {
+                            "type": "string"
+                          },
+                          "whole_shop": {
+                            "type": "boolean"
+                          },
+                          "tool_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "modified_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Member session required"
+          },
+          "403": {
+            "description": "Administrator role required"
+          },
+          "422": {
+            "description": "Invalid token, name or grant"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "token"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$",
+                    "writeOnly": true
+                  },
+                  "grants": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "shop_id",
+                        "whole_shop",
+                        "tool_ids"
+                      ],
+                      "properties": {
+                        "shop_id": {
+                          "type": "string"
+                        },
+                        "whole_shop": {
+                          "type": "boolean"
+                        },
+                        "tool_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/welcomepi_stations/{id}": {
+      "patch": {
+        "summary": "Update WelcomePi stations (admin only)",
+        "tags": [
+          "System configuration"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Station operation accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "grants",
+                    "revision",
+                    "created_at",
+                    "modified_at"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "grants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "shop_id",
+                          "whole_shop",
+                          "tool_ids"
+                        ],
+                        "properties": {
+                          "shop_id": {
+                            "type": "string"
+                          },
+                          "whole_shop": {
+                            "type": "boolean"
+                          },
+                          "tool_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "modified_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Member session required"
+          },
+          "403": {
+            "description": "Administrator role required"
+          },
+          "422": {
+            "description": "Invalid token, name or grant"
+          },
+          "409": {
+            "description": "Station changed since opening the dialog"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "grants": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "shop_id",
+                        "whole_shop",
+                        "tool_ids"
+                      ],
+                      "properties": {
+                        "shop_id": {
+                          "type": "string"
+                        },
+                        "whole_shop": {
+                          "type": "boolean"
+                        },
+                        "tool_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "revision": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Destroy WelcomePi stations (admin only)",
+        "tags": [
+          "System configuration"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Station operation accepted"
+          },
+          "401": {
+            "description": "Member session required"
+          },
+          "403": {
+            "description": "Administrator role required"
+          },
+          "409": {
+            "description": "Station changed since opening the dialog"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/welcomepi_stations/{id}/replace_token": {
+      "post": {
+        "summary": "Replace token WelcomePi stations (admin only)",
+        "tags": [
+          "System configuration"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Station operation accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "grants",
+                    "revision",
+                    "created_at",
+                    "modified_at"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "grants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "shop_id",
+                          "whole_shop",
+                          "tool_ids"
+                        ],
+                        "properties": {
+                          "shop_id": {
+                            "type": "string"
+                          },
+                          "whole_shop": {
+                            "type": "boolean"
+                          },
+                          "tool_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "modified_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Member session required"
+          },
+          "403": {
+            "description": "Administrator role required"
+          },
+          "422": {
+            "description": "Invalid token, name or grant"
+          },
+          "409": {
+            "description": "Station changed since opening the dialog"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token",
+                  "revision"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$",
+                    "writeOnly": true
+                  },
+                  "revision": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/reservation_catalog": {
       "get": {
         "summary": "List enabled reservation shops and their reservable tools",
@@ -21789,6 +22326,489 @@
                   "reason": {
                     "type": "string",
                     "description": "Required for release and rejection."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/welcomepi/reservations/preview": {
+      "post": {
+        "summary": "Preview a station-scoped reservation attendance scan",
+        "tags": [
+          "Reservations"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer credential issued to this station",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attendance decision and matching reservations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "action",
+                    "reservations",
+                    "blocked"
+                  ],
+                  "properties": {
+                    "action": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [
+                        "check_in",
+                        "check_out",
+                        null
+                      ]
+                    },
+                    "reservations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "resource",
+                          "endAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "resource": {
+                            "type": "string"
+                          },
+                          "endAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "blocked": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "resource",
+                              "endAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "resource": {
+                                "type": "string"
+                              },
+                              "endAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "reason"
+                            ],
+                            "properties": {
+                              "reason": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "confirmationToken": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown station credential"
+          },
+          "400": {
+            "description": "Missing scan data"
+          },
+          "403": {
+            "description": "Unauthorized scope, fob or confirmation"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cardUid"
+                ],
+                "properties": {
+                  "cardUid": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/welcomepi/reservations/confirm": {
+      "post": {
+        "summary": "Confirm a station-scoped reservation attendance scan",
+        "tags": [
+          "Reservations"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Bearer credential issued to this station",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attendance decision and matching reservations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "action",
+                    "reservations",
+                    "blocked"
+                  ],
+                  "properties": {
+                    "action": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [
+                        "check_in",
+                        "check_out",
+                        null
+                      ]
+                    },
+                    "reservations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "resource",
+                          "endAt"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "resource": {
+                            "type": "string"
+                          },
+                          "endAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "blocked": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "resource",
+                              "endAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "resource": {
+                                "type": "string"
+                              },
+                              "endAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "reason"
+                            ],
+                            "properties": {
+                              "reason": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown station credential"
+          },
+          "400": {
+            "description": "Missing scan data"
+          },
+          "403": {
+            "description": "Unauthorized scope, fob or confirmation"
+          },
+          "409": {
+            "description": "Reservation changed or busy"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cardUid",
+                  "confirmationToken"
+                ],
+                "properties": {
+                  "cardUid": {
+                    "type": "string"
+                  },
+                  "confirmationToken": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/welcomepi/station": {
+      "get": {
+        "summary": "Read WelcomePi station reservations",
+        "tags": [
+          "Reservations"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "description": "Display lookahead including the prefetch interval",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current and upcoming reservation rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "revision",
+                    "scope",
+                    "reservations"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "scope": {
+                      "type": "object",
+                      "properties": {
+                        "shops": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "tools": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "reservations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "title",
+                          "owner",
+                          "resources",
+                          "status",
+                          "start",
+                          "end",
+                          "checkedIn",
+                          "inScope"
+                        ],
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "owner": {
+                            "type": "string"
+                          },
+                          "resources": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "start": {
+                            "type": "string"
+                          },
+                          "end": {
+                            "type": "string"
+                          },
+                          "checkedIn": {
+                            "type": "boolean"
+                          },
+                          "inScope": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or revoked station token"
+          }
+        }
+      }
+    },
+    "/welcomepi/reservations/display": {
+      "post": {
+        "summary": "Read WelcomePi display reservations",
+        "tags": [
+          "Reservations"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current and upcoming reservation rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "title",
+                      "owner",
+                      "resources",
+                      "status",
+                      "start",
+                      "end",
+                      "checkedIn",
+                      "inScope"
+                    ],
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "owner": {
+                        "type": "string"
+                      },
+                      "resources": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "start": {
+                        "type": "string"
+                      },
+                      "end": {
+                        "type": "string"
+                      },
+                      "checkedIn": {
+                        "type": "boolean"
+                      },
+                      "inScope": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or revoked station token"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hours": {
+                    "type": "number"
+                  },
+                  "cardUid": {
+                    "type": "string",
+                    "description": "Limit to the verified fob owner for a personal agenda"
                   }
                 }
               }

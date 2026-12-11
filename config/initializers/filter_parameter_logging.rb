@@ -11,6 +11,7 @@ Rails.application.config.filter_parameters += [
   :secret,
   :secret_key_base,
   :token,
+  :card_uid,
   :api_key,
   :client_secret,
   :private_key,

@@ -5,18 +5,21 @@ from datetime import datetime, time, timedelta, timezone
 from enum import Enum, auto
 from zoneinfo import ZoneInfo
 
+from .config import DEFAULT_RESERVATION_HOURS
+
 
 EASTERN = ZoneInfo("America/New_York")
 UTC = timezone.utc
 HOME = "HTTPS://MEMBERS.MANCHESTERMAKERSPACE.ORG/HOME"
 PERSONAL_SECONDS = 120
 INFORMATION_SECONDS = 15 * 60
+RESERVATION_SCAN_PROMPT = "Your reservation? Scan your keyfob to check in/out!"
 INFORMATION_TITLES = {
     "eventbrite": "Upcoming Eventbrite events",
     "tasks": "Available volunteer tasks",
     "checkins": "Check-ins in the past 24 hours",
     "rates": "Membership Options",
-    "reservations": "Reservations in the next 8 hours",
+    "reservations": f"Reservations in the next {DEFAULT_RESERVATION_HOURS} hours",
     "impact": "This Week at the Makerspace",
 }
 HANDOFF_SECONDS = 30
@@ -160,6 +163,7 @@ class Screen:
 
     def __init__(self, started):
         self.page = "board"
+        self.reservation_heading = INFORMATION_TITLES["reservations"]
         self.greeting = False
         self.record_first = ""
         self.info_uid = None

@@ -8,8 +8,10 @@ module ReservationDisplayQuery
     disabled out_of_service canvas_today announcement_test_canvas_today].freeze
   BLACKOUT_FIELDS = %i[id shop_id title recurrence weekday start_time end_time start_date end_date].freeze
 
-  def self.reservations(criteria)
-    criteria.only(*RESERVATION_FIELDS).order_by(start_at: :asc, id: :asc).to_a
+  def self.reservations(criteria, window_end:)
+    now = Time.current
+    return criteria.only(*RESERVATION_FIELDS).order_by(start_at: :asc, id: :asc).to_a if window_end <= now
+    ReservationReadCache.rows(criteria, now: now)
   end
 
   def self.member_names(member_ids)

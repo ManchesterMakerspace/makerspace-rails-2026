@@ -1,6 +1,6 @@
 # WelcomePi
 
-WelcomePi is a read-only entrance kiosk for Raspberry Pi OS Lite **Trixie or Bookworm**. It draws directly to one HDMI display with Pillow and KMS. A successful door check-in or a tap on the local PN532 wakes the display and greets a member. Local taps only control this screen.
+WelcomePi is an entrance kiosk for Raspberry Pi OS Lite **Trixie or Bookworm**. It draws directly to one HDMI display with Pillow and KMS. A successful door check-in or a tap on the local PN532 wakes the display and greets a member. A station configured for reservation attendance can also confirm check-in or release reserved time through Rails.
 
 For a **Pi Zero W at 720p**, follow the [step-by-step setup guide](setup-pi0.MD). It covers the workstation transfer, GPIO wiring, Pi installer and separate first-welcome checks at the kiosk and the door. A working kiosk can [enroll for automatic updates from master](setup-pi0.MD#8-enable-automatic-updates-from-master). With Raspberry Pi OS's read-only root overlay enabled, an enrolled kiosk checks for updates before its first launch and can start the SD-card release offline. [Overlay setup and boot checks](setup-pi0.MD#raspberry-pi-os-read-only-root-overlay)
 
@@ -98,6 +98,7 @@ Set values in `/etc/welcomepi.env`. Restart the service after edits.
 
 | Variable | Use |
 | --- | --- |
+| `RAILS_URI` | HTTPS base URL for all WelcomePi requests to Rails. Defaults to `https://members.manchestermakerspace.org` when unset or blank. An explicit port or deployment path is supported. |
 | `MLAB_URI`, `LEDGER_URI` | Required. Read-only MongoDB URIs including the Rails source and Ledger database names respectively. Use the source database watched by ChangeStream2MQTT, normally `makerauth`. |
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS` | Host required. TLS defaults to `true` with port 8883. Explicit `false` defaults to 1883. |
 | `MQTT_CAFILE` | Optional PEM CA bundle for verifying the broker. Leave unset to use the OS trust store. [MQTT configuration](MQTT.MD#configure-the-pi) |
@@ -129,7 +130,7 @@ Grant MongoDB **find** access on these collections only. Aggregations use the sa
 | Rails | `members`, `cards`, `checkins`, `reservations`, `shops`, `tools`, `tool_checkouts`, `tool_checkout_requests`, `tool_groups`, `checkout_approvers`, `volunteer_tasks`, `volunteer_events`, `volunteer_credits`, `fix_tickets`, `eventbrite_events`, `slack_users` |
 | Ledger | `ledger_participants`, `ledger_catalog`, `ledger_awards`, `ledger_evidence`, `ledger_avatars`, `ledger_checkout_suggestions` |
 
-For the Eventbrite and rates cards, allow outbound HTTPS from the Pi to `members.manchestermakerspace.org` on port 443. The kiosk reads the public event and signup feeds without credentials. [Eventbrite feed](https://members.manchestermakerspace.org/eventbrite/events.json) · [Membership options feed](https://members.manchestermakerspace.org/api/invoice_options/signup)
+For the Eventbrite and rates cards, allow outbound HTTPS from the Pi to the host and port in `RAILS_URI` (default `members.manchestermakerspace.org:443`). The kiosk reads the public event and signup feeds without credentials. [Eventbrite feed](https://members.manchestermakerspace.org/eventbrite/events.json) · [Membership options feed](https://members.manchestermakerspace.org/api/invoice_options/signup)
 
 Grant the kiosk subscribe-only access to the door activity, directory and information-card topics in the MQTT guide. Grant the corresponding write access to the trusted door and change-stream publishers. With the original door and directory grants, the kiosk can still refresh each information card on its configured timer. For changes to trigger an earlier read, the broker must deliver the relevant collection topics. ChangeStream2MQTT sends **full member documents**, including sensitive fields. WelcomePi projects identity fields before queuing a directory event and keeps the directory, recent arrivals, agenda, kudos, and private image bytes in RAM. [Topics and broker ACL](MQTT.MD#what-crosses-the-broker)
 
@@ -159,7 +160,7 @@ Open `http://welcomepi.local:8080/index.html` from a signage browser on the kios
 | `/index.image` | The latest complete 1920 × 1080 PNG of the public board at normal brightness. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
 | `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current values. |
 
-The Pi caches the normal public PNG and any current public snapshot PNG in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders and volunteer opportunities. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
+The Pi caches the normal public PNG and any current public snapshot PNG in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders, volunteer opportunities and, on a scoped station, current and upcoming reservations. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
 
 **Last recorded door check-in** uses the scan time from the newest known database record. The daemon starts with its 16-hour history and then observes `checkins/insert`. **Last door activity announcement** uses the scan time reported on the door activity feed. A local fob tap operates the display. Replaying an old scan preserves its original age.
 
@@ -216,6 +217,28 @@ Keep one labeled child group per tile inside the main group. Each label begins w
 - With a local reader connected, a qualifying location reading can show **Scan fob below for personalized recommendations** on the awake public board. The first reading can prompt immediately. Each new reminder appears at a random position inside the upright HDMI insets. It stays there through lamp updates and clears on the next full redraw or reader disconnect. LAN viewers see the ordinary board.
 - The kiosk subscribes before loading its directory and reconciles changes received during that read. It rebuilds on reconnect, on ambiguous identity messages, and every five minutes while connected. On a gap it clears personal data and verifies new scans directly against MongoDB. A disconnected reader retries independently. Failed section reads retry on refresh. History is displayed on the board without waking the screen for replayed arrivals.
 
+### Reservation attendance and station permissions
+
+Set `RESERVATIONS_TIMEFRAME` to the lookahead in hours (default 8). `RESERVATIONS_STRIPE_REFRESH_MINUTES` controls the fallback refresh in positive whole minutes (default 30). A registered station reads its grants and stripe together at startup and on each fallback refresh, about 48 scheduled requests per day. Reservation, catalog, member and station MQTT notices trigger earlier refreshes. A personal agenda loads once and refreshes affected sections on change. Warnings, expiration and paging use the local clock.
+
+For display-only signage set `RESERVATIONS_TOOLS="Table Saw,Lathe"`, `RESERVATIONS_SHOPS="Metal Shop"`, or both. Name matching is case-insensitive and additive. During an HTTPS outage a registered Pi uses its last successful scope, stored per credential in its systemd state directory, or the local lists if no scope was ever received. An empty grant remains empty. Scans resume after successful authentication. A rejected credential clears the scoped display.
+
+The public HDMI and LAN stripe shows the booking title, member's first name and last initial, resources and Manchester times. **Pending** appears in orange and **Unpaid** in red. A bright red start time means the booking has started and the member has yet to check in. A bright red end time means less than 30 minutes remain. Both warnings can appear together. The information card and personal agenda put matching bookings first.
+
+| Principal | Grant needed for reservation attendance |
+| --- | --- |
+| WelcomePi on the portal | Verified HTTPS to the portal configured by `RAILS_URI`. The Pi reads grants and stripe rows at `GET /api/welcomepi/station`, and uses the reservation display and preview endpoints. Only `POST /api/welcomepi/reservations/confirm` writes attendance. |
+| WelcomePi on MongoDB and Redis | Retain the existing collection-scoped MongoDB `find` grants. Rails owns the Redis cache, credentials, audit events and booking writes. |
+| WelcomePi on MQTT | Subscribe to the station change topics and the reservation, catalog, checkout and membership changes in the broker guide. WelcomePi accepts both ID-only and full-document station notices. The bridge publishes notifications. [Broker ACLs](MQTT.MD) |
+
+1. Configure the broker ACLs for the installed bridge. Deploy the bridge station filter to keep station documents off MQTT. Create indexes with `bundle exec rails runner 'WelcomepiStation.create_indexes'` and `bundle exec rails runner 'ReservationAttendanceReceipt.create_indexes'`. Deploy Rails with MongoDB transaction support and Redis, install the updated Whenever schedule, and deploy the portal and kiosk.
+2. In **Member Portal Settings → WelcomePi Stations** select **Add station**. Enter a unique name and 64 hexadecimal characters or choose **Generate**. Copy the token before selecting **Save**. Install it as `WELCOMEPI_RAILS_TOKEN` in the Pi’s mode-0600 `/etc/welcomepi.env` and restart `welcomepi.service`. MongoDB stores only the SHA-256 digest.
+3. Select a shop, then **Entire shop** or individual tools. Choose **Add grant** and **Save**. A station starts with empty grants. Remove individual grants in **Edit station**. **Replace token** immediately invalidates the previous token. Update the Pi’s secret and restart its service after rotation. **Delete station** requires confirmation and revokes access permanently. Changes appear under **Settings & system** in the audit log.
+
+Tap an active member fob and the unassigned **Reservations** NDEF card on the attached PN532, in either order within 30 seconds. The member must own an approved, fee-free or fully paid booking that is ongoing or starts within 30 minutes. Another member's ongoing held reservation for an overlapping resource blocks that booking. Early check-in records arrival. Once a checked-in booking starts, scanning both cards again ends it immediately and releases the rest of its time. The booked fee is retained. A multi-tool reservation releases all of its tools together.
+
+Look for **You have Checked In** with the scheduled end time or **You have Checked Out** with the actual end time. These confirmations appear on HDMI after Rails commits. A failed confirmation calls for checking the current reservation before scanning again. If the stripe appears but scanning offers no action, check the Pi token and the station’s portal grants. Check HTTPS access for service failures. A single fob or a door arrival cannot confirm attendance.
+
 ### Information cards
 
 Any readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member card directory can open a list. Write a URI or Text record, then hold the tag steady on the local PN532. The reader checks URI records in card order and uses Text records only if the tag contains no URI records. The first value ending in a command below wins, regardless of letter case. For example, a Text record containing `Rates` or a URI ending in `/RATES` opens Membership Options. The kiosk treats the URI as text for this comparison.
@@ -226,7 +249,7 @@ Any readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member car
 | `tasks` | Available volunteer tasks, with task number, title, description, credit value, shop and prerequisite tools where applicable. |
 | `checkins` | Recorded door check-ins in the past 24 hours, newest first, including repeat visits. Each row shows the first name, last initial when known, and Manchester-local date and time. |
 | `rates` | The signup page’s **Membership Options**, with active promotions first, then regular plans. Includes prices, descriptions, household coverage and promotion end dates when available. |
-| `reservations` | Ongoing reservations and those starting within the next eight hours across shops. Shows approved, pending and unpaid bookings with booking title, first name and last initial, shop/tools, time range and status. Current bookings are marked **In progress**. |
+| `reservations` | Ongoing bookings across shops and starts within `RESERVATIONS_TIMEFRAME` hours (default 8). Shows title, short member name, shop/tools, time range and status. Current bookings are marked **In progress**. |
 | `impact` | **This Week at the Makerspace** shows community totals for the past seven days. The spotlight at the top cycles through the positive totals and their explanations once a minute. |
 
 The kiosk reads the list when it opens and every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` in `/etc/welcomepi.env` and restart `welcomepi.service`. A fresh MQTT change relevant to the open list starts a refresh within 30 seconds. For example, a reservation change refreshes the reservations card. Long lists turn pages every eight seconds.

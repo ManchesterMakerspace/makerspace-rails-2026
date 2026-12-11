@@ -300,7 +300,7 @@ module Service
         @scope_shop_ids = channel_id ? channel_shop_ids(channel_id, retained_shop_ids) : @shops.keys
         criteria = Reservation.blocking.where(:start_at.lt => @end_at, :end_at.gt => @start_at)
         criteria = criteria.where(:shop_id.in => @scope_shop_ids) if channel_id
-        @reservations = ReservationDisplayQuery.reservations(criteria)
+        @reservations = ReservationDisplayQuery.reservations(criteria, window_end: @end_at)
         @reservations_by_shop = @reservations.group_by { |reservation| reservation.shop_id.to_s }
         @member_names = load_member_names ? ReservationDisplayQuery.member_names(
           @reservations.select { |reservation| reservation.start_at >= @start_at }.map(&:member_id)

@@ -174,6 +174,38 @@ class Inputs(unittest.TestCase):
         delete = f'delete {epoch} {{"document": {json_util.dumps({"_id": member["_id"]})} }}'.encode()
         self.assertEqual(feed.message("members/delete", delete, False, NOW, 9)[3], {"_id": member["_id"]})
 
+    def test_station_bridge_formats_only_emit_invalidation_metadata(self):
+        settings = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"})
+        operations = ("changed", "insert", "update", "replace", "delete")
+        topics = [(f"welcomepi_stations/{op}", 2) for op in operations]
+        self.assertTrue(set(topics).isdisjoint(subscriptions(settings)))
+        settings = replace(settings, reservation_token="unit-test", floorplan_topics=("#",), snapshot_topics=("#",))
+        self.assertTrue(set(topics).issubset(subscriptions(settings)))
+        emit, stats = Mock(), Mock()
+        with patch("welcomepi.inputs.mqtt.Client") as factory:
+            factory.return_value.loop_start.return_value = 0
+            client = start_mqtt(settings, emit, stats)
+        station_id = ObjectId()
+        for op in operations:
+            doc = {"_id": station_id}
+            if op in ("insert", "update", "replace"):
+                doc.update(revision=4, token_digest="private", grants=["private"])
+            message = SimpleNamespace(topic=f"welcomepi_stations/{op}", retain=False,
+                                      payload=f'{op} 1 {json_util.dumps({"document": doc})}'.encode())
+            client.on_message(client, None, message)
+            args = (4,) if op == "update" else ()
+            emit.assert_called_once_with("station_changed", str(station_id), *args)
+            emit.reset_mock()
+            message.retain = True
+            client.on_message(client, None, message)
+            emit.assert_not_called()
+        for payload in (b'update 1 {"document":null}', b'update 1 {"document":{"name":"private"}}',
+                        b'insert 1 {"document":{"_id":"other"}}'):
+            client.on_message(client, None, SimpleNamespace(topic="welcomepi_stations/update",
+                                                            retain=False, payload=payload))
+        emit.assert_not_called()
+        stats.unparsed.assert_not_called()
+
     def test_subscribe_ack_before_trusting_cache_and_malformed_event(self):
         settings = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"})
         emit = Mock()
@@ -324,6 +356,110 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertEqual((self.k.screen.page, self.k.screen.info_uid), (command, uid))
         return permission
+
+    def test_quiet_stripe_waits_30_minutes_but_mqtt_changes_refresh_immediately(self):
+        self.k.settings = replace(self.k.settings, reservation_shops=("wood",))
+        self.k.tick()
+        self.finish("stripe", [])
+        self.at = 1799
+        self.k.tick()
+        self.assertFalse(any(name == "stripe" for name, _ in self.k.jobs))
+        self.at = 1800
+        self.k.tick()
+        self.assertTrue(any(name == "stripe" for name, _ in self.k.jobs))
+        for _ in range(3):
+            self.k.handle(("information_change", "reservations", self.at))
+        self.finish("stripe", [])
+        self.k.tick()
+        self.assertEqual(sum(name == "stripe" for name, _ in self.k.jobs), 1)
+
+    def test_quiet_personal_agenda_only_refreshes_changed_section(self):
+        self.preload()
+        self.local_card("AA")
+        self.k.tick()
+        for name in ("reservations", "events", "opportunities"):
+            self.finish(name, [])
+        self.at += 20
+        self.k.tick()
+        self.assertFalse(any((n, self.k.screen_tag()) in self.k.jobs for n in ("reservations", "events", "opportunities")))
+        self.k.handle(("information_change", "eventbrite_events", self.at))
+        self.k.tick()
+        self.assertTrue(any(n == "events" for n, _ in self.k.jobs))
+        self.assertFalse(any(n == "reservations" for n, _ in self.k.jobs))
+
+    def test_station_notices_refresh_matching_station_and_preserve_scan_on_guard_update(self):
+        self.k.station = SimpleNamespace(online=True, metadata={"id": "mine", "revision": 3})
+        self.k.set_attendance_enabled(True)
+        self.k.stripe_due = 100
+        self.k.handle(("station_changed", "other", 4))
+        self.k.handle(("station_changed", "mine", 3))
+        self.assertEqual(self.k.stripe_due, 100)
+        self.assertTrue(self.k.attendance.online)
+        for notice in (("station_changed", "mine", 4), ("station_changed", "mine")):
+            self.k.stripe_due = 100
+            self.k.handle(notice)
+            self.assertEqual(self.k.stripe_due, 0)
+            self.assertFalse(self.k.attendance.online)
+
+    def test_reservation_confirmation_in_either_physical_scan_order(self):
+        self.preload()
+        self.k.settings = replace(self.k.settings, reservation_shops=("wood",), reservation_token="unit-test")
+        self.k.attendance.settings = self.k.settings
+        self.k.set_attendance_enabled(True)
+        row = {"resource": "Wood · Lathe", "endAt": "2026-11-22T16:00:00Z"}
+        for member_first, action, heading in [(True, "check_in", "You have Checked In"),
+                                             (False, "check_out", "You have Checked Out")]:
+            self.at += 1
+            if not member_first:
+                self.information_card("CC", "reservations")
+            self.local_card("AA")
+            self.finish("attendance_preview", {"action": action, "confirmationToken": "one-action",
+                                               "reservations": [row], "blocked": []})
+            if member_first:
+                self.assertIn("Scan the Reservations card", self.k.attendance.notice[0])
+                self.information_card("CC", "reservations")
+            self.assertIsNone(self.k.attendance.notice)
+            self.finish("attendance_confirm", {"action": action, "reservations": [row], "blocked": []})
+            self.assertEqual(self.k.attendance.notice[0], heading)
+            self.assertIn("Wood · Lathe", self.k.attendance.notice[1][0])
+            self.assertIn("11:00 AM EST", self.k.attendance.notice[1][0])
+            self.assertNotIn(heading, str(self.k.board_data))
+            self.at += 8
+            self.k.tick()
+            self.assertIsNone(self.k.attendance.notice)
+
+    def test_expired_or_interrupted_pair_and_failed_commit_cannot_confirm(self):
+        self.preload()
+        self.k.settings = replace(self.k.settings, reservation_shops=("wood",), reservation_token="unit-test")
+        self.k.attendance.settings = self.k.settings
+        self.k.set_attendance_enabled(True)
+        self.information_card("CC", "reservations")
+        self.at += 31
+        self.local_card("AA")
+        self.finish("attendance_preview", {"action": "check_in", "confirmationToken": "one-action",
+                                           "reservations": [{"resource": "Wood"}]})
+        self.assertFalse(any(name == "attendance_confirm" for name, _ in self.k.jobs))
+        self.information_card("DD", "rates")
+        self.information_card("CC", "reservations")
+        self.assertFalse(any(name == "attendance_confirm" for name, _ in self.k.jobs))
+        self.local_card("AA")
+        self.finish("attendance_preview", {"action": "check_in", "confirmationToken": "new-action",
+                                           "reservations": [{"resource": "Wood"}]})
+        self.finish("attendance_confirm", error=OSError("offline"))
+        self.assertIn("could not be confirmed", self.k.attendance.notice[0])
+
+    def test_second_card_at_deadline_can_finish_its_preview_after_the_deadline(self):
+        self.preload()
+        self.k.settings = replace(self.k.settings, reservation_tools=("saw",), reservation_token="unit-test")
+        self.k.attendance.settings = self.k.settings
+        self.k.set_attendance_enabled(True)
+        self.information_card("CC", "reservations")
+        self.at += 30
+        self.local_card("AA")
+        self.at += 2
+        self.finish("attendance_preview", {"action": "check_out", "confirmationToken": "checkout",
+                                           "reservations": [{"resource": "Saw"}]})
+        self.assertTrue(any(name == "attendance_confirm" for name, _ in self.k.jobs))
 
     def test_impact_card_spotlights_for_a_full_minute_independently_of_pages_and_reads(self):
         self.preload()

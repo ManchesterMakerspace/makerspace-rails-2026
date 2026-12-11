@@ -358,7 +358,7 @@ module Service
             shop_id: shop.id,
             :start_at.lt => day_end,
             :end_at.gt => day_start
-          )
+          ), window_end: day_end
         )
         member_names = ReservationDisplayQuery.member_names(reservations.map(&:member_id))
         tool_ids = reservations.flat_map { |reservation| Array(reservation.tool_ids) }.compact.map(&:to_s).uniq

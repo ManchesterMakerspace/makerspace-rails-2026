@@ -26,6 +26,15 @@ class FakeMqtt:
 
 
 class ReservationDaemonTest(unittest.TestCase):
+    def test_timeframe_and_existing_environment_override_precedence(self):
+        env = {"MLAB_URI": "mongodb://example/db", "MQTT_HOST": "mqtt", "WINDOW_HOURS": "5",
+               "RESERVATIONS_TIMEFRAME": "2.5"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(res2mqtt.load_settings(res2mqtt.parse_args([])).window_hours, 2.5)
+            self.assertEqual(res2mqtt.load_settings(res2mqtt.parse_args(["--window-hours", "4"])).window_hours, 4)
+            del os.environ["RESERVATIONS_TIMEFRAME"]
+            self.assertEqual(res2mqtt.load_settings(res2mqtt.parse_args([])).window_hours, 5)
+
     def setUp(self):
         self.shop_id, self.tool_id, self.member_id = ObjectId(), ObjectId(), ObjectId()
         settings = res2mqtt.Settings("mongodb://example/db", None, "mqtt")

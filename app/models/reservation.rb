@@ -33,6 +33,23 @@ class Reservation
 
   field :start_at, type: Time
   field :end_at, type: Time
+  field :cache_revision, type: String
+  around_save :track_cached_save
+  around_destroy ->(_record, operation) { ReservationReadCache.with_change(&operation) }
+
+  # Mongoid atomic sets bypass save callbacks (calendar and Slack deliveries).
+  def set(setters)
+    ReservationReadCache.with_change { super(setters.merge(cache_revision: SecureRandom.uuid)) }
+  end
+
+  def track_cached_save
+    self.cache_revision = SecureRandom.uuid
+    ReservationReadCache.with_change { yield }
+  end
+
+  field :checked_in_at, type: Time
+  field :checked_out_at, type: Time
+  field :original_end_at, type: Time
   field :status, type: String, default: "approved"
   field :approval_reasons, type: Array, default: []
   field :approval_details, type: Array, default: []

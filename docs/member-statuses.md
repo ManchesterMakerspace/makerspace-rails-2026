@@ -53,8 +53,7 @@ status except `revoked` and `suspended`, because a lapsed member can still be
 The [WelcomePi entrance display](../tools/WelcomePi/README.md) applies this
 condition and requires a unique active card linked to an unmerged member.
 Expiration, card invalidation, and membership changes clear an ineligible
-personal display. Local taps control the screen without recording door events
-or changing member status.
+personal display. Two-card reservation attendance uses the same active-member gate. It writes reservation attendance and leaves door history and member status intact.
 
 On the public impact card, **New members joined** follows the Rails dashboard.
 It counts `activeMember` and `pending` members with a start date in the past

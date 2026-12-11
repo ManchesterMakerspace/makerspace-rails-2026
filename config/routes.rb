@@ -83,6 +83,10 @@ Rails.application.routes.draw do
 
     # Public runtime config — serves env vars to React client at runtime
     get '/config', to: 'client_config#index'
+    post '/welcomepi/reservations/display', to: 'welcomepi_reservations#display'
+    get '/welcomepi/station', to: 'welcomepi_reservations#station'
+    post '/welcomepi/reservations/preview', to: 'welcomepi_reservations#preview'
+    post '/welcomepi/reservations/confirm', to: 'welcomepi_reservations#confirm'
     get '/home', to: 'home#show'
 
     # Firebase authentication — public endpoints (no Devise session required)
@@ -362,6 +366,9 @@ Rails.application.routes.draw do
             post :reassign
             post :dismiss
           end
+        end
+        resources :welcomepi_stations, only: %i[index create update destroy] do
+          post :replace_token, on: :member
         end
         resources :templates, only: [:index] do
           member do

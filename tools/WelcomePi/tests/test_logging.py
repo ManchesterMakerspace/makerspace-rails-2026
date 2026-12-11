@@ -213,7 +213,7 @@ class SyslogTests(unittest.TestCase):
                 log.info("[udp-test] Card scan at MQTT checkins/insert (Door A), member Test Member")
                 log.warning("[udp-test] No valid member found at local PN532 UART")
                 log.error("[udp-test] MongoDB timeout\n%s p@ss mqtt-private slack-private",
-                          config.rails_uri + "?authMechanism=x")
+                          config.mlab_uri + "?authMechanism=x")
                 logging.getLogger("welcomepi.inputs.checkin").debug("[udp-test] Received MQTT check-in")
             # PyMongo can finish a heartbeat asynchronously after its test client closes.
             messages, false_settings = [], []

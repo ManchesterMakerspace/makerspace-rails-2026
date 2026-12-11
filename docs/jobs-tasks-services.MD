@@ -2,6 +2,12 @@
 
 ## WelcomePi entrance display
 
+The Rails reservation cache subscriber records durable revisions across save, destroy, atomic field updates, invoice failure cleanup and reservation status normalization. Read-only portal, calendar, Slack and station consumers share unexpired records. Readers bypass incomplete writes and use MongoDB during a Redis outage. Station authorization and final booking mutations revalidate in MongoDB. [Reservation caching](reservation-performance.MD#station-and-reservation-reads)
+
+Every ten minutes `ReservationAttendanceReceipt.retry_pending!` retries checkout receipts whose external updates could not be enqueued. Operators may run `bundle exec rails runner 'ReservationAttendanceReceipt.retry_pending!'` after a queue outage. A per-receipt lock serializes replay with this recovery pass. Failed handoffs log the receipt ID and retain the pending work. Deploy the updated Whenever schedule with Rails.
+
+`ReservationAttendance` serves the station-authenticated preview and confirm requests. Preview reads the fob, current scope, booking fees and resource overlaps. Confirmation revalidates under the member/shop locks, commits the reservation changes and a replay receipt in one MongoDB transaction, then queues the existing Calendar, Slack reminder, canvas and announcement synchronization for released bookings. Replaying the confirmation can finish interrupted synchronization. The Pi refreshes the stripe on collection changes and updates time warnings locally. The Pi uses read-only database credentials and subscribes to ID-only station changes. [Station grants and rotation](../tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
+
 After WelcomePi presents a complete agenda for a local fob tap on HDMI, it reads the latest unexpired checkout suggestion in the background. An answer belongs to the current card and screen generation. If the entire paragraph fits, the agenda redraws without a tap, displacing no existing content. The local details screen also reads the suggestion alongside the character sheet or above kudos and current checkouts. An unavailable suggestion leaves those views unchanged. Only the separate Ledger recommendations worker generates paragraphs and handles requested Slack DMs. No Rails job or cron entry runs that worker.
 
 When `SNAPSHOT_TOPIC` is configured, the MQTT callback reserves one slot for a camera image. A background worker runs a cancellable HTTP(S) GET with an eight-second deadline and byte cap. It checks the image header against the Pi’s fixed 2,073,600-pixel budget before verification and decoding with Pillow. A decoded image can wait 30 seconds for a physical QR. Its first HDMI presentation starts a separate 30-second overlay and frees the slot. Later public-board presentations enable a full-brightness LAN overlay for the remainder of that window. Expired and superseded PNG encodes are discarded. All image data stays in RAM. [Snapshot operation](../tools/WelcomePi/README.md#camera-snapshots)
@@ -58,8 +64,8 @@ connected output. When a fixed socket loses its monitor, the service keeps
 listening for scans and resumes on that socket after reconnection. Cable loss
 produces one warning naming the port. Reconnection produces an INFO entry.
 Both also go to stderr, visible in `journalctl -b -u welcomepi.service`,
-including when syslog goes to a remote collector. Local taps only
-control the display. Database access is read-only. The optional Slack credential
+including when syslog goes to a remote collector. Local taps control the display
+and paired reservation scans can confirm attendance over HTTPS. The Pi's direct database access is read-only. The optional Slack credential
 reads the current Ledger avatar into RAM. When the 512-pixel download fails
 content validation, the kiosk tries Slack's other private URL if available,
 then the same revision's 1254-pixel JPEG. For either size, the kiosk checks
@@ -125,7 +131,7 @@ read the public portal’s HTTPS event and signup feeds. `tasks`, `checkins` and
 `reservations` read the Rails MongoDB collections with the kiosk’s existing
 read grants. The check-in screen lists individual visits from the last 24 hours
 with first name, last initial and local date/time. Reservations include
-ongoing bookings and starts in the next eight hours. The kiosk pages long lists
+ongoing bookings and starts within `RESERVATIONS_TIMEFRAME` (default eight hours). The kiosk pages long lists
 every eight seconds and reads the active list every five minutes by default,
 retrying failed reads. Set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` in
 `/etc/welcomepi.env` to change the interval. A relevant MQTT change starts a
