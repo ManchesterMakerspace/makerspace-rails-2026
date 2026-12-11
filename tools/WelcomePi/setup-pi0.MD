@@ -109,6 +109,8 @@ Give the kiosk MongoDB **find** access on the collections in the [access table](
 sudo reboot
 ```
 
+Before installing a revision-enabled Pi, finish the [directory rollout checks](MQTT.MD#directory-rollout). A tokenless kiosk needs collection-scoped read access to the head and changed-ID journal. A provisioned kiosk uses its station token at the two directory endpoints. A 401 requires correcting the token. A 503 means the tracker has yet to verify a fresh source marker. Confirm the clock on the MongoDB primary, Rails host and Pi.
+
 ## 6. Check the hardware and start the generic board
 
 Reconnect from the workstation with `ssh makeradmin@welcomepi.local`. Check the clock, available interfaces, display and connections before starting the service.

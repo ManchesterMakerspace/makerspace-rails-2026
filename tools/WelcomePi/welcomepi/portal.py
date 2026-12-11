@@ -4,6 +4,7 @@ from decimal import Decimal
 import json
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import polling
 from .state import local_datetime
 
 
@@ -19,6 +20,7 @@ def feed(url):
     # The public event feed permits shared caches to keep a response for hours.
     request = Request(url, headers={"Accept": "application/json", "User-Agent": "WelcomePi",
                                               "Cache-Control": "no-cache"})
+    polling.check()
     with build_opener(NoRedirect()).open(request, timeout=5) as response:
         payload = response.read(MAX_RESPONSE + 1)
     if len(payload) > MAX_RESPONSE:

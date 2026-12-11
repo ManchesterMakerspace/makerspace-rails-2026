@@ -128,7 +128,10 @@ Grant MongoDB **find** access on these collections only. Aggregations use the sa
 | Database | Collections |
 | --- | --- |
 | Rails | `members`, `cards`, `checkins`, `reservations`, `shops`, `tools`, `tool_checkouts`, `tool_checkout_requests`, `tool_groups`, `checkout_approvers`, `volunteer_tasks`, `volunteer_events`, `volunteer_credits`, `fix_tickets`, `eventbrite_events`, `slack_users` |
+| Rails, tokenless Pi only | `welcomepi_directory_head`, `welcomepi_directory_changes` |
 | Ledger | `ledger_participants`, `ledger_catalog`, `ledger_awards`, `ledger_evidence`, `ledger_avatars`, `ledger_checkout_suggestions` |
+
+A provisioned station reads directory metadata over HTTPS with its existing bearer token. A rejected token requires correction in the station configuration. [Provisioning and commissioning](MQTT.MD#directory-rollout)
 
 For the Eventbrite and rates cards, allow outbound HTTPS from the Pi to the host and port in `RAILS_URI` (default `members.manchestermakerspace.org:443`). The kiosk reads the public event and signup feeds without credentials. [Eventbrite feed](https://members.manchestermakerspace.org/eventbrite/events.json) · [Membership options feed](https://members.manchestermakerspace.org/api/invoice_options/signup)
 
@@ -215,7 +218,8 @@ Keep one labeled child group per tile inside the main group. Each label begins w
 - To reduce monitor burn-in, the public board alternates light and dark colors and moves the portal QR through four corners. It advances when it reopens or after seven minutes on screen by default. Greetings, agendas and details each get a different layout on the next visit. Their colors and positions stay steady while you read or wait for more rows.
 - A fresh check-in from any door, a distinct local fob tap, or a qualifying `LOCATION_NAME` reading brightens the awake board. It dims again after the configured interval (15 minutes by default). Greetings, personal pages and information cards stay at normal brightness. To repeat a tap, lift the fob and present it again.
 - With a local reader connected, a qualifying location reading can show **Scan fob below for personalized recommendations** on the awake public board. The first reading can prompt immediately. Each new reminder appears at a random position inside the upright HDMI insets. It stays there through lamp updates and clears on the next full redraw or reader disconnect. LAN viewers see the ordinary board.
-- The kiosk subscribes before loading its directory and reconciles changes received during that read. It rebuilds on reconnect, on ambiguous identity messages, and every five minutes while connected. On a gap it clears personal data and verifies new scans directly against MongoDB. A disconnected reader retries independently. Failed section reads retry on refresh. History is displayed on the board without waking the screen for replayed arrivals.
+- The kiosk subscribes before loading both directory collections at one verified snapshot time. It buffers arriving revisions during the load. Every five minutes while awake it checks the head. An unchanged head costs one metadata read. A gap or reconnect fetches the changed IDs and applies updates and deletions through a fixed target. Cold startup, a generation change or expired history requires a full snapshot.
+- During dim or sleep, scheduled reads of directory, board, station, reservations, Rails and Ledger pause. Queued periodic work is cancelled. MQTT changes, the fob reader and LAN pages continue from RAM. The same inactivity timers apply headless. Unplugging HDMI by itself leaves the read schedule active. Wake refreshes each overdue source once. Until continuity is verified, a presented fob needs a live UID and owner check before opening a personal page or accepting an unassigned information card.
 
 ### Reservation attendance and station permissions
 

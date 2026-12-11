@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
+from . import polling
 from .config import DEFAULT_RAILS_URI
 from .portal import MAX_RESPONSE, NoRedirect
 
@@ -22,6 +23,7 @@ def request(token, url, data=None):
     req = Request(url, data=None if data is None else json.dumps(data).encode(),
                   headers={"Accept": "application/json", "Content-Type": "application/json",
                            "Cache-Control": "no-store", "Authorization": "Bearer " + token})
+    polling.check()
     with build_opener(NoRedirect()).open(req, timeout=5) as response:
         raw = response.read(MAX_RESPONSE + 1)
     if len(raw) > MAX_RESPONSE:

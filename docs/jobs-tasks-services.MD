@@ -44,8 +44,11 @@ The `welcomepi.service` process also listens on all IPv4 interfaces on TCP port 
 LAN clients can read `/index.html`, the cached PNG at `/index.image`, and daemon
 statistics at `/stats.html` without signing in. **Main script last updated**
 shows the installed `welcomepi/__main__.py` file's modification time. The public board refreshes its
-data once a minute even without HDMI, during sleep, and during personal or
-information-card sessions. A background worker encodes the current public page
+data once a minute while awake, including without HDMI and during personal or
+information-card sessions. After the directory loads, the volunteer leaderboard and direct
+reservation polls resolve display names from its cached members. Dimmed and sleeping
+kiosks continue LAN rendering from RAM.
+A background worker encodes the current public page
 at full brightness after HDMI presentation when a monitor is showing the board.
 An encoding failure keeps the last complete image available and retries after
 five seconds. If the port is occupied, the display continues operating and the
@@ -177,10 +180,24 @@ These readings, a fresh arrival at any door, or a local tap (including an unreco
 restore normal brightness on the awake board. Background refreshes and replayed arrivals
 leave the dimming timer alone. A recognized information card can also wake
 HDMI from standby and open its public list.
-While visible, the board refreshes every minute and at
-Eastern midnight. The directory rebuilds after MQTT subscription, after gaps,
-and periodically. During recovery, the kiosk looks up the member in MongoDB
-before opening the agenda. Reader discovery probes the enabled I²C adapter for PN532
+While awake, the board refreshes every minute and at Eastern midnight. The kiosk
+subscribes first, loads members and cards at the same verified MongoDB snapshot, and
+applies buffered batches. Each five-minute check reads only the head when unchanged.
+Gaps and reconnects use the fixed-target changed-ID journal. A new generation or
+expired journal requires a new snapshot. Dim and sleep pause scheduled database
+and Rails reads, including retries and fallbacks. An overdue first tap uses one
+live snapshot lookup to verify the UID and owner or confirm an unregistered card.
+
+`WelcomepiDirectory` serves synchronous, no-store reads to authenticated stations.
+Operators run `python directory_sync.py indexes` to create the five collections and their indexes and
+`python directory_sync.py roles` to provision the reader, tracker and publisher roles.
+The independent ChangeStream2MQTT tracker commits the source marker, resume token,
+revision and changes before its optional publisher sends to MQTT. A head older
+than 60 seconds yields HTTP 503. A missing revision or replaced generation yields
+410. Both workers can restart independently of legacy forwarding. See the
+[rollout and rollback procedure](../tools/WelcomePi/MQTT.MD#directory-rollout).
+
+Reader discovery probes the enabled I²C adapter for PN532
 firmware, then tries UART. If neither responds it logs a warning and retries
 while the display handles door check-ins. Syslog records reader selection,
 frame submission latency and each scan's verified member name and source.

@@ -13,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from PIL import Image
 from pymongo.errors import PyMongoError
 
+from . import polling
 from .impact import Metric
 from .logs import AVATAR_LOG, driver_detail
 
@@ -193,6 +194,7 @@ class PrivateFileRedirect(HTTPRedirectHandler):
         # A redirect is not permission to forward a bearer token to another host.
         if urlsplit(newurl).scheme != "https" or urlsplit(newurl).netloc != urlsplit(req.full_url).netloc:
             return None
+        polling.check()
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -202,6 +204,7 @@ class AvatarFileError(Exception):
 
 def avatar_file_info(opener, headers, file_id):
     url = "https://slack.com/api/files.info?" + urlencode({"file": file_id})
+    polling.check()
     with opener.open(Request(url, headers=headers), timeout=4) as response:
         info = json.loads(response.read(128 * 1024))
     if not isinstance(info, dict):
@@ -260,6 +263,7 @@ def log_avatar_html(file_id, request, response, data):
 
 def read_avatar_jpeg(opener, request, file_id, side, file_size):
     try:
+        polling.check()
         response = opener.open(request, timeout=4)
     except HTTPError as error:
         response = error  # urllib exposes the server's error page as a readable response.

@@ -194,6 +194,7 @@ Admin/Board or the shop's assigned resource manager.
 Current consumers include:
 
 - Only portal admins can manage WelcomePi stations, change grants, replace tokens and delete stations. Each mutation records the acting admin in the settings audit log.
+- A current station bearer token also permits reading directory revision metadata and changed IDs. Both endpoints require a valid token regardless of the station's reservation grants. Tokenless kiosks use a separate read-only MongoDB grant. A kiosk with a rejected token suspends directory access until authentication succeeds. [Directory API](public-resources.MD#welcomepi-station-directory)
 - WelcomePi reservation attendance requires an active fob with a unique, unmerged, fully active and unexpired owner. The owner can confirm only their eligible bookings in the station's authorized scope. Local two-card confirmation releases only that member's ongoing checked-in reservations. Door scans and portal sign-in do not authorize station writes.
 - WelcomePi uses a verified local fob to show actionable individual-tool checkout requests.
   The kiosk combines shop manager tags on Resource Manager, admin and board roles with

@@ -41,8 +41,7 @@ class Reads(TestCase):
         self.member = self.source.identity(self.uid, self.now)
 
     def test_exact_unique_card_and_unexpired_unmerged_member(self):
-        self.assertEqual(self.member, self.source.directory().lookup(self.uid, self.now))
-        self.assertEqual(self.member, self.source.directory().lookup(self.uid.lower(), self.now))
+        self.assertEqual(self.member, self.source.identity(self.uid, self.now))
         self.assertEqual(self.member, self.source.identity(self.uid.lower(), self.now))
         self.assertIsNone(self.source.identity("04B0", self.now))
         self.assertEqual(self.source.scan_identity("04B0", self.now), (None, CardMatch.ABSENT))
@@ -53,7 +52,7 @@ class Reads(TestCase):
         self.db.members.update_one({"_id": self.id}, {"$unset": {"merged_at": ""}})
         self.db.cards.insert_one({"uid": self.uid.lower(), "validity": "lost"})
         self.assertEqual(self.source.scan_identity(self.uid, self.now), (None, CardMatch.UNLINKED))
-        self.assertIsNone(self.source.directory().lookup(self.uid, self.now))
+        self.assertIsNone(self.source.identity(self.uid, self.now))
 
     def test_impact_counts_signoffs_verified_tours_and_dashboard_members_in_window(self):
         start = self.now - timedelta(days=7)
@@ -131,12 +130,10 @@ class Reads(TestCase):
         self.db.members.insert_one({"_id": other_id, "firstname": "Robin", "lastname": "Demo",
                                     "status": "activeMember", "expirationTime": self.member.expires_ms})
         self.db.cards.insert_one({"uid": "0004A0", "member_id": other_id, "validity": "activeMember"})
-        directory = self.source.directory()
-        for lookup in (directory.lookup, self.source.identity):
-            self.assertEqual(lookup("0004A0", self.now).member_id, other_id)
-            self.assertEqual(lookup(self.uid, self.now).member_id, self.id)
-            for missing in (None, "", "Robin Demo"):
-                self.assertIsNone(lookup(missing, self.now))
+        self.assertEqual(self.source.identity("0004A0", self.now).member_id, other_id)
+        self.assertEqual(self.source.identity(self.uid, self.now).member_id, self.id)
+        for missing in (None, "", "Robin Demo"):
+            self.assertIsNone(self.source.identity(missing, self.now))
 
     def test_held_reservations_overlap_half_open_window(self):
         shop = self.db.shops.insert_one({"name": "Wood"}).inserted_id

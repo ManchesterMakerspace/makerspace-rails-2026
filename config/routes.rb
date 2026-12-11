@@ -85,6 +85,8 @@ Rails.application.routes.draw do
     get '/config', to: 'client_config#index'
     post '/welcomepi/reservations/display', to: 'welcomepi_reservations#display'
     get '/welcomepi/station', to: 'welcomepi_reservations#station'
+    get '/welcomepi/directory/head', to: 'welcomepi_directory#show'
+    get '/welcomepi/directory/changes', to: 'welcomepi_directory#changes'
     post '/welcomepi/reservations/preview', to: 'welcomepi_reservations#preview'
     post '/welcomepi/reservations/confirm', to: 'welcomepi_reservations#confirm'
     get '/home', to: 'home#show'
