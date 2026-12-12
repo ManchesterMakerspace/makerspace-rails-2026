@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from pymongo.errors import PyMongoError
 
+from welcomepi.blueprint import lines
+from welcomepi.discovery import FLOORS
 from welcomepi.config import Settings
 from welcomepi.data import RailsData, database_provider
 from welcomepi.directory import DirectoryReader
@@ -35,6 +37,12 @@ def read_collections(uri, collections):
     finally:
         listener.closing = True
         db.client.close()
+
+
+def probe_floors():
+    for floor in FLOORS:
+        if not lines(floor).getbbox():
+            raise CheckFailed(f"Floor {floor} is empty")
 
 
 def probe_directory(settings):
@@ -143,6 +151,8 @@ def run_checks(settings, args):
         checks.extend([
             ("Verified directory head and journal access", probe_directory, (settings,)),
             ("Rails member, card and check-in reads", read_collections, (settings.mlab_uri, ("members", "cards", "checkins"))),
+            ("Tool discovery floorplans", probe_floors, ()),
+            ("Tool locations and member Slack links", read_collections, (settings.mlab_uri, ("locations", "slack_users"))),
             ("Checkout screen reads", read_collections,
              (settings.mlab_uri, ("checkout_approvers", "tool_checkout_requests", "tool_groups", "tool_checkouts", "tools", "shops"))),
             ("Ledger participant read", read_collections, (settings.ledger_uri, ("ledger_participants", "ledger_checkout_suggestions"))),

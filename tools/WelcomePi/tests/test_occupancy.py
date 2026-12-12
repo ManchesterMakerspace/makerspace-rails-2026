@@ -285,12 +285,14 @@ class WorkshopStrip(unittest.TestCase):
         snap = self.state.snapshot()
         screen = Screen(0)
         for page in (*INFORMATION_TITLES, "board"):
+            if page == "tool":
+                continue
             screen.page = page
             for variant in (0, 1):
                 band, (x, y) = lamp_strip((800, 480), screen, variant, False, (5, 10, 15, 20), snap)
                 self.assertEqual((x, band.width), (5, 780))
                 self.assertEqual(y, 10 if variant and page != "impact" else 460 - band.height)
-        for page in ("welcome", "agenda", "details", "sleep"):
+        for page in ("welcome", "agenda", "details", "sleep", "tool"):
             screen.page = page
             self.assertIsNone(lamp_strip(FULL_HD, screen, 0, False, (0, 0, 0, 0), snap))
         screen.page = "board"
@@ -390,9 +392,9 @@ class OutputUpdates(unittest.TestCase):
             for bg in ("red", "blue"):
                 frame = Image.new("RGB", output.size, bg)
                 output.present(frame)
-                for color in ("orange", "pink", "purple"):
+                for color, pos in (("orange", (2, 1)), ("pink", (2, 1)), ("purple", (0, 3)), ("white", (1, 2))):
                     patch_image = Image.new("RGB", (3, 1), color)
-                    output.present_strip(patch_image, (2, 1))
-                    frame.paste(patch_image, (2, 1))
+                    output.present_strip(patch_image, pos)
+                    frame.paste(patch_image, pos)
                     rotated = frame.transpose(TRANSPOSE[angle]) if angle else frame
                     self.assertEqual(output.maps[1-output.back], rotated.tobytes("raw", "BGRX", stride, 1))

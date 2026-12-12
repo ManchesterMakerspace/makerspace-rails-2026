@@ -101,7 +101,7 @@ class Output:
         fb = self.frames[self.back]
         self.maps[self.back][:] = image.tobytes("raw", "BGRX", fb.stride(0), 1)
         self.flip()
-        self.patch_ready = False
+        self.last_patch = None
 
     def present_strip(self, image, position):
         x, y = position
@@ -115,9 +115,10 @@ class Output:
         if self.angle:
             image = image.transpose(TRANSPOSE[self.angle])
         dest = self.maps[self.back]
-        if not self.patch_ready:
-            # The back buffer may still contain a different page. Seed it once
-            # after each full paint, then each flip replaces the entire strip.
+        region = (x, y, image.size)
+        if self.last_patch != region:
+            # The back buffer may still have a different page or the previous
+            # marker, viewport or countdown. Seed it whenever the region changes.
             dest[:] = memoryview(self.maps[1 - self.back])
         stride = self.frames[self.back].stride(0)
         row_bytes = image.width * 4
@@ -126,7 +127,7 @@ class Output:
             start = (y + row) * stride + x * 4
             dest[start:start + row_bytes] = pixels[row * row_bytes:(row + 1) * row_bytes]
         self.flip()
-        self.patch_ready = True
+        self.last_patch = region
 
     def flip(self):
         fb = self.frames[self.back]

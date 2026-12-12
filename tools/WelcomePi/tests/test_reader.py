@@ -144,6 +144,10 @@ class ReaderTests(unittest.TestCase):
         text, uri = ndef.TextRecord, ndef.UriRecord
         cases = [
             ([text("SKILLS")], "skills"),
+            ([text("ToOl")], "tool"),
+            ([uri("https://example.org/TOOL")], "tool"),
+            ([text("Discover-WiLd")], "wild"),
+            ([uri("https://example.org/WILD")], "wild"),
             ([uri("https://example.org/kiosk/BusyTimes")], "busytimes"),
             ([text("workshopactivity")], "workshopactivity"),
             ([text("checkins"), uri("https://example.org/home"), uri("https://example.org/TaSks"),

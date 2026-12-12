@@ -186,6 +186,18 @@ At the kiosk's configured syslog destination, **DEBUG** marks receipt on either 
 1. On the Pi, run `sudo bash setup.sh check` from the transferred WelcomePi directory. The check prints the number of acknowledged subscriptions for the configured roots. Grant any listed missing reads for both spellings of your floorplan roots and rerun the check.
 2. Run `sudo bash setup.sh watch-door`, wait for **Listening**, then use a working fob at a matching door. The observer reports any missing information-screen grants and continues listening for a door check-in for up to 90 seconds. It reports the received topic and whether the record included a UID. [Door commissioning procedure](setup-pi0.MD)
 
+## Tool Discovery database grant
+
+Before deploying the `tool` and `wild` cards, add `find` on `locations` to the kiosk's read-only Rails database role. This applies to both station-token and tokenless kiosks. Run in the database that owns the role, substituting the installed role and Rails database names.
+
+```javascript
+db.grantPrivilegesToRole("welcomepiReader", [
+  {resource: {db: "makerauth", collection: "locations"}, actions: ["find"]}
+])
+```
+
+Keep existing reads on `tools`, `shops`, `members`, `checkout_approvers`, `cards`, `slack_users` and `tool_checkouts`. The kiosk reads the map when a visit starts. It needs no location change feed or additional broker ACLs. The setup check verifies projected reads and all three packaged SVGs.
+
 ## Directory rollout
 
 Use a replica set that supports `snapshot` reads at `atClusterTime` outside a transaction. The Pi reads both collections at the marker timestamp returned by the head so concurrent assignments have a single observation time. [MongoDB snapshot read concern](https://www.mongodb.com/docs/manual/reference/read-concern-snapshot/)

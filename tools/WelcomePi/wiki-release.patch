@@ -1,9 +1,9 @@
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..17e2699
+index 0000000..b5235b9
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,87 @@
 +---
 +title: WelcomePi updates
 +description: Configure the entrance display, prepare information cards and manage automatic updates.
@@ -52,11 +52,13 @@ index 0000000..17e2699
 +
 +## Prepare an information card
 +
-+Any readable ISO 14443-A NDEF tag with a UID absent from the member card directory can serve as an information card. Write an NFC Forum Text record containing `eventbrite`, `tasks`, `checkins`, `rates`, `reservations`, `impact`, `skills`, `busytimes` or `workshopactivity`. A URI ending in the command also works. Letter case is ignored. If there are several records, the reader tests URIs in order. It checks Text records only when the tag contains no URI records. A member fob follows the member-card flow even if it contains a command.
++Any readable ISO 14443-A NDEF tag with a UID absent from the member card directory can serve as an information card. Write an NFC Forum Text record containing `eventbrite`, `tasks`, `checkins`, `rates`, `reservations`, `impact`, `skills`, `busytimes`, `workshopactivity`, `tool` or `wild`. A URI ending in the command also works. Letter case is ignored. If there are several records, the reader tests URIs in order. It checks Text records only when the tag contains no URI records. A member fob follows the member-card flow even if it contains a command.
 +
-+Test the tag on the kiosk’s local reader. Allow outbound HTTPS to the host and port in `RAILS_URI` for events, membership rates and the volunteer feeds. Tasks shares the hourly bounty feed. Check-ins and reservation fallback use the read-only Rails database connection. Lists change pages every eight seconds when needed. Most lists refresh every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` to a positive number of whole seconds in `/etc/welcomepi.env` and restart `welcomepi.service`. A relevant MQTT change triggers a read within 30 seconds. A session ends after 15 minutes, on a different local card, or immediately on a fresh check-in from any door. Retapping the same tag preserves the deadline. [Information-card commands and hardware checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#information-cards)
++Test the tag on the kiosk’s local reader. Allow outbound HTTPS to the host and port in `RAILS_URI` for events, membership rates and the volunteer feeds. Tasks shares the hourly bounty feed. Check-ins and reservation fallback use the read-only Rails database connection. Lists change pages every eight seconds when needed. Most lists refresh every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` to a positive number of whole seconds in `/etc/welcomepi.env` and restart `welcomepi.service`. A relevant MQTT change triggers a read within 30 seconds. A list or activity session ends after 15 minutes, on a different local card, or immediately on a fresh check-in from any door. Retapping the same fixed list tag preserves the deadline. [Information-card commands and hardware checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#information-cards)
 +
 +Deploy the public shop palette in Rails before updating the kiosk. Write three unassigned command tags for the activity screens. On the entrance display, confirm that lifting and retapping Skills changes its range, Busy Times fills seven days, and Workshop Activity shows recent live sensor signals. [Activity card commissioning](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#activity-cards)
++
++For **Tool Discovery**, give the kiosk database role read-only `find` on the Rails `locations` collection. Run the setup check for map artwork and permissions. Allow public portal HTTPS for photos and QR codes. To send a card, the configured Slack bot needs `im:write` and `files:write`. Verify an unassigned `tool` tag, a `wild` tag, both screen orientations and a test member's DM. The map and collectible appear only on HDMI. The 90-second timer starts once the collectible is visible. [Commissioning instructions](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#tool-discovery-commissioning)
 +
 +Before installing the local checkout screens, grant the kiosk MongoDB account find access to `tool_checkout_requests`, `checkout_approvers` and `tool_groups`. Grant the kiosk broker reads on `checkout_approvers` changes. Run the setup check to verify the database grants. For a missing admin IP list, verify the Pi has the `iproute2` package and an active non-loopback interface with an IPv4 address. The impact card reads weekly totals from the existing read-only makerauth and Ledger connections. Its spotlight rotates locally every minute. Apply the broker grants for `tool_checkouts`, `volunteer_credits` and `volunteer_events` alongside the existing member, Eventbrite and volunteer task grants. These makerauth changes trigger early refreshes. Ledger kudos and group quest completions appear on the next scheduled read. [Weekly impact totals](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#weekly-impact) · [MQTT topics and grants](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
 +
@@ -90,10 +92,10 @@ index 0000000..17e2699
 +
 +After a restart, look for the PN532 provisioning entry in `sudo journalctl -b -t welcomepi` or on the kiosk's configured remote syslog collector. The kiosk tries I²C, then UART. If neither responds, door check-ins still operate the display. Each scan entry identifies the reader and, when verified, the member. For MQTT arrivals, DEBUG confirms receipt, INFO records a welcome or accepted scan, WARNING explains a skipped welcome, and ERROR identifies a member lookup failure or missing card UID. MQTT and MongoDB errors include the driver reason. Use these records to investigate a reported scan at the time and door the member gives you.
 diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspace/members/check-in-activity.md
-index e7dea43..21d0b41 100644
+index e7dea43..b45c68d 100644
 --- a/digital-makerspace/members/check-in-activity.md
 +++ b/digital-makerspace/members/check-in-activity.md
-@@ -22,6 +22,44 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
+@@ -22,6 +22,54 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
 
  Scans include both successful entries and refused ones. If a scan was refused, the validity column is the first place to look. If you still cannot get in, see [Troubleshooting](/digital-makerspace/troubleshooting).
 
@@ -101,7 +103,7 @@ index e7dea43..21d0b41 100644
 +
 +The **Scan fob below for personalized recommendations** box can appear anywhere on the public board. Tap your fob on the reader below the display to open your personal agenda.
 +
-+On the public board and information cards, the workshop symbols opposite the title show the latest occupancy sensor readings. An active shop displays colored artwork. The background fades as readings age, and a cleared shop returns to monochrome. Your greeting, agenda and details use the full screen. The lamps return with the latest readings when your visit ends.
++On the public board and list and activity cards, the workshop symbols opposite the title show the latest occupancy sensor readings. An active shop displays colored artwork. The background fades as readings age, and a cleared shop returns to monochrome. Tool Discovery, your greeting, agenda and details use the full screen. The lamps return with the latest readings when your visit ends.
 +
 +When you check in at a door configured to welcome members on this kiosk, or tap your fob on the reader beside the display, WelcomePi greets you with your first name in large letters. If the door sends your name first, the display shows it immediately. Once the kiosk receives your fob’s card ID for the check-in and verifies your membership, the kiosk adds “Member through” and your expiration date below your name. Your agenda opens automatically when it has data to show (or finishes loading an empty agenda) and the large welcome has been visible for at least three seconds. If only your name appears, tap your active fob on the kiosk reader to open your agenda. The door reader records your arrival. A local tap controls the display. The kiosk logs the member name and reader location for recognized scans.
 +
@@ -122,6 +124,16 @@ index e7dea43..21d0b41 100644
 +Once your booking has started, scan both cards again to finish early. **You have Checked Out** lists the tools or shop and the actual end time. The remaining time becomes available immediately and the booked fee stays the same. A door scan records building entry separately.
 +
 +The public stripe shows pending in orange and unpaid in red. A bright red start means the member has yet to check in. A bright red end means less than 30 minutes remain.
++
++### Discover a tool
++
++Tap the **Tool Discovery** card on the entrance reader. The map finds a workshop and zooms in on one tool. **Approximate location** means the marker shows a containing cabinet or shelf. If the tool has no pin, you may see only the shop or **Location unavailable**.
++
++The collectible shows the tool's photo or a QR code for its public page. Check the checkout badge, service status, prerequisites and instructions. Extra details change every eight seconds. You have 90 seconds from the time the card appears. Lift and tap the same tag for a different tool. The display returns to the board when you run out of tools.
++
++To keep a copy, **wait until the collectible appears**, then tap your active member fob. You'll receive a Slack DM with the card you saw. If you need a checkout, follow the tool link, sign in and select **Request checkout**. **Card collected!** confirms the send and starts the next tour. Tapping during the map opens your usual welcome. A fresh door check-in or a different tag interrupts the visit.
++
++The **Wildcard** tag chooses one of the ten information screens each time you lift and tap it. It may choose the same one again.
 +
 +### Using an information card
 +
@@ -151,10 +163,10 @@ index dd1342a..46cf127 100644
 +
 +At an equipped WelcomePi, scan your fob and the **Reservations** card to check in. After the start, scan both again to end your reservation early and release the remaining time. The confirmation lists the resources and end time. [Check-in instructions](/digital-makerspace/members/check-in-activity#checking-in-to-a-reservation)
 diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
-index 6bbd6bb..e7caac2 100644
+index 6bbd6bb..2d570ee 100644
 --- a/digital-makerspace/troubleshooting.md
 +++ b/digital-makerspace/troubleshooting.md
-@@ -42,6 +42,50 @@ A fob works only while your membership is active and not expired, and only if it
+@@ -42,6 +42,56 @@ A fob works only while your membership is active and not expired, and only if it
 
  Look at **Subscriptions** in the portal menu. If you pay by subscription, the date moves forward after each successful payment. If something does not look right, tell the board.
 
@@ -191,6 +203,12 @@ index 6bbd6bb..e7caac2 100644
 +### The entrance display showed another welcome while I was reading
 +
 +To see your checkout columns or details after a door welcome, first tap the reader beside the screen to start your local visit. Lift and tap the same fob when you see **Tap Again**. A door arrival can replace an agenda immediately. Opening your checkout columns, character sheet or kudos gives you 30 seconds before a waiting arrival with a verified fob takes over. A name-only arrival leaves that view on screen. Tap your fob to open your agenda again. You can also scan the portal QR code and use your own phone.
++
++### I can't find the tool or didn't get a Slack card
++
++If you see a QR code in place of a photo, scan it to open the public tool page. **Shop location only** and **Location unavailable** mean the map has incomplete placement information. Ask the shop's Resource Manager for help. For **Tool catalog unavailable**, tell the kiosk operator when you tapped the tag.
++
++For a Slack copy, wait for the collectible and countdown before tapping your member fob. A tap during the map opens your greeting. If **Could not send to Slack** appears, check your Slack link and active fob with an admin. Check your DMs before trying again. A new check-in or the end of the countdown can close the card.
 +
 +### An entrance information card did not open its list
 +

@@ -22,6 +22,8 @@ WelcomePi attendance stores optional `checked_in_at`, `checked_out_at`, and `ori
 
 The top-level `reservation_attendance_receipts` collection belongs to Rails. Its unique scan ID is the document key. The committed result and pending Calendar/Slack targets support idempotent confirmation. Provision its TTL index `{expires_at: 1}` with `expireAfterSeconds: 0` during rollout (`bundle exec rails runner 'ReservationAttendanceReceipt.create_indexes'`). Receipts expire after one day, counted from successful handoff when external work is pending. The kiosk does not access this collection directly.
 
+[WelcomePi Tool Discovery](../tools/WelcomePi/README.md#tool-discovery) adds read-only `find` access on `locations` for mapped floors, parent IDs, pins and polygons. It uses existing reads of visible tools and shops, tagged managers and eligible checkout approvers. The tool projection omits `notes` and gallery metadata. Only a local request for a DM triggers member-specific verification and a checkout existence check for that tool. Visit state and card images stay in RAM. No collection, index or backfill is added.
+
 WelcomePi reads one external Ledger collection, `ledger_checkout_suggestions`, for personalized next steps. The string Rails member ID is its `_id`. Only `paragraph` and a future BSON UTC `expiration` are projected on a local card session. The Ledger owns the collection, its regular expiration index and any Slack DM receipt in the separate Ledger database. Rails does not write it or create its indexes.
 
 ## Staff calendar occurrences
