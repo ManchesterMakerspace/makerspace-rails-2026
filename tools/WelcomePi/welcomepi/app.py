@@ -15,7 +15,7 @@ from pymongo.errors import PyMongoError
 
 from urllib.error import HTTPError
 
-from . import polling
+from . import feeds, polling
 from .directory import DirectoryReader
 from .attendance import Attendance
 from .data import RailsData, database_provider
@@ -111,7 +111,9 @@ class Kiosk:
         self.board_data = {}
         if settings.reservation_scope:
             self.board_data["attendance_enabled"] = False
-        self.next_board_refresh = self.next_recent_refresh = 0
+        self.feed_cache = {"bounties": feeds.FeedEntry(3600), "leaders": feeds.FeedEntry(3600),
+                           "events": feeds.FeedEntry(21600, requested=False)}
+        self.next_recent_refresh = 0
         self.page = 0
         self.page_count = 1
         self.next_page = self.next_refresh = 0
@@ -250,9 +252,7 @@ class Kiosk:
             self.recent_seed_due = 0
         elif name in ("stripe", "station"):
             self.stripe_due = self.fallback_due = 0
-        elif name in ("leaders", "opportunities"):
-            self.next_board_refresh = 0
-        else:
+        elif name not in self.feed_cache:
             self.next_refresh = 0
 
     def submit(self, name, tag, function, *args, identity=False):
@@ -489,6 +489,12 @@ class Kiosk:
             if name != "snapshot" or tag == self.epoch:
                 self.deferred(name)
             return
+        if name in self.feed_cache:
+            entry = self.feed_cache[name]
+            if tag == ("feed", entry.revision):
+                entry.complete(self.clock(), None if error else future.result())
+                self.present_feed(name)
+            return
         if error and self.station and self.station.online and (name == "reservations" or
                 (name == "information" and self.screen.page == "reservations")):
             self.station.online = False
@@ -627,8 +633,6 @@ class Kiosk:
                             "card or membership is ineligible" if match is CardMatch.LINKED
                             else "card could not be linked to a member",
                             unidentified=match is not CardMatch.LINKED)
-        elif tag == ("board", self.day):
-            self.set_board_rows(name, [("Temporarily unavailable", "")] if error else value)
         elif tag[:2] == self.screen_tag():
             if name == "palette":
                 if not error and self.shop_colors != value:
@@ -738,11 +742,10 @@ class Kiosk:
         self.set_board_rows("attendance_enabled", enabled)
 
     def information_changed(self, collection, received):
+        self.feed_changed(collection)
         if self.screen.page in ("agenda", "welcome") and self.screen.member:
             if collection in ("reservations", "shops", "tools"):
                 self.agenda_changes.add("reservations")
-            if collection == "eventbrite_events":
-                self.agenda_changes.add("events")
             if collection in ("volunteer_tasks", "volunteer_events", "fix_tickets", "shops", "tools", "tool_checkouts", "members"):
                 self.agenda_changes.add("opportunities")
             if collection in ("tool_checkout_requests", "tool_checkouts", "tool_groups", "checkins", "cards", "members", "shops", "tools"):
@@ -759,6 +762,50 @@ class Kiosk:
         if (self.screen.page in INFORMATION_SCREENS_BY_COLLECTION.get(collection, ())
                 and received >= self.last_information_refresh):
             self.next_refresh = min(self.next_refresh, self.last_information_refresh + INFORMATION_CHANGE_INTERVAL)
+
+    def feed_changed(self, collection):
+        name = feeds.CHANGE_FEEDS.get(collection)
+        if name:
+            entry = self.feed_cache[name]
+            entry.requested = True
+            entry.discard()
+            self.present_feed(name)
+
+    def present_feed(self, name):
+        entry = self.feed_cache[name]
+        value = entry.value
+        unavailable = [("Temporarily unavailable", "")] if entry.failures and self.clock() < entry.due else None
+        if name in ("leaders", "bounties"):
+            key = "leaders" if name == "leaders" else "opportunities"
+            rows = unavailable if value is None else (value if name == "leaders" else value[key])
+            if rows is not None:
+                self.set_board_rows(key, rows)
+            elif key in self.board_data:
+                self.board_data = {k: v for k, v in self.board_data.items() if k != key}
+                self.dirty = True
+        if name == "events" and self.screen.member and self.screen.page in ("agenda", "welcome"):
+            key, rows = "events", unavailable if value is None else value
+        elif name == "bounties" and self.screen.page == "tasks":
+            key, rows = "information", unavailable if value is None else value["tasks"]
+            if value is None:
+                self.data.pop("layout_tag", None)
+                self.data.pop("layout_pages", None)
+        else:
+            return
+        if self.data.get(key) != rows:
+            if rows is None:
+                self.data.pop(key, None)
+            else:
+                self.data[key] = rows
+            self.dirty = True
+
+    def refresh_feeds(self, at, now):
+        for name, entry in self.feed_cache.items():
+            if not entry.requested or at < entry.due:
+                continue
+            if not any(job == name for job, _ in self.jobs):
+                self.submit(name, ("feed", entry.revision), feeds.read, name, now, self.rails,
+                            self.settings.rails_uri, self.settings.reservation_token)
 
     def set_board_rows(self, name, rows):
         # Replace the mapping so an encoder already reading it sees one complete frame.
@@ -918,6 +965,8 @@ class Kiosk:
                 self.stripe_due = self.fallback_due = 0
         elif kind == "information_change":
             self.information_changed(*args)
+        elif kind == "feed_change":
+            self.feed_changed(*args)
         elif kind == "subscription_pending":
             self.stats.set_subscription(None, *args)
         elif kind in ("subscribed", "disconnected", "resync"):
@@ -945,7 +994,8 @@ class Kiosk:
 
     def load_agenda(self, tag, member, now):
         self.submit("reservations", tag, self.rails.personal_snapshot, member, now)
-        self.submit("events", tag, self.rails.eventbrite, now)
+        self.feed_cache["events"].requested = True
+        self.present_feed("events")
         self.submit("opportunities", tag, self.rails.opportunities, member, now, self.settings.opportunity_count,
                     self.settings.opportunity_min_points)
 
@@ -957,8 +1007,6 @@ class Kiosk:
             self.agenda_changes.discard(name)
             if name == "reservations":
                 self.submit(name, tag, self.rails.personal_snapshot, member, now)
-            elif name == "events":
-                self.submit(name, tag, self.rails.eventbrite, now)
             elif name == "opportunities":
                 self.submit(name, tag, self.rails.opportunities, member, now, self.settings.opportunity_count,
                             self.settings.opportunity_min_points)
@@ -1003,6 +1051,8 @@ class Kiosk:
             if self.data.get("activity") != rows:
                 self.data["activity"] = rows
                 self.dirty = True
+        elif self.screen.page == "tasks":
+            self.present_feed("bounties")
         elif self.screen.info_uid is not None:
             self.submit("information", tag, self.rails.information, self.screen.page, now)
 
@@ -1200,6 +1250,11 @@ class Kiosk:
         at, now = self.clock(), self.wall()
         self.screen.tick(at, now)
         self.sync_pause()
+        if not self.paused:
+            for name, entry in self.feed_cache.items():
+                if entry.value is not None and at >= entry.due:
+                    entry.discard()
+                    self.present_feed(name)
         if self.attendance.tick(at):
             self.dirty = True
         if self.station or self.settings.reservation_scope:
@@ -1239,7 +1294,10 @@ class Kiosk:
         day = now.astimezone(EASTERN).date()
         if day != self.day:
             self.day = day
-            self.next_board_refresh = self.next_recent_refresh = at
+            self.next_recent_refresh = at
+            for name in ("bounties", "events"):
+                self.feed_cache[name].discard()
+                self.present_feed(name)
             if self.screen.page == "impact":
                 self.next_refresh = at  # Recheck date-only events without restarting the spotlight.
             elif self.screen.page in ("busytimes", "skills", "workshopactivity"):
@@ -1252,7 +1310,7 @@ class Kiosk:
                 self.cloud_cancel = None
             for (name, tag), task in list(self.jobs.items()):
                 if (name not in ("snapshot", "lookup", "verify_command", "recent", "floorplan_art", "stripe", "station", "attendance_preview", "attendance_confirm")
-                        and tag[:2] not in (self.screen_tag(), ("board", day))):
+                        and name not in self.feed_cache and tag[:2] != self.screen_tag()):
                     task.cancel()
             self.drawn_generation = self.screen.generation
             self.data = {}
@@ -1305,15 +1363,9 @@ class Kiosk:
             self.check_started = at
             self.submit("snapshot", self.epoch, self.directory_reader.read, self.generation,
                         self.directory_revision, polling.check, identity=True)
-        if at >= self.next_board_refresh:
-            tag = ("board", day)
-            self.submit("leaders", tag, self.rails.leaderboard)
-            self.submit("opportunities", tag, self.rails.opportunities, None, now, 10)
-            self.next_board_refresh = at + 60
-        if at >= self.next_refresh and self.screen.page not in ("sleep", "board"):
+        if (at >= self.next_refresh and self.screen.page not in ("sleep", "board")
+                and ("information", self.screen_tag()) not in self.jobs):
             if self.screen.info_uid is not None:
-                if ("information", self.screen_tag()) in self.jobs:
-                    return  # Keep this refresh due until the in-flight read finishes.
                 self.last_information_refresh = at
                 interval = self.settings.information_refresh_seconds
                 if self.screen.page == "workshopactivity":
@@ -1322,6 +1374,7 @@ class Kiosk:
                 interval = float("inf") if self.screen.page in ("agenda", "welcome") else 15
             self.refresh(now)
             self.next_refresh = at + interval
+        self.refresh_feeds(at, now)
 
     def close(self):
         if self.cloud_cancel is not None:

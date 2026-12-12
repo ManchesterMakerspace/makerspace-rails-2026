@@ -72,8 +72,7 @@ class WelcomepiReservationsController < ActionController::API
   end
 
   def authenticate_station
-    token = request.authorization.to_s[/\ABearer ([^\s]+)\z/, 1]
-    @device = WelcomepiStation.authenticate(token)
+    @device = WelcomepiStation.from_authorization(request.authorization)
     config = @device&.configuration
     return head :unauthorized unless config
     @scope = WelcomepiStation.effective_scope(config.fetch(:grants))

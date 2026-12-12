@@ -1,5 +1,7 @@
 class Shop
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :bounties, 'name', 'disabled'
   include DurationFeeResource
   include ActiveModel::Serializers::JSON
 

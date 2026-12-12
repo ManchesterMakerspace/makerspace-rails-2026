@@ -1343,6 +1343,8 @@ RSpec.configure do |config|
       ],
       components: {
         securitySchemes: {
+          welcomepiBearer: { type: :http, scheme: :bearer, description: 'A current WelcomePi station token. Reservation grants are optional.' },
+          volunteerFeedToken: { type: :apiKey, in: :query, name: 'token', description: 'Configured volunteer feed secret.' },
           sessionAuth: {
             type: :apiKey, in: :cookie, name: '_member-interface_session',
             description: 'Devise session cookie from portal sign-in. Mutations also require the existing X-XSRF-TOKEN CSRF header.'

@@ -75,7 +75,7 @@ class ToolGroupCheckout
       CheckoutApproverMutationLock.with(member_id: actor.id) do
         group.reload
         with_tool_locks(member.id, group.included_tool_ids) do
-          ToolCheckout.with_session do |session|
+          VolunteerFeedCache.with_session(ToolCheckout) do |session|
             session.with_transaction do
               yield if block_given?
               actor.reload

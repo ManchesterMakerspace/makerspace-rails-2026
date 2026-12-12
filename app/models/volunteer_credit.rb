@@ -1,5 +1,7 @@
 class VolunteerCredit
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :leaderboard, *%w[member_id credit_value status]
   include Mongoid::Timestamps
   include Service::SlackConnector
 

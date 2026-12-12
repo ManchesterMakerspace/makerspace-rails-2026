@@ -1,5 +1,9 @@
 class SystemConfig
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :leaderboard, 'key', 'value' do
+    key == 'volunteer_leaderboard_top' || key_was == 'volunteer_leaderboard_top'
+  end
   include Mongoid::Timestamps
 
   store_in collection: "system_configs"

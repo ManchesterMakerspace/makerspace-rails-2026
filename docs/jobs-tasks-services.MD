@@ -2,6 +2,12 @@
 
 ## WelcomePi entrance display
 
+`VolunteerFeeds` builds the public and kiosk bounty and leaderboard JSON. `VolunteerFeedAccess` checks the volunteer gate and current station credentials on each protected JSON request. `VolunteerFeedCache` keeps versioned, environment- and database-scoped Redis entries for two hours. Readers share entries across Rails restarts. Bounties get a new key at Manchester midnight. `VolunteerFeedSource` marks the affected feed before a relevant save, atomic set or destroy. Request and transaction batches coalesce writes. The final writer rebuilds from committed MongoDB data, including after rollback or partial failure. Readers bypass an active writer. Redis publication checks the generation so an older read cannot replace newer data. Redis errors are logged and MongoDB supplies the projection while Redis is unavailable.
+
+`SlackVolunteerJob` groups the writes from each slash command into the same cache batch, including recurring claims that update both a parent and a child task. The development/test reset marks both feeds before bulk deletion and regenerates them after seeding. The E2E volunteer credit seed groups its awards into one leaderboard rebuild.
+
+`EventbriteIntegration::Agenda.today` reads the current Manchester day through `EventbriteIntegration::EventListCache` for the station-authenticated agenda. MongoDB supplies an incomplete or unavailable index and the last hour of a 25-hour date when early rows may have expired. The service returns event name and start time. [Display feeds](volunteer-public-resources.MD#welcomepi-display-feeds)
+
 The Rails reservation cache subscriber records durable revisions across save, destroy, atomic field updates, invoice failure cleanup and reservation status normalization. Read-only portal, calendar, Slack and station consumers share unexpired records. Readers bypass incomplete writes and use MongoDB during a Redis outage. Station authorization and final booking mutations revalidate in MongoDB. [Reservation caching](reservation-performance.MD#station-and-reservation-reads)
 
 Every ten minutes `ReservationAttendanceReceipt.retry_pending!` retries checkout receipts whose external updates could not be enqueued. Operators may run `bundle exec rails runner 'ReservationAttendanceReceipt.retry_pending!'` after a queue outage. A per-receipt lock serializes replay with this recovery pass. Failed handoffs log the receipt ID and retain the pending work. Deploy the updated Whenever schedule with Rails.

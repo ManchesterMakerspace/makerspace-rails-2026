@@ -85,6 +85,7 @@ Rails.application.routes.draw do
     # Public runtime config — serves env vars to React client at runtime
     get '/config', to: 'client_config#index'
     post '/welcomepi/reservations/display', to: 'welcomepi_reservations#display'
+    get '/welcomepi/eventbrite/agenda', to: 'welcomepi_eventbrite#agenda'
     get '/welcomepi/station', to: 'welcomepi_reservations#station'
     get '/welcomepi/directory/head', to: 'welcomepi_directory#show'
     get '/welcomepi/directory/changes', to: 'welcomepi_directory#changes'

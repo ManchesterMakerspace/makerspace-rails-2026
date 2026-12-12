@@ -1,5 +1,7 @@
 class VolunteerEvent
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :bounties, *%w[title credit_value shop_id status event_date]
   include SanitizesUserInput
   include Mongoid::Timestamps
   include Service::SlackConnector
@@ -159,6 +161,12 @@ class VolunteerEvent
 
   # Close event and issue credits to all attendees.
   def close!(closed_by_member)
+    VolunteerFeedCache.batch { close_and_award_credits!(closed_by_member) }
+  end
+
+  private
+
+  def close_and_award_credits!(closed_by_member)
     reload
     raise Error::Forbidden.new unless status == 'open'
 
@@ -224,8 +232,6 @@ class VolunteerEvent
       Service::VolunteerApprovalReminder.sync_closed!(self)
     end
   end
-
-  private
 
   # Keep Mongoid's normal validation and callbacks, but guard the schedule write
   # against a concurrent receipt registration or event closure. Archiving after

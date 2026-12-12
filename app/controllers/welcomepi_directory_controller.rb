@@ -1,8 +1,7 @@
 class WelcomepiDirectoryController < ActionController::API
   before_action do
     no_store
-    token = request.authorization.to_s[/\ABearer ([^\s]+)\z/, 1]
-    head :unauthorized unless WelcomepiStation.authenticate(token)
+    head :unauthorized unless WelcomepiStation.from_authorization(request.authorization)
   end
 
   rescue_from Mongo::Error, WelcomepiDirectory::Unverified do

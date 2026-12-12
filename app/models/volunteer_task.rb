@@ -1,6 +1,8 @@
 class VolunteerTask
   prepend FixTicketBounty
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :bounties, *%w[parent_task_id task_number title description credit_value status shop_id prerequisite_tool_ids ticket_id claimed_at next_available day_of_week]
   include SanitizesUserInput
   include Mongoid::Timestamps
   include Service::SlackConnector
@@ -98,8 +100,7 @@ class VolunteerTask
 
   # Weekday filtering affects new claims on multi-use parents only. Existing
   # child claims keep their lifecycle regardless of the parent's current day.
-  scope :claimable, -> {
-    today = business_date
+  scope :claimable, ->(today = business_date) {
     any_of(
       { :status.in => %w[available reusable repeatable] },
       { status: 'recurring', :next_available.lte => today },
@@ -352,7 +353,7 @@ class VolunteerTask
     ).fetch(:approval_notification, {}) : {}
     parent = parent_task if child_task?
     if parent&.status == 'recurring'
-      VolunteerTask.with_session do |session|
+      VolunteerFeedCache.with_session(VolunteerTask) do |session|
         session.with_transaction do
           reload
           latest = VolunteerTask.where(parent_task_id: parent.id).order_by(claimed_at: :desc, id: :desc).only(:id).first

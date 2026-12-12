@@ -4,12 +4,14 @@ require 'active_support/all'
 require 'active_support/testing/time_helpers'
 require 'mongoid'
 require_relative '../spec_helper'
+require_relative 'support/isolated_volunteer_feeds'
 require_relative '../../app/services/service/volunteer_approval_reminder'
 require_relative '../../app/services/volunteer_claim_reminder'
 require_relative '../../app/services/slack_delivery_lease'
 require_relative '../../lib/error/service_unavailable'
 
 RSpec.describe 'Volunteer lifecycle and status notification integration' do
+  include_context 'with isolated volunteer feed writes'
   include ActiveSupport::Testing::TimeHelpers
 
   let(:now) { Time.utc(2026, 10, 4, 16) }

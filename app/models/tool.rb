@@ -1,5 +1,7 @@
 class Tool
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :bounties, 'name', 'disabled', 'shop_id'
   include DurationFeeResource
   include CheckoutTrainingPlan
   field :checkout_expiration_years, type: Integer

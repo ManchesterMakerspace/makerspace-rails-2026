@@ -695,6 +695,10 @@ class PublicFrames(unittest.TestCase):
 
     def test_headless_start_portrait_disconnect_and_sleep_keep_generating_public_pages(self):
         self.k.set_board_rows("opportunities", [(f"Volunteer task {n}", "5 pts") for n in range(32)])
+        def complete_public_read(name, *args):
+            if name == "bounties":
+                self.k.feed_cache[name].complete(self.at, {"opportunities": self.k.board_data["opportunities"], "tasks": []})
+        self.k.submit.side_effect = complete_public_read
         first = self.frame()
         self.assertGreater(self.k.web_board.page_count, 1)
         self.at = 8
@@ -715,7 +719,7 @@ class PublicFrames(unittest.TestCase):
         self.frame()
         self.assertEqual(self.k.screen.page, "sleep")
         self.assertEqual(self.k.web_board.variant, 1)
-        reads = [call.args for call in self.k.submit.call_args_list if call.args[0] == "opportunities"]
+        reads = [call.args for call in self.k.submit.call_args_list if call.args[0] == "bounties"]
         self.assertEqual(len(reads), 1)  # LAN paging continues from the startup read.
 
     def test_failed_encoder_retries_and_serves_last_complete_image(self):

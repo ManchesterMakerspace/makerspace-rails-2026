@@ -49,8 +49,8 @@ threads remain testable.
 
 RSpec deletes MongoDB documents at suite startup and after each example. Before
 each example, it batches Redis cache generation updates and scans for Pay Now and
-household invitation limits. The reset is scoped to the current database's shop
-and Eventbrite caches and the existing rate-limit prefixes.
+household invitation limits. The reset is scoped to the current database's shop,
+Eventbrite and volunteer feed caches and the existing rate-limit prefixes.
 
 ## Compare local RSpec runtimes
 

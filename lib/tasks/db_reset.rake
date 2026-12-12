@@ -16,24 +16,26 @@ namespace :db do
 
     Dir[Rails.root.join('spec/support/**/*.rb')].each { |f| require f }
     AvailableShopCache.with_bulk_changes do
-      DatabaseCleaner.strategy = :deletion
-      DatabaseCleaner.clean
-      FactoryBot.rewind_sequences
+      VolunteerFeedCache.changing(:bounties, :leaderboard) do
+        DatabaseCleaner.strategy = :deletion
+        DatabaseCleaner.clean
+        FactoryBot.rewind_sequences
 
-      # Braintree cleanup options — only meaningful in test (CI) where we want a
-      # clean sandbox. Skipped in development to preserve local sandbox data.
-      if Rails.env.test?
-        braintree_options = (args[:options] || "").split(",").map(&:to_sym)
+        # Braintree cleanup options — only meaningful in test (CI) where we want a
+        # clean sandbox. Skipped in development to preserve local sandbox data.
+        if Rails.env.test?
+          braintree_options = (args[:options] || "").split(",").map(&:to_sym)
 
-        if braintree_options.length > 0
-          gateway = ::Service::BraintreeGateway.connect_gateway
-          cancel_subscriptions(gateway) if braintree_options.include?(:subscriptions)
-          delete_payment_methods(gateway) if braintree_options.include?(:payment_methods)
+          if braintree_options.length > 0
+            gateway = ::Service::BraintreeGateway.connect_gateway
+            cancel_subscriptions(gateway) if braintree_options.include?(:subscriptions)
+            delete_payment_methods(gateway) if braintree_options.include?(:payment_methods)
+          end
         end
-      end
 
-      puts "DB cleaned, seeding..."
-      SeedData.new.call
+        puts "DB cleaned, seeding..."
+        SeedData.new.call
+      end
     end
     puts "Creating verified unique indexes..."
     Rake::Task["data:ensure_unique_indexes"].reenable
@@ -68,17 +70,19 @@ namespace :db do
       exit 1
     end
 
-    count.times do |i|
-      credit = VolunteerCredit.new(
-        member_id:    member.id,
-        issued_by_id: admin.id,
-        description:  "E2E test credit #{i + 1}",
-        credit_value: 1.0,
-        status:       'approved'
-      )
-      credit.save!(validate: false)
-      # Manually trigger discount check since save!(validate: false) skips callbacks
-      credit.send(:check_and_apply_discount!) rescue nil
+    VolunteerFeedCache.batch do
+      count.times do |i|
+        credit = VolunteerCredit.new(
+          member_id:    member.id,
+          issued_by_id: admin.id,
+          description:  "E2E test credit #{i + 1}",
+          credit_value: 1.0,
+          status:       'approved'
+        )
+        credit.save!(validate: false)
+        # Manually trigger discount check since save!(validate: false) skips callbacks
+        credit.send(:check_and_apply_discount!) rescue nil
+      end
     end
 
     year_total = VolunteerCredit.year_count_for(member.id)

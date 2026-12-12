@@ -6,6 +6,7 @@ class ApplicationController < ActionController::Base
   include MobileSessionPersistence
   include ActionView::Helpers::SanitizeHelper
 
+  around_action :batch_volunteer_feed_changes, unless: -> { request.get? || request.head? }
   protect_from_forgery with: :exception
   after_action :set_csrf_cookie_for_ng
   after_action :log_not_found_file_lookup_context, if: -> { response.status == 404 }
@@ -23,6 +24,10 @@ class ApplicationController < ActionController::Base
   end
 
   protected
+
+  def batch_volunteer_feed_changes(&action)
+    VolunteerFeedCache.batch(&action)
+  end
 
   def log_not_found_file_lookup_context
     return if @logged_not_found_file_lookup_context

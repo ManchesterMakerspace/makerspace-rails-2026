@@ -62,6 +62,15 @@ def points(value):
     return f"{value:g} pt" if value == 1 else f"{value:g} pts"
 
 
+def task_label(title, number, value, description, shop, required):
+    if number is not None:
+        title = f"#{number} {title}"
+    details = [points(value), description, shop]
+    if required:
+        details.append("Requires " + ", ".join(required))
+    return title, " · ".join(filter(None, details))
+
+
 def short_name(first, last):
     first, last = (first or "").strip(), (last or "").strip()
     return (first or "Member") + (" " + last[0] + "." if last else "")
@@ -467,14 +476,9 @@ class RailsData:
             (tool for task in tasks for tool in task.get("prerequisite_tool_ids") or []))
         rows = []
         for task in sorted(tasks, key=lambda t: (t.get("task_number") is None, t.get("task_number"), str(t["_id"]))):
-            title = task["title"]
-            if task.get("task_number") is not None:
-                title = f"#{task['task_number']} {title}"
-            details = [points(task.get("credit_value", 1)), task.get("description"), shops.get(str(task.get("shop_id")))]
             required = [tools[str(t)] for t in task.get("prerequisite_tool_ids") or [] if str(t) in tools]
-            if required:
-                details.append("Requires " + ", ".join(required))
-            rows.append((title, " · ".join(filter(None, details))))
+            rows.append(task_label(task["title"], task.get("task_number"), task.get("credit_value", 1),
+                                   task.get("description"), shops.get(str(task.get("shop_id"))), required))
         return rows
 
     def opportunities(self, member, now, limit, min_points=1.0):

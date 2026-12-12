@@ -14,6 +14,7 @@ import paho.mqtt.client as mqtt
 
 from .checkin_payload import CheckinFormatError, parse_checkin
 from .directory import TOPIC as DIRECTORY_TOPIC, decode_batch
+from .feeds import CHANGE_FEEDS
 from .logs import MQTT_SUBSCRIPTION_LOG, SNAPSHOT_LOG, driver_detail
 from .mqtt_receipt import MessagePreview
 from .occupancy import appearance
@@ -173,19 +174,27 @@ class DoorFeed:
             return None
         collection, operation = topic.split("/")
         directory = collection in DIRECTORY_COLLECTIONS
+        shared_feed = collection in CHANGE_FEEDS
         if retained:
+            if shared_feed:
+                return ("feed_change", collection)
             return ("resync",) if directory else None
         prefix, published, body = payload.decode("utf-8").split(None, 2)
         if prefix != operation:
             raise ValueError("Operation differs from topic")
         published_at = int(published)
-        if not directory and not -10 <= now.timestamp() - published_at < PERSONAL_SECONDS:
-            return None
+        fresh = -10 <= now.timestamp() - published_at < PERSONAL_SECONDS
+        if not directory and not fresh:
+            return ("feed_change", collection) if shared_feed else None
         document = json_util.loads(body)["document"]
+        # A delayed notification or a null updateLookup still invalidates the
+        # collection's feed. Its document never supplies display data.
         identifier = document.get("_id") if isinstance(document, dict) else None
         if identifier is None or (directory and not isinstance(identifier, (ObjectId, str, int))):
             if on_malformed:
                 on_malformed()
+            if shared_feed and document is None:
+                return ("feed_change", collection)
             return ("resync",) if directory else None
         if not directory:
             # The display worker re-reads its authoritative feed. Keep record fields off the queue.

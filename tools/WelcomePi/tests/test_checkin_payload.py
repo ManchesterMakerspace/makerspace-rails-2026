@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import unittest
 
+from welcomepi.feeds import CHANGE_FEEDS
 from welcomepi.inputs import ACTIVITY, DoorFeed, MUTATIONS, TOPICS
 
 
@@ -29,13 +30,15 @@ class DoorRecords(unittest.TestCase):
                         continue  # A fresh arrival follows the door handler and dismisses the screen.
                     packet = f'{operation} {EPOCH} {{"document": {{"_id": "1", "private": "discard"}}}}'
                     self.assertEqual(self.receive(topic, packet, at=3), ("information_change", collection, 3))
-                    self.assertIsNone(self.receive(topic, packet, retained=True))
+                    hint = ("feed_change", collection) if collection in CHANGE_FEEDS else None
+                    self.assertEqual(self.receive(topic, packet, retained=True), hint)
         self.assertEqual(len(TOPICS), len(set(TOPICS)))
         self.assertIsNone(self.receive("invoices/insert", "unused"))
         self.assertIsNone(self.receive("reservations/drop", "unused"))
-        self.assertIsNone(self.receive("tools/delete", f'delete {EPOCH} {{"document": null}}'))
+        self.assertEqual(self.receive("tools/delete", f'delete {EPOCH} {{"document": null}}'), ("feed_change", "tools"))
         for publication in (EPOCH - 120, EPOCH + 11):
-            self.assertIsNone(self.receive("tools/delete", f'delete {publication} {{"document": {{"_id": "1"}}}}'))
+            self.assertEqual(self.receive("tools/delete", f'delete {publication} {{"document": {{"_id": "1"}}}}'),
+                             ("feed_change", "tools"))
         with self.assertRaises(ValueError):
             self.receive("shops/insert", f'update {EPOCH} {{"document": {{"_id": "1"}}}}')
 

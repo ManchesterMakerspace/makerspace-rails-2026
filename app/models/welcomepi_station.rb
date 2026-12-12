@@ -23,6 +23,10 @@ class WelcomepiStation
     where(token_digest: Digest::SHA256.hexdigest(token)).only(:id, :revision).first
   end
 
+  def self.from_authorization(header)
+    authenticate(header.to_s[/\ABearer ([^\s]+)\z/, 1])
+  end
+
   def public_attributes
     { id: id.to_s, name: name, revision: revision, grants: grants, created_at: created_at, modified_at: modified_at }
   end

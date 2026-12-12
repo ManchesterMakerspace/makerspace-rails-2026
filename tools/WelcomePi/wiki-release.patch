@@ -1,9 +1,9 @@
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
 new file mode 100644
-index 0000000..018f3d5
+index 0000000..17e2699
 --- /dev/null
 +++ b/digital-makerspace/admin/welcomepi-updates.md
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,85 @@
 +---
 +title: WelcomePi updates
 +description: Configure the entrance display, prepare information cards and manage automatic updates.
@@ -21,6 +21,8 @@ index 0000000..018f3d5
 +In **Member Portal Settings → WelcomePi Stations**, choose **Add station**, enter a name, and supply a 64-character hexadecimal token or select **Generate**. Copy it before saving. Install it as `WELCOMEPI_RAILS_TOKEN` in `/etc/welcomepi.env`. If this station uses a different portal, set `RAILS_URI` there to its HTTPS base URL. The default is `https://members.manchestermakerspace.org`. Restart `welcomepi.service` after editing the file. In **Edit station**, select a shop and grant the entire shop or individual tools. Remove individual grants there. **Replace token** immediately revokes the prior token. **Delete station** requires confirmation and permanently removes access. Each change appears in the settings audit log.
 +
 +The reservation stripe refreshes on MQTT notifications and every 30 minutes by default. Adjust `RESERVATIONS_STRIPE_REFRESH_MINUTES` for the fallback interval and `RESERVATIONS_TIMEFRAME` for the lookahead in hours. A personal agenda refreshes the affected sections on change. During a Rails outage the kiosk shows the last successful scope, or its configured local shop and tool lists if a scope has never been fetched. Attendance resumes after authentication succeeds. The Pi accepts ID-only station notices and the original bridge’s station mutation topics. Grant broker read access for the installed bridge. [Setup and permissions](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
++
++The station token also opens the volunteer feeds and **Today’s Eventbrite agenda**, including for a station with zero reservation grants. Each Pi keeps volunteer rows for one hour and the agenda for six hours. A matching MQTT change refreshes the feed while the kiosk is awake. During dim or sleep it discards the rows and refreshes on wake. Deploy Rails first and check all three feeds on a pilot kiosk before updating the other displays.
 +
 +## Open the board from another display
 +
@@ -52,7 +54,7 @@ index 0000000..018f3d5
 +
 +Any readable ISO 14443-A NDEF tag with a UID absent from the member card directory can serve as an information card. Write an NFC Forum Text record containing `eventbrite`, `tasks`, `checkins`, `rates`, `reservations`, `impact`, `skills`, `busytimes` or `workshopactivity`. A URI ending in the command also works. Letter case is ignored. If there are several records, the reader tests URIs in order. It checks Text records only when the tag contains no URI records. A member fob follows the member-card flow even if it contains a command.
 +
-+Test the tag on the kiosk’s local reader. Allow outbound HTTPS to the host and port in `RAILS_URI` for events and membership rates. Tasks, check-ins and reservations use the read-only Rails database connection. Lists change pages every eight seconds when needed. They refresh every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` to a positive number of whole seconds in `/etc/welcomepi.env` and restart `welcomepi.service`. A relevant MQTT change triggers a read within 30 seconds. A session ends after 15 minutes, on a different local card, or immediately on a fresh check-in from any door. Retapping the same tag preserves the deadline. [Information-card commands and hardware checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#information-cards)
++Test the tag on the kiosk’s local reader. Allow outbound HTTPS to the host and port in `RAILS_URI` for events, membership rates and the volunteer feeds. Tasks shares the hourly bounty feed. Check-ins and reservation fallback use the read-only Rails database connection. Lists change pages every eight seconds when needed. Most lists refresh every five minutes by default. To change the interval, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` to a positive number of whole seconds in `/etc/welcomepi.env` and restart `welcomepi.service`. A relevant MQTT change triggers a read within 30 seconds. A session ends after 15 minutes, on a different local card, or immediately on a fresh check-in from any door. Retapping the same tag preserves the deadline. [Information-card commands and hardware checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#information-cards)
 +
 +Deploy the public shop palette in Rails before updating the kiosk. Write three unassigned command tags for the activity screens. On the entrance display, confirm that lifting and retapping Skills changes its range, Busy Times fills seven days, and Workshop Activity shows recent live sensor signals. [Activity card commissioning](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#activity-cards)
 +
@@ -88,7 +90,7 @@ index 0000000..018f3d5
 +
 +After a restart, look for the PN532 provisioning entry in `sudo journalctl -b -t welcomepi` or on the kiosk's configured remote syslog collector. The kiosk tries I²C, then UART. If neither responds, door check-ins still operate the display. Each scan entry identifies the reader and, when verified, the member. For MQTT arrivals, DEBUG confirms receipt, INFO records a welcome or accepted scan, WARNING explains a skipped welcome, and ERROR identifies a member lookup failure or missing card UID. MQTT and MongoDB errors include the driver reason. Use these records to investigate a reported scan at the time and door the member gives you.
 diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspace/members/check-in-activity.md
-index e7dea43..df49c0e 100644
+index e7dea43..21d0b41 100644
 --- a/digital-makerspace/members/check-in-activity.md
 +++ b/digital-makerspace/members/check-in-activity.md
 @@ -22,6 +22,44 @@ The list shows the newest scans first. For each one you see the **Timestamp**, t
@@ -131,7 +133,7 @@ index e7dea43..df49c0e 100644
 +
 +Tap the impact card for **This Week at the Makerspace**. It shows tool sign-offs, volunteer points, group quests completed, events hosted, kudos granted, tours conducted and new members joined over the past seven days. Only positive, whole-number totals appear. The top of the screen highlights a statistic every minute and explains how to get involved. Kudos appear as a count, including private thanks.
 +
-+Long lists turn pages automatically. The kiosk checks the open list for changes every five minutes by default and within 30 seconds of receiving a relevant update. A list stays open for up to 15 minutes. A different card or a new check-in at any door ends it sooner. Tap your member fob to open your own welcome, or tap a different information card to switch lists.
++Long lists turn pages automatically. The Tasks card shares the hourly bounty feed and refreshes when a task or event changes. Most other lists refresh every five minutes by default and within 30 seconds of a relevant update. A list stays open for up to 15 minutes. A different card or a new check-in at any door ends it sooner. Tap your member fob to open your own welcome, or tap a different information card to switch lists.
 +
  ## For admins
 
@@ -149,16 +151,20 @@ index dd1342a..46cf127 100644
 +
 +At an equipped WelcomePi, scan your fob and the **Reservations** card to check in. After the start, scan both again to end your reservation early and release the remaining time. The confirmation lists the resources and end time. [Check-in instructions](/digital-makerspace/members/check-in-activity#checking-in-to-a-reservation)
 diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
-index 6bbd6bb..8182515 100644
+index 6bbd6bb..e7caac2 100644
 --- a/digital-makerspace/troubleshooting.md
 +++ b/digital-makerspace/troubleshooting.md
-@@ -42,6 +42,46 @@ A fob works only while your membership is active and not expired, and only if it
+@@ -42,6 +42,50 @@ A fob works only while your membership is active and not expired, and only if it
 
  Look at **Subscriptions** in the portal menu. If you pay by subscription, the date moves forward after each successful payment. If something does not look right, tell the board.
 
 +### The entrance display did not show my agenda
 +
 +Some doors update the Recent check-ins list without opening a welcome on this kiosk. A door that sends only your name can show the large first-name greeting immediately. Your agenda opens when the kiosk receives your fob’s card ID and verifies your membership. If the greeting stays on screen, tap your own active fob on the reader beside the display. If there is no recommendation on a busy agenda, tap through to your details. A missing or expired paragraph leaves the usual details unchanged. Check your expiration date on the portal Home page and your door scans in [Check-In Activity](/digital-makerspace/members/check-in-activity). If the local tap or a welcome-enabled door still fails, tell the board which reader you used and when.
++
++### The volunteer board or today’s Eventbrite list is unavailable
++
++Tell the operator which list and kiosk you saw and the time. Operators can check `journalctl -u welcomepi.service` or the configured syslog for the feed and reason. A missing or rejected station token can send the kiosk to MongoDB. For HTTP 401 or 403 check the station in **Member Portal Settings → WelcomePi Stations** and its token in `/etc/welcomepi.env`. For timeouts check HTTPS access to `RAILS_URI`. If the fallback also failed, check the kiosk’s MongoDB read access. The kiosk retries automatically.
 +
 +### My reservation scan did not confirm
 +
@@ -188,7 +194,7 @@ index 6bbd6bb..8182515 100644
 +
 +### An entrance information card did not open its list
 +
-+Hold the information card steady on the reader beside the display. If a different card was scanned or someone just checked in at a door, lift and tap the information card again. The kiosk also returns to the board after 15 minutes. If the list opens but fails to load, it retries automatically, every five minutes by default. If it still fails, tell the board which card you used, what the display showed and when.
++Hold the information card steady on the reader beside the display. If a different card was scanned or someone just checked in at a door, lift and tap the information card again. The kiosk also returns to the board after 15 minutes. If the list opens but fails to load, it retries automatically. For Tasks, operators can check the volunteer feed and MongoDB fallback messages in the service journal. If it still fails, tell the board which card you used, what the display showed and when.
 +
 +If a card fails immediately after wake, allow time for the live assignment check, then lift and tap it again. If repeated taps fail, tell the board the kiosk, card type and approximate time. Operators can check the directory head for a rejected station token (401) or stale source progress (503).
 +
