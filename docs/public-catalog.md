@@ -87,3 +87,7 @@ node tests/browser/checkout-links.cjs
 The browser check uses mocked APIs, verifies password/TOTP return navigation,
 keyboard submission, and form states at 320, 600, 900 and 1440px. It uses Edge
 on Windows or Playwright Chromium elsewhere; `BROWSER_CHANNEL` overrides this.
+
+## Shop colors
+
+`GET /api/public/shop_colors` returns a JSON object mapping calendar color IDs to six-digit hex colors. WelcomePi uses the same resolved colors as the public tool map. Rails reads the cached event palette and fills missing or invalid entries from its built-in colors. The request requires no credentials and makes no calls to Google.

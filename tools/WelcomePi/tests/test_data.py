@@ -71,6 +71,36 @@ class Reads(TestCase):
         self.assertEqual(read_impact(self.source, self.ledger, self.now),
                          WeeklyImpact({Metric.TOOL_SIGNOFFS: 2, Metric.TOURS: 2, Metric.NEW_MEMBERS: 2}))
 
+    def test_skills_windows_filter_hidden_catalog_and_count_only_new_grants(self):
+        shop, tool = ObjectId(), ObjectId()
+        self.db.shops.insert_one({"_id": shop, "name": "Studio", "color_id": "24"})
+        self.db.tools.insert_one({"_id": tool, "name": "Press", "shop_id": shop, "notes": "private"})
+        for days in (0, 1, 3, 29, 31):
+            self.db.tool_checkouts.insert_one({"tool_id": tool, "checked_out_at": self.now - timedelta(days=days)})
+        for field in ("revoked_at", "renewed_from_id", "reinstated_from_id"):
+            self.db.tool_checkouts.insert_one({"tool_id": tool, "checked_out_at": self.now, field: self.now})
+        for days, count in ((1, 2), (7, 3), (30, 4)):
+            skill, = self.source.skills(days, self.now)
+            self.assertEqual((skill.name, skill.shop, skill.color_id, skill.count), ("Press", "Studio", "24", count))
+        for collection, record in ((self.db.tools, tool), (self.db.shops, shop)):
+            collection.update_one({"_id": record}, {"$set": {"disabled": True}})
+            self.assertEqual(self.source.skills(30, self.now), ())
+            collection.update_one({"_id": record}, {"$unset": {"disabled": ""}})
+
+    def test_busy_slices_use_canonical_stamps_and_partition_the_dst_boundary(self):
+        end = datetime(2026, 11, 2, 5, 30, tzinfo=UTC)
+        boundary = end - timedelta(days=1)
+        for doc in ({"timeOf": boundary}, {"time": "2026-11-01T01:45:00-05:00"},
+                    {"_id": str(int((boundary - timedelta(minutes=1)).timestamp() * 1000))},
+                    {"timeOf": end}, {"timeOf": end + timedelta(days=1), "time": boundary}):
+            self.db.checkins.insert_one(doc)
+        recent = self.source.busy_slice(end)
+        older = self.source.busy_slice(boundary)
+        self.assertEqual((recent[1], older[1], sum(recent.values()), sum(older.values())), (2, 1, 2, 1))
+        self.assertEqual(recent[2], 0)
+        self.assertNotIn(23, self.source.busy_slice(datetime(2026, 3, 8, 20, tzinfo=UTC)))
+        self.assertNotIn(2, self.source.busy_slice(datetime(2026, 3, 8, 20, tzinfo=UTC)))
+
     def test_impact_adds_concluded_public_occurrences_and_closed_volunteer_events(self):
         start = self.now - timedelta(days=7)
         for changes in [{}, {"ends_at": start, "status": "ended"}, {"ends_at": start - timedelta(seconds=1)},

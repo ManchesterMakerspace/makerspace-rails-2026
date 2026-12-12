@@ -590,6 +590,62 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.next_refresh, self.at + 90)
         self.assertEqual(self.k.screen.entered, 0)
 
+    def test_skills_retaps_change_window_and_discard_late_results_without_extending_visit(self):
+        self.preload()
+        self.information_card("CC", "skills")
+        first = self.k.screen_tag()
+        self.k.jobs["information", first].set_running_or_notify_cancel()
+        deadline = self.k.screen.entered + INFORMATION_SECONDS
+        for days in (7, 30, 30):
+            self.at += 3
+            self.information_card("CC", "skills")
+            self.assertEqual(self.k.screen.skills_days, days)
+        if ("information", first) in self.k.jobs:
+            self.finish("information", ("obsolete",), tag=first)
+        self.assertNotIn("information", self.k.data)
+        self.at = deadline
+        self.k.tick()
+        self.assertEqual(self.k.screen.page, "board")
+        self.information_card("CC", "skills")
+        self.assertEqual(self.k.screen.skills_days, 1)
+
+    def test_busy_times_paints_each_slice_and_retries_only_the_missing_slice(self):
+        self.preload()
+        self.information_card("CC", "busytimes")
+        end = self.k.data["busy_end"]
+        self.finish("information", {4: 2, 5: 0})
+        self.assertEqual(self.frames[-1].data["busy_days"], 1)
+        self.finish("information", error=OSError("offline"))
+        self.assertEqual(self.k.data["busy_grid"][4:7], [2, 0, None])
+        self.assertTrue(self.k.data["busy_error"])
+        self.at = self.k.next_refresh
+        self.k.tick()
+        for day in range(2, 8):
+            self.finish("information", {4: 1})
+            self.assertEqual(self.frames[-1].data["busy_days"], day)
+        self.assertEqual(self.k.data["busy_grid"][4], 8)
+        self.assertEqual(self.k.data["busy_end"], end)
+        self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
+
+    def test_cloud_worker_cannot_replace_a_greeting_and_palette_survives_a_failed_fetch(self):
+        from welcomepi.data import Skill
+        self.preload()
+        self.information_card("CC", "skills")
+        self.finish("palette", {"4": "#123456"})
+        self.information_card("CC", "skills")
+        self.finish("palette", error=OSError("offline"))
+        self.assertEqual(self.k.shop_colors["4"], "#123456")
+        self.assertIsNone(self.k.cloud_image((Skill("Lathe", "Metal", "4", 1),), 20, 700, 300, 0,
+                                             "#ffffff", "#222222", tuple(self.k.shop_colors.items())))
+        job = next(tag for name, tag in self.k.jobs if name == "cloud_image")
+        cancel = self.k.cloud_cancel
+        self.k.jobs["cloud_image", job].set_running_or_notify_cancel()
+        self.scan("AA")
+        self.assertTrue(cancel.is_set())
+        self.finish("cloud_image", Mock(), tag=job)
+        self.assertNotIn("cloud_image", self.k.data)
+        self.assertEqual(self.k.screen.page, "agenda")
+
     def test_refresh_topics_reach_each_information_screen(self):
         self.preload()
         feed = DoorFeed()

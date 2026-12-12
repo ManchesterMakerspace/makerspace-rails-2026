@@ -16,6 +16,7 @@ Rails.application.routes.draw do
   end
   get "/shops/:id/public", to: "public_catalog#shop", defaults: { format: :json }
   get "/tools/:id/public", to: "public_catalog#tool", defaults: { format: :json }
+  get "/api/public/shop_colors", to: "public_catalog#shop_colors", defaults: { format: :json }
   get "/tools/:id/request-checkout", to: "checkout_links#show"
   # Where an approver lands from the public tool page: sign in, then check a member out on this tool.
   get "/tools/:id/check-out-member", to: "checkout_links#show"

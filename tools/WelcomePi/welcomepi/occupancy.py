@@ -175,6 +175,7 @@ class Lamp:
     readings: dict[str, Reading] = field(default_factory=dict)
     color: str | None = None
     opacity: float = 0
+    history: bytearray = field(default_factory=lambda: bytearray([255] * 12))
 
     def update_appearance(self):
         readings = self.readings.values()
@@ -188,6 +189,23 @@ class Occupancy:
         self.art = None
         self.lamps = {}
         self.last_receipt = None
+        self.history_bucket = None
+
+    def advance_history(self, tick):
+        bucket = int(tick // 600)
+        if self.history_bucket is None:
+            self.history_bucket = bucket
+        elapsed = min(12, bucket - self.history_bucket)
+        if elapsed > 0:
+            for lamp in self.lamps.values():
+                lamp.history[:] = lamp.history[elapsed:] + bytes([255]) * elapsed
+            self.history_bucket = bucket
+        return 11 + bucket - self.history_bucket
+
+    def activity(self, tick):
+        self.advance_history(tick)
+        return tuple((tile.names[0], bytes(self.lamps[tile.names[0].casefold()].history))
+                     for tile in self.art.tiles) if self.art else ()
 
     def install(self, art):
         self.lamps = {tile.names[0].casefold(): self.lamps.get(tile.names[0].casefold(), Lamp())
@@ -205,6 +223,11 @@ class Occupancy:
                 value = appearance(payload)
                 if value is not None:
                     color, opacity = value
+                    if not message.retained:
+                        slot = self.advance_history(message.tick)
+                        if slot >= 0:
+                            peak = lamp.history[slot]
+                            lamp.history[slot] = max(0 if peak == 255 else peak, round(opacity))
                     if opacity:
                         lamp.readings[topic] = Reading(color, opacity, message.tick, message.order)
                     else:

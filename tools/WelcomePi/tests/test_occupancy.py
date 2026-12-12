@@ -166,6 +166,18 @@ class WorkshopStrip(unittest.TestCase):
         _, message, payload, _ = floorplan(topic, payload, tick)
         return self.state.receive(message, payload)
 
+    def test_activity_peaks_zero_and_missing_survive_only_the_twelve_buckets(self):
+        self.receive("floorplan/wood/a", b"70", 1)
+        self.receive("floorplan/wood/b", b"20", 2)
+        self.state.decay(120)
+        self.receive("floorplan/wood/a", b"off", 605)
+        preview = MessagePreview.from_payload("floorplan/wood/a", b"red", NOW, 610, retained=True)
+        self.state.receive(preview, b"red")
+        self.assertEqual(dict(self.state.activity(610))["wood"][-2:], bytes([70, 0]))
+        self.receive("floorplan/wood/b", b"invalid", 1300)
+        self.assertEqual(dict(self.state.activity(1300))["wood"][-3:], bytes([70, 0, 255]))
+        self.assertEqual(dict(self.state.activity(9000))["wood"], bytes([255]) * 12)
+
     def test_sensor_green_backgrounds_and_snow_reset(self):
         topic = "/floorplan/woodshop3/mmwave"
         wood = next(tile for tile in self.art.tiles if tile.names[0] == "wood")

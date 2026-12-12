@@ -141,6 +141,8 @@ retrying failed reads. Set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` in
 read within 30 seconds. Periodic reads continue when the broker is unavailable.
 [MQTT subscriptions and grants](../tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
 
+The `skills` card groups recent new sign-offs by public tool. Distinct taps expand its single-screen cloud of tools clustered and colored by workshop from 24 hours to seven and 30 days. The kiosk reads the palette over public HTTPS and uses its last successful colors or the bundled palette offline. The `busytimes` card reads only door timestamps, one 24-hour window at a time. It preserves completed slices on read failure and retries the missing slice on refresh. The `workshopactivity` card collects twelve ten-minute peaks per workshop from live MQTT and refreshes its view once a minute. All three run inside the existing kiosk daemon. [Activity card operation](../tools/WelcomePi/README.md#activity-cards)
+
 The `impact` card combines makerauth sign-offs, net volunteer points, hosted events,
 verified tour tasks and new members with Ledger group quest completions and kudos.
 It displays positive, rounded seven-day totals and highlights one statistic every
