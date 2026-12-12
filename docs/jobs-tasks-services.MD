@@ -1,5 +1,29 @@
 # Production jobs, tasks, and services
 
+## Virtual makerspace tour
+
+[TourController](../app/controllers/tour_controller.rb) invokes
+[TourCatalog](../app/services/tour_catalog.rb) synchronously for the
+[map and tool details](public-catalog.md#virtual-makerspace-tour). The map
+reads shops, locations and tools in batches. It uses the cached calendar
+palette and built-in fallback colors. Details resolve the daily photo URL
+with `ToolPhotos`, the member's valid checkout with `ToolCheckout.valid_at`
+and the local Drive status with `Service::MemberProvisioning`. The request
+does not download photos, provision accounts or contact Google or Slack.
+Missing or hidden resources and basement tools return 404. Pending TOTP
+returns 401. Successful responses are private and never stored.
+
+[VolunteerTaskAvailability](../app/services/volunteer_task_availability.rb)
+matches affected tools to available parent tasks in the same shop. The
+tour and authenticated task detail capability use current Eastern weekday,
+cooldown, membership, prerequisite, reusable-claim and linked-ticket rules.
+Only active linked tickets qualify. The tour reads live data separately
+from the cached public volunteer feeds. For guests,
+[`VolunteerFeedAccess.token_protected?`](../app/controllers/concerns/volunteer_feed_access.rb)
+checks the same setting and environment fallback as the public board to
+decide whether to link bounty names. These reads create no claims, status
+records, scheduled work or administrator job entries.
+
 ## Tool photo storage and validation
 
 [ToolPhotoPolicy](../app/services/tool_photo_policy.rb) checks member and
@@ -1747,6 +1771,15 @@ midnight refresh schedule is introduced. Direct claim requests always recheck
 the live Eastern weekday, even when a saved canvas still shows an older row.
 
 ### Volunteer task and repair-ticket visibility
+
+`FixTicketService.bounty!` accepts affected tool IDs when creating a linked
+task in the ticket's shop. Ordinary and linked task writes validate newly
+assigned tools against that shop and reject invalid selections with 422.
+`VolunteerTaskVisibility` omits missing, moved and hidden tools from
+`affectedToolIds` and `affectedToolNames` and respects shop visibility.
+Multi-use claims copy current affected tools onto the child claim. These
+associations are independent of prerequisite checks and trigger no new
+credit or notification behavior.
 
 Volunteer task Slack listings and claim-error messages apply the viewer's catalog
 visibility; shared volunteer canvases omit hidden task prerequisite names. Hidden-shop

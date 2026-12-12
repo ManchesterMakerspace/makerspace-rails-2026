@@ -268,7 +268,7 @@ class FixTicketService
         raise Error::Forbidden.new unless policy.bounty? && !policy.reporter? && ticket.active?
         next unless policy.bounty_replaceable?
         previous_bounty_id = ticket.bounty_id
-        attrs = attributes.to_h.symbolize_keys.slice(:title, :description, :credit_value, :prerequisite_tool_ids)
+        attrs = attributes.to_h.symbolize_keys.slice(:title, :description, :credit_value, :prerequisite_tool_ids, :affected_tool_ids)
         task = VolunteerTask.create!(attrs.merge(ticket_id: ticket.id, shop_id: ticket.shop_id, created_by_id: member.id, status: 'available'))
         ticket.update!(bounty_id: task.id, public_read_only: true)
         event!(ticket, member, 'bounty', changes: { 'bounty_id' => [previous_bounty_id, task.id] })

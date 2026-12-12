@@ -46,7 +46,7 @@ class Admin::VolunteerTasksController < AdminOrRmController
         task_params[:credit_value].to_f != @task.credit_value
       raise Error::Forbidden.new('Only admins and board members can change linked bounty credits')
     end
-    if @task.ticket_id && (task_params.keys - %w[title description credit_value prerequisite_tool_ids]).any?
+    if @task.ticket_id && (task_params.keys - %w[title description credit_value prerequisite_tool_ids affected_tool_ids]).any?
       raise Error::UnprocessableEntity.new('Linked ticket bounties cannot change shop or lifecycle through generic edits')
     end
     notification = @task.update_with_review_outcome!(task_params, actor: current_member)
@@ -143,7 +143,8 @@ class Admin::VolunteerTasksController < AdminOrRmController
       :status,
       :days,
       :day_of_week,
-      prerequisite_tool_ids: []
+      prerequisite_tool_ids: [],
+      affected_tool_ids: []
     )
   end
 

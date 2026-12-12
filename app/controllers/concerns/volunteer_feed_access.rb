@@ -5,6 +5,11 @@ module VolunteerFeedAccess
     before_action :authorize_volunteer_feed
   end
 
+  def self.token_protected?
+    enabled = SystemConfig.get('volunteer_bounty_token_enabled') || ENV.fetch('VOLUNTEER_BOUNTY_TOKEN_ENABLED', 'false')
+    enabled == 'true'
+  end
+
   private
 
   def kiosk_view? = request.format.json? && params[:view] == 'welcomepi'
@@ -15,8 +20,7 @@ module VolunteerFeedAccess
   end
 
   def authorize_volunteer_feed
-    enabled = SystemConfig.get('volunteer_bounty_token_enabled') || ENV.fetch('VOLUNTEER_BOUNTY_TOKEN_ENABLED', 'false')
-    return unless enabled == 'true'
+    return unless VolunteerFeedAccess.token_protected?
     no_store
     return if station_feed_access?
     expected = SystemConfig.get('volunteer_bounty_token') || ENV['VOLUNTEER_BOUNTY_TOKEN']
