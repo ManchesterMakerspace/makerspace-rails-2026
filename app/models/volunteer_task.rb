@@ -19,6 +19,7 @@ class VolunteerTask
   field :shop_id,      type: BSON::ObjectId, default: nil
   field :ticket_id, type: FixTicketId
   field :prerequisite_tool_ids, type: Array, default: []
+  field :affected_tool_ids, type: Array, default: []
 
   # Lifecycle status
   # available  — posted, open for claiming
@@ -81,6 +82,7 @@ class VolunteerTask
   before_validation :round_credit_value, if: :credit_value_changed?
   validate :credit_value_within_max, on: :create
   validate :prerequisites_belong_to_shop
+  validate :affected_tools_belong_to_shop, if: -> { new_record? || affected_tool_ids_changed? || shop_id_changed? }
 
   before_create :assign_task_number
   around_destroy :retire_reminders_before_destruction, if: -> { persisted? && ticket_id.blank? }
@@ -179,6 +181,18 @@ class VolunteerTask
     ids.present? ? Tool.where(:id.in => ids) : Tool.none
   end
 
+  def affected_tool_ids=(ids)
+    write_attribute(:affected_tool_ids, Array(ids).map { |id| id.to_s.strip.downcase }.reject(&:empty?).uniq)
+  end
+
+  # Affected tools describe the work. Never use these references for checkout
+  # requirements, and disregard tools hidden, moved or removed after assignment.
+  def affected_tools
+    return Tool.none if shop_id.blank? || affected_tool_ids.blank?
+
+    Tool.where(shop_id: shop_id, :disabled.ne => true, :id.in => affected_tool_ids)
+  end
+
   def missing_prerequisite_tools(member)
     Tool.where(:id.in => missing_prerequisite_tool_ids(member)).to_a
   end
@@ -221,6 +235,12 @@ class VolunteerTask
     Member.find(verified_by_id) if verified_by_id
   end
 
+  def reusable_claimed_by?(member)
+    status == 'reusable' && VolunteerTask.where(
+      parent_task_id: id, claimed_by_id: member.id, :status.in => %w[claimed pending completed]
+    ).exists?
+  end
+
   # Claim a task.
   # Standard tasks: must be status='available'.
   # Reusable:   creates a child task; member may not have an existing child for this parent.
@@ -242,12 +262,7 @@ class VolunteerTask
       self
 
     when 'reusable'
-      already_claimed = VolunteerTask.where(
-        parent_task_id: id,
-        claimed_by_id:  member.id,
-        :status.in      => %w[claimed pending completed]
-      ).exists?
-      raise Error::AlreadyClaimed.new if already_claimed
+      raise Error::AlreadyClaimed.new if reusable_claimed_by?(member)
 
       create_child_task!(member)
 
@@ -470,6 +485,7 @@ class VolunteerTask
       credit_value:  credit_value,
       shop_id:       shop_id,
       prerequisite_tool_ids: Array(prerequisite_tool_ids),
+      affected_tool_ids: affected_tools.pluck(:id),
       created_by_id: created_by_id,
       parent_task_id: id,
       status:        'claimed',
@@ -517,6 +533,16 @@ class VolunteerTask
 
     valid_ids = Tool.where(shop_id: shop_id, :id.in => ids).pluck(:id).map(&:to_s)
     errors.add(:prerequisite_tool_ids, 'must belong to the associated shop') unless (ids - valid_ids).empty?
+  end
+
+  def affected_tools_belong_to_shop
+    return if affected_tool_ids.blank?
+
+    if shop_id.blank?
+      errors.add(:affected_tool_ids, 'require an associated shop')
+    elsif affected_tools.count != affected_tool_ids.size
+      errors.add(:affected_tool_ids, 'must be non-hidden tools in the associated shop')
+    end
   end
 
   def enqueue_volunteer_canvas_sync(struck_task_id: nil)

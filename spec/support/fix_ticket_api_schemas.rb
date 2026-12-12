@@ -39,7 +39,8 @@ module FixTicketApiSchemas
           shop_id: { type: :string, nullable: true }, status: { type: :string, enum: VolunteerTask::VALID_STATUSES },
           days: { type: :integer, nullable: true },
           day_of_week: { type: :integer, nullable: true, minimum: 0, maximum: 7, description: 'Optional day for new multi-use parent claims in America/New_York: 0 Sunday through 6 Saturday, 7 Sunday or Monday for recurring tasks only; null means any day. Existing child claims remain usable on other days.' },
-          prerequisite_tool_ids: { type: :array, items: { type: :string } }
+          prerequisite_tool_ids: { type: :array, items: { type: :string } },
+          affected_tool_ids: array.call(string).merge(description: 'Non-hidden tools in the selected shop that this bounty affects. Independent of prerequisites. Pass [] to clear on edit.')
         } },
     FixTicketUpdate: { type: :object, properties: {
         respond_as: { type: :string, enum: %w[assignee reporter], description: 'Required for notes when the viewer is both reporter and assignee.' },
@@ -119,7 +120,7 @@ module FixTicketApiSchemas
       changes: { type: :object, additionalProperties: { type: :array, items: {} }, description: 'Redacted before/after values; assignment-name deltas omitted and assignment actors neutralized to avoid identifying the reporter.' }, createdAt: timestamp }),
     FixTicketDetail: { allOf: [ref.call('FixTicket'), object.call({ events: array.call(ref.call('FixTicketEvent')), deliveryFailed: boolean })] },
     FixTicketPage: object.call({ tickets: array.call(ref.call('FixTicket')), total: integer, page: integer, pageSize: integer }),
-    FixTicketCatalog: object.call({ shops: array.call(person), tools: array.call(object.call({ id: string, name: string, shopId: string, outOfService: boolean })),
+    FixTicketCatalog: object.call({ shops: array.call(person), tools: array.call(object.call({ id: string, name: string, shopId: string, disabled: boolean, outOfService: boolean })),
       assignees: array.call(person), canCreate: boolean, creationUnavailableReason: nullable_string, openCount: integer,
       bountyMaxCredit: { type: :number, minimum: 0.5, default: 2, description: 'Configured maximum credits when converting a ticket to a bounty.' },
       openLimit: { type: :integer, nullable: true, minimum: 1 }, centralSlackEnabled: boolean }),
@@ -131,14 +132,15 @@ module FixTicketApiSchemas
     FixBountyDetail: object.call({ id: string, title: string, description: string, status: string, creditValue: { type: :number },
       ticketId: nullable_string.merge(description: 'Source repair ticket ID as a string: integer sequence for new tickets, ObjectId for legacy tickets.'), shopId: nullable_string.merge(description: 'Hidden shops are redacted unless the viewer manages them.'), shopName: nullable_string, taskNumber: integer,
       prerequisiteToolIds: array.call(string).merge(description: 'Only catalog-visible prerequisite IDs and matching names are returned; all stored prerequisites still gate claims.'), prerequisiteToolNames: array.call(string),
+      affectedToolIds: array.call(string).merge(description: 'Visible affected tools still in this shop. These associations do not require checkouts.'), affectedToolNames: array.call(string),
       claimedById: nullable_string, claimedByName: nullable_string, createdById: nullable_string.merge(description: 'Redacted with createdByName when the linked ticket reporter created a legacy bounty.'), createdByName: nullable_string,
       verifiedById: nullable_string, verifiedByName: nullable_string, parentTaskId: nullable_string,
       claimedAt: { type: :string, format: 'date-time', nullable: true }, completedAt: { type: :string, format: 'date-time', nullable: true },
       createdAt: timestamp, updatedAt: timestamp, days: { type: :integer, nullable: true },
       dayOfWeek: { type: :integer, nullable: true, minimum: 0, maximum: 7, description: 'Eastern weekday for new multi-use claims: 0 Sunday through 6 Saturday, 7 Sunday or Monday for recurring tasks only; null means any day.' },
       nextAvailable: { type: :string, nullable: true }, rejectionReason: nullable_string, isChildTask: boolean, isCoolingDown: boolean,
-      capabilities: object.call({ canClaim: boolean, canSubmitCompletion: boolean }) },
-      %i[id title description status creditValue ticketId capabilities])
+      capabilities: object.call({ canClaim: boolean.merge(description: 'Eligible to claim this one-time or multi-use parent now, including weekday, cooldown, prior reusable claim and linked ticket restrictions.'), canSubmitCompletion: boolean }) },
+      %i[id title description status creditValue ticketId affectedToolIds affectedToolNames capabilities])
   }.tap do |schemas|
     schemas[:VolunteerTask] = object.call(schemas[:FixBountyDetail][:properties].except(:capabilities))
     schemas[:VolunteerTask][:properties][:claimToken] = string.merge(description: 'Current claim version for authorized review actions.')

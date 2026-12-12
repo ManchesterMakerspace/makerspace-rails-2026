@@ -93,6 +93,61 @@ describe VolunteerTask, type: :model do
     end
   end
 
+  describe 'affected tools' do
+    let(:shop) { create(:shop) }
+    let(:tool) { create(:tool, shop: shop, out_of_service: true) }
+
+    it 'deduplicates affected tools without requiring a checkout or granting its approver review authority' do
+      task = VolunteerTask.create!(valid_attrs.merge(shop_id: shop.id, affected_tool_ids: [tool.id, tool.id.to_s]))
+      expect(task.reload.affected_tool_ids).to eq([tool.id.to_s])
+      expect(task.prerequisite_tool_ids).to be_empty
+      reviewer = create(:member, :current)
+      create(:checkout_approver, member: reviewer, tool_ids: [tool.id.to_s])
+      expect(VolunteerClaimReview.authorized?(reviewer, task)).to be(false)
+      task.claim!(member)
+      expect(task.reload.status).to eq('claimed')
+    end
+
+    it 'allows overlap, but only explicit prerequisites gate the claim' do
+      task = VolunteerTask.create!(valid_attrs.merge(shop_id: shop.id,
+        affected_tool_ids: [tool.id], prerequisite_tool_ids: [tool.id.to_s]))
+      expect(task.eligible_for?(member)).to be(false)
+      create(:tool_checkout, member: member, tool: tool)
+      expect(task.eligible_for?(member)).to be(true)
+    end
+
+    it 'rejects a missing shop and hidden, unknown or wrong-shop tool IDs' do
+      expect(VolunteerTask.new(valid_attrs.merge(affected_tool_ids: [tool.id]))).not_to be_valid
+      [create(:tool, shop: shop, disabled: true).id, create(:tool).id, BSON::ObjectId.new].each do |invalid_id|
+        task = VolunteerTask.new(valid_attrs.merge(shop_id: shop.id, affected_tool_ids: [tool.id, invalid_id]))
+        expect(task).not_to be_valid
+        expect(task.errors[:affected_tool_ids]).to be_present
+      end
+    end
+
+    it 'requires clearing or replacing affected tools on a shop change' do
+      task = VolunteerTask.create!(valid_attrs.merge(shop_id: shop.id, affected_tool_ids: [tool.id]))
+      task.shop_id = create(:shop).id
+      expect(task).not_to be_valid
+      task.update!(affected_tool_ids: [])
+      expect(task.reload.affected_tool_ids).to eq([])
+    end
+
+    it 'copies only remaining visible tools to a child, without blocking edits or claims on stale references' do
+      moved, removed, hidden = create_list(:tool, 3, shop: shop)
+      task = VolunteerTask.create!(valid_attrs.merge(shop_id: shop.id, status: 'repeatable',
+        affected_tool_ids: [tool.id, moved.id, removed.id, hidden.id]))
+      moved.set(shop_id: create(:shop).id)
+      removed.destroy
+      hidden.set(disabled: true)
+      task.reload.update!(title: 'Updated task')
+      expect(VolunteerTaskVisibility.new(task, admin).affected_tools).to eq([tool])
+      child = task.claim!(member)
+      task.update!(affected_tool_ids: [])
+      expect(child.reload.affected_tool_ids).to eq([tool.id.to_s])
+    end
+  end
+
   # ── Standard #claim! ──────────────────────────────────────────────────────
 
   describe '#claim! (available)' do

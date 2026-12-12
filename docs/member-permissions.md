@@ -1,5 +1,29 @@
 # MongoDB member permissions
 
+## Virtual makerspace tour
+
+The [tour](public-catalog.md#virtual-makerspace-tour) has the same public
+catalog for everyone. No role, checkout or approver assignment reveals a
+hidden tool, a hidden shop or private Notes. A completed member session
+adds only that member's checkout information and eligible task links.
+The tool's Drive folder ID also requires `google_drive.status` of `complete`,
+with resources and transfer access confirmed for the current email and no
+provisioning or membership block.
+
+Guests see available affected-task names. A protected volunteer board
+suppresses guest links. Member links require an active, unexpired membership,
+current claim availability and the task's usual prerequisites and exemptions.
+Linked repair bounties require an active ticket and exclude the reporter.
+Past reusable claims in claimed, pending or completed status block a second
+claim. The claim endpoint checks the current task again.
+
+**Tool affected** uses existing bounty edit authority. Admins and board
+members can edit across shops. Resource Managers need authority over the
+current and destination shops. Creating a repair bounty retains the ticket's
+own authorization and reporter exclusion. Affected tools must belong to
+the selected shop and be visible. They impose no checkout requirement or
+review permission. No new member permission or status is created.
+
 ## Tool photos
 
 Signed-in viewers see galleries for visible tools. As in Workshops, a
