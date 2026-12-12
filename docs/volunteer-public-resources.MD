@@ -73,10 +73,22 @@ Both routes use these settings:
 
 A portal setting takes precedence over its environment fallback when the portal
 setting is present. Protection is enabled only when the resulting enabled value
-is exactly `true`. When enabled, append `token` as a query parameter. The token
-must be present, nonempty, and exactly match the configured secret. A missing,
-empty, or incorrect token—or enabling protection without a nonempty configured
-secret—returns `403 Forbidden`.
+is exactly `true`. When enabled, supply the nonempty matching shared secret as
+the `token` query parameter. JSON requests can also send a current WelcomePi
+station token in the `Authorization: Bearer` header. Any registered station
+qualifies, including one with zero reservation grants. Rails checks credentials
+before serving cached data. Missing or rejected credentials return `403 Forbidden`.
+
+## WelcomePi display feeds
+
+Rails stores the public and kiosk volunteer JSON projections together in Redis for
+7,200 seconds. Committed bounty and credit changes overwrite the corresponding
+projection. Bounties use the current Manchester date. Shop filters are applied
+after catalog visibility checks and share the same Redis entry.
+
+- `GET /volunteer/bounties.json?view=welcomepi` returns `tasks` for the Tasks card and `opportunities` for the public board. The latter has up to ten task or open-event rows with `title` and `credit_value`. Up to three eligible weekday tasks are shown first. Ticket-linked tasks require an active repair ticket. Unlocked feeds expose these display fields anonymously.
+- `GET /volunteer/leaderboard.json?view=welcomepi` returns rank, first name and last initial, and unrounded net lifetime credits. Ties use member ID. The kiosk view has up to ten rows. Anonymous and shared-token readers also have the configured public limit.
+- `GET /api/welcomepi/eventbrite/agenda` requires a current station bearer and sets `Cache-Control: no-store`. It returns only `name` and ISO 8601 `starts_at` for listed, unrestricted, valid Eventbrite occurrences starting on the Manchester date, including finished events. It excludes series parents, limits status to live, started, ended or completed, and uses the Rails organization allowlist. Equal start times sort by record ID. Credentials rejected or missing return 401. An unavailable database returns 503. [Event list caching](eventbrite.md#event-list-caching)
 
 Use one `?` followed by `&` between parameters, and URL encode every query value:
 

@@ -540,9 +540,9 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertEqual(self.k.screen.page, "sleep")
         self.page_count = 3
-        self.information_card("CC", "tasks")
+        self.information_card("CC", "rates")
         self.assertFalse(self.k.dimmed)
-        self.finish("information", [("Task", "Description")])
+        self.finish("information", [("Rate", "Description")])
         self.at += 8
         self.k.tick()
         self.assertEqual(self.frames[-1].number, 1)
@@ -557,7 +557,7 @@ class Controller(unittest.TestCase):
         self.at = entered + INFORMATION_SECONDS - 0.01
         self.assertFalse(self.local_card("CC").is_set())
         self.k.tick()
-        self.assertEqual((self.k.screen.page, self.k.screen.entered), ("tasks", entered))
+        self.assertEqual((self.k.screen.page, self.k.screen.entered), ("rates", entered))
         self.at = entered + INFORMATION_SECONDS
         self.k.tick()
         self.assertEqual((self.k.screen.page, self.k.screen.info_uid), ("board", None))
@@ -565,7 +565,7 @@ class Controller(unittest.TestCase):
     def test_configured_interval_and_coalesced_changes_only_reload_the_active_list(self):
         self.k.settings = replace(self.k.settings, information_refresh_seconds=90)
         self.preload()
-        self.information_card("CC", "tasks")
+        self.information_card("CC", "rates")
         key = ("information", self.k.screen_tag())
         self.finish("information", [])
         self.at = 89
@@ -579,14 +579,14 @@ class Controller(unittest.TestCase):
         # A stream of relevant changes must not keep postponing the first one.
         for second in range(91, 122):
             self.at = second
-            self.k.handle(("information_change", "volunteer_tasks", self.at))
+            self.k.handle(("information_change", "invoice_options", self.at))
             self.k.tick()
             if key in self.k.jobs:
                 break
         self.assertIn(key, self.k.jobs)
         self.assertGreater(self.at, 91)
-        self.finish("information", [("New task", "")])
-        self.assertEqual(self.k.data["information"], [("New task", "")])
+        self.finish("information", [("New rate", "")])
+        self.assertEqual(self.k.data["information"], [("New rate", "")])
         self.assertEqual(self.k.next_refresh, self.at + 90)
         self.assertEqual(self.k.screen.entered, 0)
 
@@ -646,10 +646,31 @@ class Controller(unittest.TestCase):
         self.assertNotIn("cloud_image", self.k.data)
         self.assertEqual(self.k.screen.page, "agenda")
 
+    def test_tasks_card_and_board_share_one_feed_across_member_visits(self):
+        self.preload()
+        initial = {"tasks": [("#4 Sweep", "Sweep the floor")], "opportunities": [("Open house", "2 pts")]}
+        self.finish("bounties", initial)
+        self.information_card("CC", "tasks")
+        self.assertEqual(self.k.data["information"], initial["tasks"])
+        self.assertEqual(self.k.board_data["opportunities"], initial["opportunities"])
+        self.assertFalse(any(name in ("information", "bounties") for name, _ in self.k.jobs))
+        self.k.handle(("information_change", "fix_tickets", self.at))
+        self.assertNotIn("information", self.k.data)
+        self.k.tick()
+        self.finish("bounties", {"tasks": [], "opportunities": []})
+        self.scan("AA")
+        self.finish("opportunities", [("Eligible for Mara", "")])
+        self.finish("events", [("Open house", "9:00 AM")])
+        self.scan("BB")
+        self.assertIn(("opportunities", self.k.screen_tag()), self.k.jobs)
+        self.assertEqual(self.k.data["events"], [("Open house", "9:00 AM")])
+        self.assertFalse(any(name == "events" for name, _ in self.k.jobs))
+        self.assertEqual(self.k.board_data["opportunities"], [])
+
     def test_refresh_topics_reach_each_information_screen(self):
         self.preload()
         feed = DoorFeed()
-        for command, topic in [("eventbrite", "eventbrite_events/insert"), ("tasks", "fix_tickets/update"),
+        for command, topic in [("eventbrite", "eventbrite_events/insert"),
                                ("checkins", "checkins/delete"), ("rates", "invoice_options/insert"),
                                ("reservations", "tools/replace")]:
             with self.subTest(command=command, topic=topic):
@@ -696,8 +717,8 @@ class Controller(unittest.TestCase):
     def test_long_information_layout_runs_off_thread_and_cannot_repaint_after_a_handoff(self):
         self.renderer.stop()  # Exercise the real renderer and its worker handoff.
         self.preload()
-        self.information_card("CC", "tasks")
-        self.finish("information", [("A task", "Instructions")])
+        self.information_card("CC", "rates")
+        self.finish("information", [("A rate", "Instructions")])
         original = self.k.data["layout_tag"]
         self.at = 14
         pages = [[("title", "Page one")], [("title", "Page two")]]
@@ -705,7 +726,7 @@ class Controller(unittest.TestCase):
         self.assertEqual((self.k.page_count, self.k.next_page), (2, 22))
         self.at = 300
         self.k.tick()
-        self.finish("information", [("Another task", "More instructions")])
+        self.finish("information", [("Another rate", "More instructions")])
         pending = self.k.data["layout_tag"]
         self.assertNotEqual(pending, original)
         self.assertEqual(self.k.page_count, 2)  # The old pages stay readable during refresh.
@@ -893,7 +914,7 @@ class Controller(unittest.TestCase):
         rotated = self.frames[-1]
         self.assertEqual(rotated.number, 1)
         self.assertNotEqual(rotated.variant, first.variant)
-        self.finish("opportunities", [("New task", "")])
+        self.finish("bounties", {"tasks": [], "opportunities": [("New task", "")]})
         self.assertEqual((self.frames[-1].number, self.frames[-1].variant), (1, rotated.variant))
         self.at = 423
         self.k.tick()
@@ -1174,7 +1195,8 @@ class Controller(unittest.TestCase):
         self.scan("AA")
         self.finish("reservations", [])
         self.finish("opportunities", [])
-        self.finish("events", [])
+        self.assertEqual(self.k.data["events"], [])
+        self.assertFalse(any(name == "events" for name, _ in self.k.jobs))
         self.at += 3
         self.k.tick()
         tag = self.k.screen_tag()
@@ -1220,7 +1242,7 @@ class Controller(unittest.TestCase):
             self.scan("AA")
             self.assertTrue(self.frames[-1].greeting)
             self.finish("opportunities", [("Member-specific task", "")])
-            self.finish("opportunities", [("Public task", "")], tag=("board", self.k.day))
+            self.finish("bounties", {"tasks": [], "opportunities": [("Public task", "")]})
             self.finish("reservations", [("Member reservation", "")])
             self.at += 3
             self.k.tick()
@@ -1232,6 +1254,7 @@ class Controller(unittest.TestCase):
             self.information_card("CC", "eventbrite")
             self.finish("information", [("Card-only event", "")])
             self.at += 60
+            self.k.handle(("information_change", "volunteer_credits", self.at))
             self.k.tick()
             self.finish("leaders", [("New volunteer", "5 points")])
 
@@ -1313,7 +1336,7 @@ class Controller(unittest.TestCase):
         self.display.output = None
         self.k.settings = replace(self.k.settings, dim_after_minutes=1, reservation_shops=("wood",))
         self.finish("leaders", [])
-        self.finish("opportunities", [])
+        self.finish("bounties", {"tasks": [], "opportunities": []})
         self.finish("recent", [])
         self.finish("stripe", [])
         self.at = 59
@@ -1369,7 +1392,7 @@ class Controller(unittest.TestCase):
         self.k.station = Mock(metadata=None, online=True)
         self.k.tick()
         self.k.jobs["station", (self.k.stripe_revision,)].set_running_or_notify_cancel()
-        queued = self.k.jobs["leaders", ("board", self.k.day)]
+        queued = self.k.jobs["leaders", ("feed", self.k.feed_cache["leaders"].revision)]
         self.at = 60
         self.k.tick()
         self.assertTrue(queued.cancelled())
@@ -1379,7 +1402,7 @@ class Controller(unittest.TestCase):
             submit.assert_not_called()
         self.k.last_display_activity = self.at
         self.k.tick()
-        self.assertIn(("leaders", ("board", self.k.day)), self.k.jobs)
+        self.assertIn(("leaders", ("feed", self.k.feed_cache["leaders"].revision)), self.k.jobs)
 
     def test_out_of_order_revocation_is_immediate_and_an_older_head_cannot_restore_trust(self):
         self.preload()
@@ -1411,12 +1434,13 @@ class Controller(unittest.TestCase):
         self.assertNotIn("AA", self.k.directory.by_uid)
 
     def test_day_rollover_while_board_visible(self):
+        self.finish("bounties", {"tasks": [], "opportunities": []})
         first = self.k.screen_tag()
         self.at = (datetime(2026, 11, 23, 5, tzinfo=UTC) - NOW).total_seconds()
         self.k.screen.last_activity = self.k.last_display_activity = self.at - 300
         self.k.tick()
         self.assertNotEqual(first, self.k.screen_tag())
-        self.assertIn(("leaders", ("board", self.k.day)), self.k.jobs)
+        self.assertIn(("bounties", ("feed", self.k.feed_cache["bounties"].revision)), self.k.jobs)
 
     def test_location_filter_logs_activity_and_updates_board_without_welcoming(self):
         self.preload()

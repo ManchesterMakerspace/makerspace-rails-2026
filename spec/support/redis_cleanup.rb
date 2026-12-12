@@ -2,7 +2,7 @@ module SpecRedisCleanup
   LIMIT_PATTERNS = %w[pay_now_cooldown/* pay_now_day/* pay_now_handled/* household_invite_*].freeze
 
   def self.reset!
-    patterns = [*LIMIT_PATTERNS, "#{EventbriteIntegration::EventListCache.control}:*"]
+    patterns = [*LIMIT_PATTERNS, "#{VolunteerFeedCache.namespace}:*", "#{EventbriteIntegration::EventListCache.control}:*"]
     cursors = patterns.to_h { |pattern| [pattern, '0'] }
     reset_caches = true
 

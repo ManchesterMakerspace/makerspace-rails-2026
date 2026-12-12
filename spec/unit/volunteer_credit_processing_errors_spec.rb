@@ -2,8 +2,11 @@
 require 'active_support/all'
 require 'mongoid'
 require_relative '../spec_helper'
+require_relative 'support/isolated_volunteer_feeds'
 
 RSpec.describe 'Volunteer credit follow-up error propagation' do
+  include_context 'with isolated volunteer feed writes'
+
   let(:member) { double(id: BSON::ObjectId.new, subscription_id: 'subscription', active_membership_status?: true) }
   let(:failure) { RuntimeError.new('Processing unavailable') }
 

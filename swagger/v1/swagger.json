@@ -12,6 +12,17 @@
   ],
   "components": {
     "securitySchemes": {
+      "welcomepiBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A current WelcomePi station token. Reservation grants are optional."
+      },
+      "volunteerFeedToken": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "token",
+        "description": "Configured volunteer feed secret."
+      },
       "sessionAuth": {
         "type": "apiKey",
         "in": "cookie",
@@ -9483,8 +9494,16 @@
         "tags": [
           "Volunteer"
         ],
-        "security": [],
-        "description": "Hidden shop names and prerequisite tools (including tools inside hidden shops) are omitted. Shop filtering only matches visible shop names. Multi-use parents with day_of_week appear only on their selected Eastern weekdays (7 allows Sunday or Monday for recurring tasks), and recurring tasks reopen at Eastern midnight on their next available date. An optional deployment-configured feed token may be required.",
+        "security": [
+          {},
+          {
+            "volunteerFeedToken": []
+          },
+          {
+            "welcomepiBearer": []
+          }
+        ],
+        "description": "Hidden shop names and prerequisite tools (including tools inside hidden shops) are omitted. Shop filtering only matches visible shop names. Multi-use parents with day_of_week appear only on their selected Eastern weekdays (7 allows Sunday or Monday for recurring tasks), and recurring tasks reopen at Eastern midnight on their next available date. Protected feeds accept the configured query token. JSON also accepts a WelcomePi station bearer. See /volunteer/bounties.json for the optional kiosk view.",
         "parameters": [
           {
             "name": "shop",
@@ -22546,6 +22565,361 @@
           },
           "410": {
             "description": "Generation changed or the requested journal interval expired"
+          }
+        }
+      }
+    },
+    "/volunteer/bounties.json": {
+      "get": {
+        "summary": "Read the public volunteer bounties or the WelcomePi view",
+        "servers": [
+          {
+            "url": "/"
+          }
+        ],
+        "tags": [
+          "Volunteer"
+        ],
+        "security": [
+          {},
+          {
+            "volunteerFeedToken": []
+          },
+          {
+            "welcomepiBearer": []
+          }
+        ],
+        "description": "Anonymous when unlocked. When protection is enabled, supply the shared query token or a current station bearer. A station with zero grants has access. Anonymous and shared-token leaderboard views respect the configured public count.",
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "welcomepi"
+              ]
+            }
+          },
+          {
+            "name": "shop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive substring of the visible shop name."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Volunteer feed in requested view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "task_number",
+                          "title",
+                          "description",
+                          "credit_value",
+                          "shop_name",
+                          "prerequisite_tools",
+                          "id",
+                          "status",
+                          "day_of_week",
+                          "next_available",
+                          "claimed_at"
+                        ],
+                        "properties": {
+                          "task_number": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "credit_value": {
+                            "type": "number"
+                          },
+                          "shop_name": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "prerequisite_tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "day_of_week": {
+                            "type": "integer",
+                            "nullable": true
+                          },
+                          "next_available": {
+                            "type": "string",
+                            "nullable": true,
+                            "format": "date"
+                          },
+                          "claimed_at": {
+                            "type": "string",
+                            "nullable": true,
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "tasks",
+                        "opportunities"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "tasks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "task_number",
+                              "title",
+                              "description",
+                              "credit_value",
+                              "shop_name",
+                              "prerequisite_tools"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "task_number": {
+                                "type": "integer",
+                                "nullable": true
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "credit_value": {
+                                "type": "number"
+                              },
+                              "shop_name": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "prerequisite_tools": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "opportunities": {
+                          "type": "array",
+                          "maxItems": 10,
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "title",
+                              "credit_value"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "credit_value": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Protected feed with missing or rejected credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/volunteer/leaderboard.json": {
+      "get": {
+        "summary": "Read the public volunteer leaderboard or the WelcomePi view",
+        "servers": [
+          {
+            "url": "/"
+          }
+        ],
+        "tags": [
+          "Volunteer"
+        ],
+        "security": [
+          {},
+          {
+            "volunteerFeedToken": []
+          },
+          {
+            "welcomepiBearer": []
+          }
+        ],
+        "description": "Anonymous when unlocked. When protection is enabled, supply the shared query token or a current station bearer. A station with zero grants has access. Anonymous and shared-token leaderboard views respect the configured public count.",
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "welcomepi"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Volunteer feed in requested view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "rank",
+                      "name",
+                      "lifetime_credits"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "rank": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "lifetime_credits": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Protected feed with missing or rejected credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/welcomepi/eventbrite/agenda": {
+      "get": {
+        "summary": "List Eventbrite occurrences starting today in Manchester for a kiosk",
+        "tags": [
+          "Eventbrite"
+        ],
+        "security": [
+          {
+            "welcomepiBearer": []
+          }
+        ],
+        "description": "Includes finished occurrences from the current Manchester calendar date. Applies organization, status and visibility filters. Sorted by start time and record ID.",
+        "responses": {
+          "200": {
+            "description": "Display names and ISO 8601 start times",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "starts_at"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, replaced or deleted station token"
+          },
+          "503": {
+            "description": "Agenda source unavailable"
           }
         }
       }

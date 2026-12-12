@@ -264,6 +264,8 @@ and React deploy.
 
 #### Event list caching
 
+The station-authenticated `/api/welcomepi/eventbrite/agenda` reads the public Eventbrite index for the full Manchester calendar day. It includes finished events from that date. Early rows can have expired during the last hour of a 25-hour day, when Rails reads MongoDB for completeness. [WelcomePi display feeds](volunteer-public-resources.MD#welcomepi-display-feeds)
+
 All three public feed formats read Eventbrite occurrences from the Redis public
 index, which includes ongoing events. Each request reads Google occurrences and
 linked silent markers from MongoDB, applies the filters, and sorts the combined

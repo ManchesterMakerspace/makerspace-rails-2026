@@ -19,6 +19,7 @@
 #
 class SlackVolunteerJob < ApplicationJob
   queue_as :default
+  around_perform { |_job, action| VolunteerFeedCache.batch(&action) }
 
   def perform(params)
     @origin_channel = params['channel_name'].to_s.match?(/\A(?:directmessage|mpim|mpdm-)/) ? nil : params['channel_id']

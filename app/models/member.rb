@@ -1,5 +1,7 @@
 class Member
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :leaderboard, *%w[firstname lastname merged_at]
   include MembershipPaidLifecycle
   include MembershipPaidDeferredEffects
   field :card_operation_version, type: Integer, default: 0

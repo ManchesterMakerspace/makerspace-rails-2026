@@ -7,7 +7,7 @@ class FixTicketService
     def transaction(member_id, &block)
       # MongoDB transactions are required: never silently degrade atomic caps,
       # priorities, bounty publication or the notification outbox to best effort.
-      FixTicket.with_session do |session|
+      VolunteerFeedCache.with_session(FixTicket) do |session|
         session.with_transaction do
           Member.collection.find(_id: member_id).update_one({ '$inc' => { 'fix_ticket_write_revision' => 1 } }, session: session)
           block.call

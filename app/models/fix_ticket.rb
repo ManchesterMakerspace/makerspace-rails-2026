@@ -1,5 +1,7 @@
 class FixTicket
   include Mongoid::Document
+  include VolunteerFeedSource
+  updates_volunteer_feed :bounties, 'status'
   field :_id, type: FixTicketId, default: -> { Ticket.pull }
   # Private attribution; the presenter only exposes non-reporter closers.
   field :closed_by_id, type: BSON::ObjectId

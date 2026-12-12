@@ -35,7 +35,7 @@ class ToolCheckoutReinstatement
       reinstating: true).error
     raise Error::UnprocessableEntity.new(error) if error
 
-    ToolCheckout.with_session do |session|
+    VolunteerFeedCache.with_session(ToolCheckout) do |session|
       session.with_transaction do
         checkout = ToolCheckout.create!(member: member, tool: tool, approved_by: actor,
           signed_off_via: "portal", checked_out_at: Time.current, reinstated_from_id: revoked.id,

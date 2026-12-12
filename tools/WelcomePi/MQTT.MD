@@ -17,7 +17,7 @@ Edit `/etc/welcomepi.env` on the Pi and restart `welcomepi.service` after saving
 | `MQTT_CLIENT_ID` | Defaults to `welcomepi-<hostname>`. Each running kiosk needs a unique ID. Commissioning uses a separate generated `wpi-check-…` ID with the same credentials. |
 | `MLAB_URI`, `LEDGER_URI` | Both are required at startup, including for commissioning. Provide read-only MongoDB URIs with the Rails and Ledger database names respectively. |
 | `WELCOMEPI_LOCATION_PATTERNS` | Optional JSON array of case-insensitive regexes, e.g. `["^Main Entrance$"]`. Unset allows greetings from every door. An empty array disables door welcomes. Matching uses the document's `where`, then `reader`, then the literal `blank:`. A fresh check-in from any location dismisses an open information card. |
-| `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between scheduled reads of the open information-card list. Defaults to 300. |
+| `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between scheduled reads of the open information-card list. Defaults to 300. Tasks shares the hourly bounty feed. |
 
 For a broker signed by a private CA, copy the CA's public certificate to the Pi, for example to `/etc/welcomepi/broker-ca.pem`, and make it readable by the `welcomepi` service account. Set `MQTT_CAFILE=/etc/welcomepi/broker-ca.pem` in `/etc/welcomepi.env`. Use a hostname in `MQTT_HOST` that matches the broker certificate. With verification enabled, an unreadable or invalid CA file causes MQTT startup to fail.
 
@@ -110,13 +110,17 @@ A fresh change on one of the following collection topics triggers a read of the 
 | Open information card | Collections that can change its contents |
 | --- | --- |
 | Eventbrite | `eventbrite_events` |
-| Tasks | `volunteer_tasks`, `fix_tickets`, `shops`, `tools` |
+| Tasks and public opportunities | `volunteer_tasks`, `volunteer_events`, `fix_tickets`, `shops`, `tools` |
+| Public volunteer leaders | `volunteer_credits` |
+| Today’s Eventbrite agenda | `eventbrite_events` |
 | Check-ins | `checkins`, `members`, `cards` |
 | Rates | `invoice_options` |
 | Reservations | `reservations`, `members`, `shops`, `tools` |
 | Skills | `tool_checkouts`, `shops`, `tools` |
 | Busy Times | `checkins` |
 | Impact | `tool_checkouts`, `volunteer_credits`, `volunteer_tasks`, `volunteer_events`, `eventbrite_events`, `members` |
+
+For the three shared Rails feeds, insert, update, replace and delete deliveries invalidate the matching RAM entry on every screen. The kiosk reads current JSON over HTTPS and ignores document fields. Delayed deliveries can also invalidate a feed. Bursts share one refresh, and a change during a read requests a fresh result. During dim or sleep the Pi discards the entry and waits for wake. These subscriptions already exist on ChangeStream2MQTT. [Feed lifetimes and fallback](README.md#volunteer-board-and-eventbrite-agenda)
 
 Workshop Activity uses the existing floorplan subscriptions. Each workshop keeps the strongest valid live reading per ten-minute interval in memory. Retained deliveries still update the lamps. History excludes retained deliveries and synthetic decay. See the [card displays](README.md#activity-cards).
 
