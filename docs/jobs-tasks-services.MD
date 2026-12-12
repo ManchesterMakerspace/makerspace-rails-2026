@@ -10,12 +10,22 @@ add/remove/invalidation audit events and serves the [daily image](public-catalog
 input via [Python 3 and Pillow](../scripts/tool_photo.py) and uploads a
 metadata-free JPEG up to 1920 pixels per side via the portal bot, privately.
 Install python3-pil on non-container hosts and allow 14 MiB JSON requests.
-Use files:read and files:write and subscribe to file_deleted on the signed
-Slack Events route. Keep the bot and Rails encryption key stable.
+Subscribe to `file_deleted` on the signed Slack Events route for prompt
+cleanup. Keep the bot and Rails encryption key stable.
 Only a confirmed missing or deleted Slack file is unlinked. A temporary
 error, token failure or unreadable key leaves gallery data intact.
 The existing Slack connector sends one warning per removal to the configured
 interface log channel (`slack_channel_logs`, default `interface-logs`).
+
+If a portal upload logs `[ToolPhoto] upload failed: Slack::Web::Api::Errors::MissingScope`,
+open the existing app for `SLACK_BOT_TOKEN` in [Slack Apps](https://api.slack.com/apps).
+Under **OAuth & Permissions → Bot Token Scopes**, grant `files:write` for
+uploads and `files:read` for viewing and validation. Select **Reinstall to
+Workspace** and approve. Deploying the [manifest](../slack-bot-manifest.json)
+or editing the [scope example](../config/slack_scopes.example.yml) alone
+does not update the workspace grant. If Slack issues a different bot token,
+update `SLACK_BOT_TOKEN` in Heroku. Retry the upload and open the photo in
+the gallery to verify both permissions.
 
 [ToolPhotoValidationJob](../app/jobs/tool_photo_validation_job.rb) first
 retries outstanding warnings and checks up to 100 tools in ID order per
