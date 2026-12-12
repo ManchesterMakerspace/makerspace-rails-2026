@@ -16,6 +16,7 @@ Rails.application.routes.draw do
   end
   get "/shops/:id/public", to: "public_catalog#shop", defaults: { format: :json }
   get "/tools/:id/public", to: "public_catalog#tool", defaults: { format: :json }
+  get "/api/tool/:id/public/photo/:key", to: "public_tool_photos#show", format: false
   get "/api/public/shop_colors", to: "public_catalog#shop_colors", defaults: { format: :json }
   get "/tools/:id/request-checkout", to: "checkout_links#show"
   # Where an approver lands from the public tool page: sign in, then check a member out on this tool.
@@ -66,6 +67,10 @@ Rails.application.routes.draw do
     # Public shop/tool listing
     resources :shops, only: [:index]
     resources :tools, only: [:index]
+    post '/tools/:id/photos', to: 'tool_photos#create'
+    get '/tools/:id/photos/:photo_id', to: 'tool_photos#show'
+    delete '/tools/:id/photos/:photo_id', to: 'tool_photos#destroy'
+    post '/integrations/ledger/tools/:id/photos', to: 'ledger_tool_photos#create'
     post '/shops/:id/checkout_required_sheet', to: 'checkout_required_sheets#create', defaults: { kind: 'shop' }
     post '/tools/:id/checkout_required_sheet', to: 'checkout_required_sheets#create', defaults: { kind: 'tool' }
     resources :locations, only: [:index]

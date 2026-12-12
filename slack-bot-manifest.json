@@ -62,6 +62,8 @@
         "chat:write.customize",
         "chat:write.public",
         "commands",
+        "files:read",
+        "files:write",
         "groups:read",
         "groups:write",
         "groups:write.invites",
@@ -84,6 +86,7 @@
     "event_subscriptions": {
       "request_url": "https://YOUR_MEMBER_PORTAL_HOST/slack/events",
       "bot_events": [
+        "file_deleted",
         "team_join",
         "user_change"
       ]

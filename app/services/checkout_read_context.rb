@@ -1,7 +1,7 @@
 # One response/job's lookup data. Never cache this across requests: assignments,
 # checkouts and tool notes can change independently of the catalog.
 class CheckoutReadContext
-  attr_reader :tools, :shops, :members, :checked_out_tool_ids, :tool_groups, :reinstated_by
+  attr_reader :approver, :tools, :shops, :members, :checked_out_tool_ids, :tool_groups, :reinstated_by
 
   def initialize(viewer = nil)
     @viewer = viewer

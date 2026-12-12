@@ -2,6 +2,7 @@ module Service
   module AuditLogger
     # ── Sensitive fields scrubbed from all snapshots ───────────────────────
     SCRUBBED_FIELDS = %w[
+      photos photo_receipts photo_alerts
       encrypted_password
       reset_password_token
       otp_secret_encrypted

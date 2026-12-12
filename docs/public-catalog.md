@@ -1,5 +1,23 @@
 # Public shop and tool pages
 
+## Daily tool photo
+
+HTML tool pages append one gallery image after the calendars. A local
+Ruby RNG seeded with the current America/New_York date as YYYYMMDD
+samples the ordered gallery. The same photo can win on consecutive days.
+The HTML representation includes the selected URL in its ETag. Public
+JSON and QR responses are unchanged. The full gallery stays in Workshops.
+
+`GET /api/tool/:id/public/photo/:key` checks the tool, its shop and
+today's selection before reading cached bytes. The opaque photo-specific
+URL allows repeat use without pinning tomorrow's selection. Successful
+JPEG responses set `Cache-Control: public, max-age=604800, s-maxage=604800, must-revalidate`.
+Rails caches the bytes for up to seven days and evicts them on removal.
+Existing browser and shared-cache entries can persist that long, even
+after removal or a visibility change. A confirmed missing file triggers
+unlinking and a noncacheable redirect to the replacement if available.
+Empty galleries render no image. Failures return no-store.
+
 Authenticated [Checkout Required sheets](checkout.MD#printable-checkout-required-sheets)
 encode the same shop/tool public HTML shortcodes as the existing QR labels.
 Their generation endpoints require resource-scoped authorization; the resulting

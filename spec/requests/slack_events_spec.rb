@@ -31,6 +31,14 @@ RSpec.describe 'Slack Events API', type: :request do
     expect(response.parsed_body).to eq('challenge' => 'challenge-token')
   end
 
+  it 'routes a signed file deletion to the tool galleries only' do
+    body = { type: 'event_callback', event_id: 'Ev-file', event: { type: 'file_deleted', file_id: 'F123' } }.to_json
+    expect(ToolPhotos).to receive(:deleted).with('F123').once
+    post '/slack/events', params: body, headers: signed_headers(body)
+    expect(response).to have_http_status(:ok)
+    expect(Service::SlackUserEvents).not_to have_received(:process)
+  end
+
   it 'processes supported member events before acknowledging them' do
     event = { type: 'team_join', user: { id: 'U123' } }
     body = { type: 'event_callback', event_id: 'Ev123', event: event }.to_json

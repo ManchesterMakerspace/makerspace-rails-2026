@@ -1,7 +1,7 @@
 # No ApplicationController callbacks, authentication, session, or CSRF helpers.
 class PublicCatalogController < ActionController::Base
   include CatalogUnavailable
-  TEMPLATE_VERSION = "public-catalog-v8-approver-checkout-link"
+  TEMPLATE_VERSION = "public-catalog-v9-daily-photo"
 
   def shop_colors
     render json: Service::GoogleWorkspace.cached_calendar_palette
@@ -20,7 +20,7 @@ class PublicCatalogController < ActionController::Base
   end
 
   def tool
-    tool, shop = PublicCatalog.tool(params[:id])
+    tool, shop = PublicCatalog.tool(params[:id], photos: request.format.html?)
     return serve_qr(tool, "tool") if request.format.svg?
     projection = PublicCatalog.tool_fields(tool, shop)
     if request.format.html?
@@ -28,6 +28,7 @@ class PublicCatalogController < ActionController::Base
       # Static map only (floor-plan geometry, no names); the public JSON
       # stays unchanged.
       projection[:map] = PublicCatalog.tool_map(tool, shop)
+      projection[:photo_url] = ToolPhotos.new(tool).daily_url
     end
     serve(projection, "tool")
   end

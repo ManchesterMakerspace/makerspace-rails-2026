@@ -33,6 +33,8 @@ RSpec.describe 'Shop availability', type: :request do
               tools: { type: :array, items: { type: :object, required: %w[id name outOfService], properties: {
                 id: { type: :string }, name: { type: :string }, outOfService: { type: :boolean },
                 canGenerateCheckoutRequiredSheet: { type: :boolean },
+                photoIds: { type: :array, items: { type: :string } },
+                canAddPhoto: { type: :boolean }, canRemovePhoto: { type: :boolean },
                 locationName: { type: :string, nullable: true }
               } } }
             }

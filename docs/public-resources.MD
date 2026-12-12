@@ -1,5 +1,20 @@
 # Public Resources
 
+## Tool photographs
+
+- Public tool HTML, including `GET /tool/:id/public.html`, ends with the
+  [daily photograph](public-catalog.md#daily-tool-photo) when available.
+  Anonymous `GET /api/tool/:id/public/photo/:key` takes a tool ID and
+  selected opaque photo ID. It serves JPEG, redirects to a replacement on
+  confirmed loss, or returns 404/503. Only successful images are cacheable
+  for up to seven days. Public JSON and SVG do not expose gallery data.
+- Signed-in `/workshops?findTool=<tool-id>` opens the gallery and map.
+  See [member API and controls](checkout.MD#tool-galleries).
+- Machine-only `POST /api/integrations/ledger/tools/:id/photos` takes
+  signed JSON and returns a photo ID. [Signing and retries](jobs-tasks-services.MD#tool-photo-storage-and-validation)
+  do not use member sessions. The existing signature-verified
+  `POST /slack/events` also accepts Slack `file_deleted` events.
+
 ## Reservation announcement interactions and shop settings
 
 `POST /slack/interactions` additionally accepts signed message `block_actions`

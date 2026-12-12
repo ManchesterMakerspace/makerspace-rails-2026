@@ -1,5 +1,43 @@
 # Production jobs, tasks, and services
 
+## Tool photo storage and validation
+
+[ToolPhotoPolicy](../app/services/tool_photo_policy.rb) checks member and
+shop scope. [ToolPhotos](../app/services/tool_photos.rb) uses short Redis
+locks and durable per-tool receipts to deduplicate uploads. It records
+add/remove/invalidation audit events and serves the [daily image](public-catalog.md#daily-tool-photo).
+[ToolPhotoFile](../app/services/tool_photo_file.rb) decodes bounded JPEG/PNG
+input via [Python 3 and Pillow](../scripts/tool_photo.py) and uploads a
+metadata-free JPEG up to 1920 pixels per side via the portal bot, privately.
+Install python3-pil on non-container hosts and allow 14 MiB JSON requests.
+Use files:read and files:write and subscribe to file_deleted on the signed
+Slack Events route. Keep the bot and Rails encryption key stable.
+Only a confirmed missing or deleted Slack file is unlinked. A temporary
+error, token failure or unreadable key leaves gallery data intact.
+The existing Slack connector sends one warning per removal to the configured
+interface log channel (`slack_channel_logs`, default `interface-logs`).
+
+[ToolPhotoValidationJob](../app/jobs/tool_photo_validation_job.rb) first
+retries outstanding warnings and checks up to 100 tools in ID order per
+hour with a Redis cursor. On provider failure it logs and advances, leaving
+the tool for a later pass. Deletion events and uncached reads also check
+references. No admin job entry or separate job status record is created.
+Configure the production scheduler explicitly. Monitor the Rails log,
+pending `photo_alerts` and interface log. A manual retry uses
+`bundle exec rails runner 'ToolPhotoValidationJob.perform_now'`.
+
+[LedgerToolPhotosController](../app/controllers/ledger_tool_photos_controller.rb)
+accepts only JSON POSTs to `/api/integrations/ledger/tools/:id/photos`
+with `questId`, `submissionId`, `shopId`, `imageBase64`. The
+`X-Ledger-Timestamp` is Unix time within five minutes. Sign the timestamp,
+POST, full path and exact body joined by LF with `LEDGER_TOOL_PHOTO_SECRET`
+using HMAC-SHA256 hex in `X-Ledger-Signature`. Keep clocks synchronized.
+A moved, hidden or unavailable tool is rejected. Successful requests and
+retries return 201 with the same opaque `photoId`. Lost responses can be
+retried using the same submission ID. An interruption after Slack accepts
+bytes but before MongoDB commits can leave an unlinked private Slack file.
+No Slack file is deleted by Rails.
+
 ## WelcomePi entrance display
 
 `VolunteerFeeds` builds the public and kiosk bounty and leaderboard JSON. `VolunteerFeedAccess` checks the volunteer gate and current station credentials on each protected JSON request. `VolunteerFeedCache` keeps versioned, environment- and database-scoped Redis entries for two hours. Readers share entries across Rails restarts. Bounties get a new key at Manchester midnight. `VolunteerFeedSource` marks the affected feed before a relevant save, atomic set or destroy. Request and transaction batches coalesce writes. The final writer rebuilds from committed MongoDB data, including after rollback or partial failure. Readers bypass an active writer. Redis publication checks the generation so an older read cannot replace newer data. Redis errors are logged and MongoDB supplies the projection while Redis is unavailable.
@@ -896,6 +934,7 @@ values and would use the chosen scheduler's timezone.
 | Daily at 02:00 | Rake `db:backup` | `RAILS_ENV=production bundle exec rake backup` | Intended to perform the database backup described above. **The configured task name is currently invalid**, because only `backup` is defined. |
 | Daily at 07:00 | `SlackProfileSyncJob.perform_later` | `RAILS_ENV=production bundle exec rails runner 'SlackProfileSyncJob.perform_now'` | Performs the Slack profile synchronization described above. The scheduled form enqueues it. |
 | Monthly at 03:15 | Rake `slack:refresh_public_channel_cache` | `RAILS_ENV=production bundle exec rake slack:refresh_public_channel_cache` | Refreshes the public-channel Redis cache described above. Whenever's `1.month` interval is translated by Whenever; verify the generated crontab when deploying. |
+| Hourly | `ToolPhotoValidationJob.perform_now` | `RAILS_ENV=production bundle exec rails runner 'ToolPhotoValidationJob.perform_now'` | [Validate private file references and retry interface alerts](#tool-photo-storage-and-validation). Configure the external scheduler at deployment. |
 | Hourly | `MemberProvisioningReconciliationJob.perform_now` | `RAILS_ENV=production bundle exec rails runner 'MemberProvisioningReconciliationJob.perform_now'` | First retries durable pending checkout-revocation cleanup, isolating and reporting failures per checkout, then reconciles initialized members with live Slack state, promotes eligible Slack guests, and periodically revalidates/provisions Google Drive access when Drive invitations are enabled. Provisioning errors are isolated per member and reported without aborting the complete scan. |
 | At 08:00 on the first of each month | `CardExpirationCheckJob.perform_later` | `RAILS_ENV=production bundle exec rake card_on_file_expiration_check` | Runs the monthly card-expiration workflow described above. The Rake command performs the service but does not update the admin job status. |
 | Daily at 08:00 | `VolunteerEventReminderJob.perform_later` | `RAILS_ENV=production bundle exec rails runner 'VolunteerEventReminderJob.perform_now'` | Updates claimant DMs for unfinished work older than five hours and sends/retries eligible task-reviewer or event RM DMs, then posts or updates Members Relations Channel reminders after more than five days and retries saved final-outcome updates. The job records success after the scan completes even if individual Slack deliveries fail; inspect error reporting to confirm delivery. Also exposed as `volunteer_event_reminder` in the admin jobs list. |

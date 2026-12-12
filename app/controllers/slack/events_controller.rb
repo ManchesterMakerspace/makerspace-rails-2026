@@ -12,7 +12,7 @@ class Slack::EventsController < ApplicationController
     return head :ok unless payload['type'] == 'event_callback'
 
     event = payload['event'] || {}
-    return head :ok unless %w[team_join user_change].include?(event['type'])
+    return head :ok unless %w[team_join user_change file_deleted].include?(event['type'])
 
     event_id = payload['event_id'].to_s
     return render json: { error: 'Missing event_id' }, status: :bad_request if event_id.blank?
@@ -26,7 +26,11 @@ class Slack::EventsController < ApplicationController
       # No durable job queue is configured, so processing happens before
       # acknowledging: if it fails, the dedup key is released and Slack's
       # own webhook redelivery (with backoff) is what retries the event.
-      Service::SlackUserEvents.process(event, event_id: event_id)
+      if event['type'] == 'file_deleted'
+        ToolPhotos.deleted(event['file_id'] || event['file'])
+      else
+        Service::SlackUserEvents.process(event, event_id: event_id)
+      end
       REDIS.set(deduplication_key, COMPLETED_STATE, xx: true, ex: EVENT_DEDUPLICATION_TTL)
     rescue
       REDIS.del(deduplication_key)

@@ -21,6 +21,16 @@ class Tool
 
   include ActiveModel::Serializers::JSON
 
+  # Only completed private uploads are displayed. Keep delivery receipts after unlinking.
+  field :photos, type: Array, default: []
+  field :photo_receipts, type: Hash, default: {}
+  field :photo_alerts, type: Array, default: []
+  field :last_photo_added_at, type: Time
+
+  def photo_ids
+    Array(photos).pluck('id')
+  end
+
   field :name, type: String
   field :requestor_annotation, type: String
   field :wiki_url, type: String
