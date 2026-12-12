@@ -83,13 +83,17 @@ module Service
         id = color_id.to_s
         return nil if id.blank?
 
+        cached_calendar_palette[id]
+      end
+
+      def cached_calendar_palette
         payload = read_color_cache
         palette = (payload ? payload[:all_colors] + payload[:colors] : []) + FALLBACK_CALENDAR_COLORS
-        # The first usable value for this id: a bad cached value falls through
-        # to the built-in palette rather than being drawn.
-        palette.select { |color| color[:id] == id }
-          .map { |color| color[:backgroundColor].to_s }
-          .find { |hex| hex.match?(/\A#\h{6}\z/) }
+        palette.each_with_object({}) do |color, result|
+          id = color[:id].to_s
+          hex = color[:backgroundColor].to_s
+          result[id] ||= hex if id.match?(/\A\d+\z/) && hex.match?(/\A#\h{6}\z/)
+        end
       end
 
       def ensure_resource!(record, category)

@@ -108,6 +108,23 @@ class PersonalSchedule:
     rows: list
 
 
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    shop: str
+    color_id: str
+    count: int
+
+
+def new_signoffs(window):
+    return {"checked_out_at": window, "revoked_at": None, "renewed_from_id": None, "reinstated_from_id": None}
+
+
+def weekday_hour(stamp):
+    local = stamp.astimezone(EASTERN)
+    return (local.isoweekday() % 7) * 24 + local.hour
+
+
 class RailsData:
     def __init__(self, database, organization_ids=(), *, hours=DEFAULT_RESERVATION_HOURS, tools=(), shops=(),
                  attendance_enabled=False, refresh_minutes=30, station=None, rails_uri=DEFAULT_RAILS_URI):
@@ -409,8 +426,7 @@ class RailsData:
         ]})
         hosted = db.eventbrite_events.count_documents(self._eventbrite_query(ends_at=window)) + volunteer_events
         return {
-            Metric.TOOL_SIGNOFFS: db.tool_checkouts.count_documents({
-                "checked_out_at": window, "revoked_at": None, "renewed_from_id": None, "reinstated_from_id": None}),
+            Metric.TOOL_SIGNOFFS: db.tool_checkouts.count_documents(new_signoffs(window)),
             Metric.VOLUNTEER_POINTS: int(points.to_integral_value(rounding=ROUND_HALF_UP)),
             Metric.EVENTS: hosted,
             Metric.TOURS: db.volunteer_tasks.count_documents({
@@ -534,7 +550,23 @@ class RailsData:
         return [(short_name(row.get("first"), row.get("last")), points(row["total"]))
                 for row in self.db.volunteer_credits.aggregate(pipeline)]
 
-    def _checkin_records(self, start, end):
+    def skills(self, days, now):
+        counts = self.db.tool_checkouts.aggregate([
+            {"$match": new_signoffs({"$gte": now - timedelta(days=days), "$lte": now})},
+            {"$group": {"_id": "$tool_id", "count": {"$sum": 1}}},
+        ], maxTimeMS=5000)
+        by_tool = {row["_id"]: row["count"] for row in counts}
+        if not by_tool:
+            return ()
+        visible = {"disabled": {"$ne": True}}
+        tools = list(self.db.tools.find({**visible, "_id": {"$in": list(by_tool)}}, ["name", "shop_id"]))
+        shops = {row["_id"]: row for row in self.db.shops.find(
+            {**visible, "_id": {"$in": list({tool.get("shop_id") for tool in tools})}}, ["name", "color_id"])
+            if row.get("name")}
+        return tuple(Skill(tool["name"], shop["name"], str(shop.get("color_id", "1")), by_tool[tool["_id"]])
+                     for tool in tools if tool.get("name") and (shop := shops.get(tool.get("shop_id"))))
+
+    def _dated_checkins(self, start, end, fields, *, timeout=None):
         seconds, finish = start.timestamp(), end.timestamp()
         # Both legacy fields contain seconds, milliseconds and BSON dates.
         # ISO strings may carry a different zone; normalize before the final cut.
@@ -543,11 +575,31 @@ class RailsData:
                   ((start - timedelta(days=1)).date().isoformat(), (end + timedelta(days=2)).date().isoformat())]
         query = {"$or": [{field: {"$gte": low, "$lte": high}}
                          for field in ("timeOf", "time", "_id") for low, high in ranges]}
-        fields = ["timeOf", "time", "holder", "name", "uid", "cardUID", "member_id", "where", "reader"]
-        for doc in self.db.checkins.find(query, fields):
+        cursor = self.db.checkins.find(query, fields)
+        if timeout:
+            cursor = cursor.max_time_ms(timeout).batch_size(256)
+        for doc in cursor:
             stamp = checkin_time(doc) or checkin_time({"time": doc["_id"]})
             if stamp is not None and start <= stamp <= end:
-                yield Checkin.from_document(doc, stamp)
+                yield doc, stamp
+
+    def _checkin_records(self, start, end):
+        fields = ["timeOf", "time", "holder", "name", "uid", "cardUID", "member_id", "where", "reader"]
+        for doc, stamp in self._dated_checkins(start, end, fields):
+            yield Checkin.from_document(doc, stamp)
+
+    def busy_slice(self, end):
+        end = end.astimezone(UTC)
+        start = end - timedelta(hours=24)
+        counts = {}
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        while hour < end:
+            counts[weekday_hour(hour)] = 0
+            hour += timedelta(hours=1)
+        for _, stamp in self._dated_checkins(start, end, ["timeOf", "time"], timeout=5000):
+            if stamp < end:
+                counts[weekday_hour(stamp)] += 1
+        return counts
 
     def _checkin_directory(self, events):
         # Resolve cards in bulk once, including multiple cards assigned to the

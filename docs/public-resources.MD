@@ -49,6 +49,7 @@ document that follows the structure below.
 
 | Route pattern | HTTP method | Intended audience/device | Authentication or token behavior | Supported formats | Required parameters | Optional parameters | Owning controller | Feature document |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/public/shop_colors` | `GET` | WelcomePi and public catalog consumers | No member session or token | JSON | None | None | `PublicCatalogController#shop_colors` | [Shop colors](public-catalog.md#shop-colors) |
 | `/api/config` | `GET` | Portal browser/PWA/native clients before login | No member session | JSON | None | None | `ClientConfigController#index` | [Runtime configuration](#public-runtime-configuration), [environment variables](environment-vars.MD) |
 | `/api/members/sign_in` | `POST` | Portal browser/PWA/native clients | Password authentication or existing session/remember cookie; CSRF protected; TOTP may be required | JSON | `member.email`, `member.password` for credential login; empty body for restoration | `member.rememberMe` (default false, phones only) | `SessionsController#create` | [Authentication](authentication.md) |
 | `/api/auth/firebase_login` | `POST` | Portal provider-login clients | Verified Firebase credential; CSRF protected; TOTP may be required | JSON | `id_token` | `rememberMe` (default false, phones only) | `FirebaseAuthController#login` | [Authentication](authentication.md) |

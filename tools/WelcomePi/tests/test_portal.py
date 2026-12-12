@@ -99,6 +99,16 @@ class PortalCards(TestCase):
             with self.subTest(uri=uri), self.assertRaisesRegex(ValueError, "RAILS_URI"):
                 Settings.load({**env, "RAILS_URI": uri})
 
+    def test_palette_uses_public_endpoint_and_rejects_invalid_colors(self):
+        with patch.object(portal, "read_json", return_value={"24": "#dca738"}) as get:
+            palette = portal.shop_colors("https://example.test/staging")
+            get.assert_called_once_with("https://example.test/staging/api/public/shop_colors")
+            self.assertEqual((palette["1"], palette["24"]), ("#a4bdfc", "#dca738"))
+        for invalid in ({}, {"1": "orange"}, {"secret": "#000000"}, []):
+            with self.subTest(invalid=invalid), patch.object(portal, "read_json", return_value=invalid):
+                with self.assertRaises(ValueError):
+                    portal.shop_colors("https://example.test")
+
     def test_empty_and_unavailable_are_distinct(self):
         for command in ("eventbrite", "rates"):
             self.assertEqual(self.card(command, b"[]")[0], [])

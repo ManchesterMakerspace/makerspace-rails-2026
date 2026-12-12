@@ -5,11 +5,13 @@ from functools import lru_cache
 from itertools import groupby, zip_longest
 from math import ceil, sqrt
 from random import randint
-from threading import get_ident
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 import qrcode
 
+from .charts import activity_chart, busy_chart
+from .cloud import skills_chart
+from .typography import fit, font, wrap
 from .impact import Metric
 from .state import EASTERN, HOME, INFORMATION_TITLES, RESERVATION_SCAN_PROMPT, clock_label
 
@@ -35,60 +37,6 @@ DIM_LIGHT = Palette("#91968B", "#101E1C", "#192B24", "#153027", "#14211E", "#A0A
 DIM_DARK = Palette("#0A1015", "#9BA9AB", "#829296", "#82A1A2", "#111D25", "#A9A69A", "#94A2A4", "#3A4B53")
 MAROON = Palette("#800000", "#FFFFFF", "#FFE1DB", "#FFE2AA", "#590000", "#FFFFFF", "#FFE1DB", "#E8A39B")
 QR_PAPER = "white"
-
-
-def font(size, bold=False):
-    # FreeType faces have mutable glyph slots. The HDMI and web renderers run concurrently.
-    return _font(get_ident(), size, bold)
-
-
-@lru_cache(maxsize=48)
-def _font(_thread, size, bold):
-    weight = "Bold" if bold else "Regular"
-    for filename in (f"/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-{weight}.ttf",
-                     f"Roboto-{weight}.ttf", "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
-                     "arialbd.ttf" if bold else "arial.ttf"):
-        try:
-            return ImageFont.truetype(filename, size)
-        except OSError:
-            continue
-    raise OSError("Install fonts-dejavu-core or fonts-roboto")
-
-
-def wrap(text, face, width, *, break_words=True):
-    words = str(text).split()
-    lines, line = [], ""
-    for word in words:
-        combined = (line + " " + word).strip()
-        if face.getlength(combined) <= width:
-            line = combined
-            continue
-        if line:
-            lines.append(line)
-        if not break_words or face.getlength(word) <= width:
-            line = word
-            continue
-        line = ""
-        # Long URLs and other unbroken text still have to fit the frame.
-        for char in word:
-            if line and face.getlength(line + char) > width:
-                lines.append(line)
-                line = ""
-            line += char
-    return lines + [line] if line else lines
-
-
-def fit(text, face, width):
-    if face.getlength(text) <= width:
-        return text
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if face.getlength(text[:mid] + "…") <= width:
-            lo = mid
-        else:
-            hi = mid - 1
-    return text[:lo].rstrip() + "…"
 
 
 @lru_cache(maxsize=2)
@@ -279,14 +227,14 @@ def lamp_strip(size, screen, variant, dimmed, insets, snapshot):
         return None
     width = w if w / art.ratio <= available else max(1, int(available * art.ratio))
     height = min(available, max(1, round(width / art.ratio)))
-    palette = palette_for(variant, dimmed)
+    palette = DARK if screen.page == "skills" else palette_for(variant, dimmed)
     image = art.draw((width, height), palette.paper, palette.ink, states)
     above = variant % 2 == 1 and screen.page != "impact"
     return image, (left + (w - width) // 2, top if above else top + h - height)
 
 
 class Canvas:
-    def __init__(self, size, *, variant=0, dimmed=False, stroke=0, admin=False):
+    def __init__(self, size, *, variant=0, dimmed=False, stroke=0, admin=False, palette=None):
         self.w, self.h = size
         self.variant = variant
         self.stroke = stroke
@@ -294,7 +242,7 @@ class Canvas:
         self.lower_header = variant % 2 == 1
         self.media_left = variant % VARIANT_COUNT in (1, 2)
         self.dimmed = dimmed
-        self.palette = MAROON if admin else palette_for(variant, dimmed)
+        self.palette = palette or (MAROON if admin else palette_for(variant, dimmed))
         self.image = Image.new("RGB", size, self.palette.paper)
         self.draw = ImageDraw.Draw(self.image)
         size = body_size(self.w, self.h)
@@ -423,6 +371,9 @@ class Canvas:
                 headline = f"{today:%a, %b} {today.day}"
         elif screen.page in INFORMATION_TITLES:
             kicker, headline = date, INFORMATION_TITLES[screen.page]
+            if screen.page == "skills":
+                period = "24 hours" if screen.skills_days == 1 else f"{screen.skills_days} days"
+                kicker = f"New tool checkouts  ·  Past {period}"
             if screen.page == "reservations":
                 headline = screen.reservation_heading
         else:
@@ -880,7 +831,7 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
         text_width = min(224, (2 * viewport[0] + 2) // 3)
         avatar_side = min(512, height, viewport[0] - text_width)
     canvas = Canvas((viewport[0] - avatar_side, height), variant=variant, dimmed=dimmed, stroke=stroke,
-                    admin=screen.local and screen.member.role == "admin")
+                    admin=screen.local and screen.member.role == "admin", palette=DARK if screen.page == "skills" else None)
     canvas.qr_position = None
     count = draw_page(canvas, screen, now, data, page, information_layout, rank=None if avatar_side else rank)
     if qr_bounds is not None and canvas.qr_position:
@@ -946,6 +897,15 @@ def draw_page(canvas, screen, now, data, page, information_layout=information_pa
         count = canvas.board(screen, today, date, data, page)
     elif screen.page == "impact":
         return canvas.impact(data.get("information"), data.get("spotlight"), page)
+    elif screen.page in ("skills", "busytimes", "workshopactivity"):
+        bounds, _ = canvas.header(screen, today, date)
+        if screen.page == "skills":
+            skills_chart(canvas, screen, data, bounds)
+        elif screen.page == "busytimes":
+            busy_chart(canvas, data, bounds)
+        else:
+            return activity_chart(canvas, data, bounds, page)
+        return 1
     elif screen.page in INFORMATION_TITLES:
         bounds, _ = canvas.header(screen, today, date)
         count = canvas.information(data.get("information"), bounds, page, information_layout)

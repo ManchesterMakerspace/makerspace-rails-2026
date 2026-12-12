@@ -3,6 +3,10 @@ class PublicCatalogController < ActionController::Base
   include CatalogUnavailable
   TEMPLATE_VERSION = "public-catalog-v8-approver-checkout-link"
 
+  def shop_colors
+    render json: Service::GoogleWorkspace.cached_calendar_palette
+  end
+
   def shop
     shop = PublicCatalog.shop(params[:id])
     return serve_qr(shop, "shop") if request.format.svg?

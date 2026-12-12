@@ -1,7 +1,8 @@
-"""The kiosk's two public, read-only portal feeds."""
+"""The kiosk's public, read-only portal feeds."""
 from datetime import datetime
 from decimal import Decimal
 import json
+import re
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import polling
@@ -16,7 +17,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def feed(url):
+def read_json(url):
     # The public event feed permits shared caches to keep a response for hours.
     request = Request(url, headers={"Accept": "application/json", "User-Agent": "WelcomePi",
                                               "Cache-Control": "no-cache"})
@@ -25,10 +26,29 @@ def feed(url):
         payload = response.read(MAX_RESPONSE + 1)
     if len(payload) > MAX_RESPONSE:
         raise ValueError("Portal response exceeds the kiosk size limit")
-    rows = json.loads(payload)
+    return json.loads(payload)
+
+
+def feed(url):
+    rows = read_json(url)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Expected a list from the portal")
     return rows
+
+
+# Same offline colors as Service::GoogleWorkspace::FALLBACK_CALENDAR_COLORS.
+FALLBACK_COLORS = dict(zip(map(str, range(1, 12)), (
+    "#a4bdfc", "#7ae7bf", "#dbadff", "#ff887c", "#fbd75b", "#ffb878",
+    "#46d6db", "#e1e1e1", "#5484ed", "#51b749", "#dc2127")))
+
+
+def shop_colors(rails_uri):
+    palette = read_json(rails_uri + "/api/public/shop_colors")
+    if not isinstance(palette, dict) or not palette or not all(
+            re.fullmatch(r"[0-9]+", key) and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+            for key, value in palette.items()):
+        raise ValueError("Invalid shop color palette")
+    return {**FALLBACK_COLORS, **palette}
 
 
 def eventbrite(rails_uri):

@@ -24,6 +24,8 @@ from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
 from .ledger import Details, LedgerData, Suggestion
 from .logs import AVATAR_LOG, SNAPSHOT_LOG, driver_detail
 from .occupancy import Artwork, Occupancy
+from . import portal
+from .cloud import draw_cloud
 from .reader import read_nfc
 from .recent import RecentCheckins
 from .render import VARIANT_COUNT, agenda_complete, agenda_ready, attendance_panel, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
@@ -46,6 +48,7 @@ class LocalTap:
     uid: str
     at: float
     read_ndef: Event
+    skills_visit: int | None = None
 
 
 class Kiosk:
@@ -113,6 +116,8 @@ class Kiosk:
         self.page_count = 1
         self.next_page = self.next_refresh = 0
         self.next_spotlight = 0
+        self.shop_colors = portal.FALLBACK_COLORS
+        self.cloud_cancel = None
         self.last_information_refresh = float("-inf")
         self.last_display_activity = self.screen.last_activity
         self.visible_visit = None
@@ -218,7 +223,7 @@ class Kiosk:
                 (self.screen.page == "board" and at - self.last_display_activity >= self.settings.dim_after_minutes * 60))
 
     def periodic(self, name):
-        return name not in ("lookup", "verify_command", "attendance_confirm", "attendance_preview",
+        return name not in ("lookup", "verify_command", "attendance_confirm", "attendance_preview", "cloud_image",
                             "floorplan_art", "information_layout", "system_statistics")
 
     def sync_pause(self):
@@ -457,7 +462,16 @@ class Kiosk:
         if command == "reservations":
             self.attendance.identify(uid, tap.at, command)
             self.dirty = True
-        if at - tap.at >= PERSONAL_SECONDS or self.screen.info_uid == uid:
+        if at - tap.at >= PERSONAL_SECONDS:
+            return
+        if tap.skills_visit is not None:
+            self.screen.tick(at, self.wall())
+            if (self.screen.visit == tap.skills_visit and self.screen.info_uid == uid and
+                    command == self.screen.page == "skills" and self.screen.skills_days < 30):
+                self.screen.skills_days = 7 if self.screen.skills_days == 1 else 30
+                self.screen.generation += 1
+            return
+        if self.screen.info_uid == uid:
             return
         self.screen.show_information(command, uid, at)
         LOG.info("Local information card opened %s", command)
@@ -532,7 +546,9 @@ class Kiosk:
                 self.install_art(future.result())
             return
         if error:
-            if name in ("information", "information_layout") and not isinstance(error, PyMongoError):
+            if name == "palette":
+                LOG.warning("Shop color palette unavailable (%s); using cached colors", type(error).__name__)
+            elif name in ("information", "information_layout", "cloud_image") and not isinstance(error, PyMongoError):
                 LOG.warning("Information screen unavailable (%s)", type(error).__name__)
             elif name == "avatar":
                 detail = driver_detail(error) if isinstance(error, PyMongoError) else type(error).__name__
@@ -614,6 +630,38 @@ class Kiosk:
         elif tag == ("board", self.day):
             self.set_board_rows(name, [("Temporarily unavailable", "")] if error else value)
         elif tag[:2] == self.screen_tag():
+            if name == "palette":
+                if not error and self.shop_colors != value:
+                    self.shop_colors = value
+                    self.dirty = True
+                return
+            if name == "information" and self.screen.page == "busytimes":
+                self.data["busy_error"] = bool(error)
+                if not error:
+                    grid = self.data["busy_grid"]
+                    for cell, count in value.items():
+                        grid[cell] = (grid[cell] or 0) + count
+                    self.data["busy_days"] += 1
+                    if self.data["busy_days"] < 7:
+                        self.next_refresh = self.clock()  # Paint this slice before requesting the next.
+                    else:
+                        self.data.pop("previous_busy_grid", None)
+                self.dirty = True
+                return
+            if name == "information" and self.screen.page == "skills":
+                self.data["skills_error"] = bool(error)
+                if not error:
+                    self.data["information"] = value
+                    if self.data.pop("cloud_error", False):
+                        self.data.pop("cloud_tag", None)
+                self.dirty = True
+                return
+            if name == "cloud_image":
+                if tag == self.data.get("cloud_tag"):
+                    self.data["cloud_error"] = bool(error)
+                    self.data["cloud_image"] = value
+                    self.dirty = True
+                return
             if name == "reservations":
                 self.personal_schedule = value if isinstance(value, PersonalSchedule) and not error else None
                 if self.personal_schedule is not None:
@@ -739,17 +787,20 @@ class Kiosk:
             self.reminder_requested = False
             self.last_display_activity = max(at, self.last_display_activity)
             self.sync_pause()
+            skills_visit = None
             if self.screen.info_uid is not None:
                 self.screen.tick(at, self.wall())
                 if uid == self.screen.info_uid:
                     if self.screen.page == "reservations" and ndef_request is not None:
                         self.local_tap = LocalTap(uid, at, ndef_request)
                         self.resolve_retapped_information(uid)
-                    return  # A retap during this session keeps its original deadline.
-            if self.screen.info_uid is not None:
+                    if self.screen.page != "skills" or ndef_request is None:
+                        return
+                    skills_visit = self.screen.visit
+            if self.screen.info_uid is not None and skills_visit is None:
                 self.screen.show("board", at)
             if ndef_request is not None:
-                self.local_tap = LocalTap(uid, at, ndef_request)
+                self.local_tap = LocalTap(uid, at, ndef_request, skills_visit)
         self.sequence += 1
         # A new card supersedes older lookups, even if it supplies no display name.
         # Consecutive local taps on the same card still run in their original order.
@@ -937,6 +988,21 @@ class Kiosk:
             self.submit("details", tag, self.ledger.details, member, now)
         elif self.screen.page == "impact":
             self.submit("information", tag, read_impact, self.rails, self.ledger, now)
+        elif self.screen.page == "busytimes":
+            if self.data.get("busy_days", 7) == 7:
+                if "busy_grid" in self.data:
+                    self.data["previous_busy_grid"] = self.data["busy_grid"]
+                self.data.update(busy_end=now, busy_days=0, busy_grid=[None] * 168)
+            end = self.data["busy_end"] - timedelta(days=self.data["busy_days"])
+            self.submit("information", tag, self.rails.busy_slice, end)
+        elif self.screen.page == "skills":
+            self.submit("information", tag, self.rails.skills, self.screen.skills_days, now)
+            self.submit("palette", tag, portal.shop_colors, self.settings.rails_uri)
+        elif self.screen.page == "workshopactivity":
+            rows = self.occupancy.activity(self.clock())
+            if self.data.get("activity") != rows:
+                self.data["activity"] = rows
+                self.dirty = True
         elif self.screen.info_uid is not None:
             self.submit("information", tag, self.rails.information, self.screen.page, now)
 
@@ -984,6 +1050,18 @@ class Kiosk:
                 self.data.pop("layout_pages", None)
             self.submit("information_layout", tag, information_pages, rows, size, width, capacity)
         return self.data.get("layout_pages")
+
+    def cloud_image(self, *layout):
+        tag = (*self.screen_tag(), *layout)
+        if self.data.get("cloud_tag") != tag:
+            if self.cloud_cancel is not None:
+                self.cloud_cancel.set()
+            self.cloud_cancel = Event()
+            self.data["cloud_tag"] = tag
+            self.data.pop("cloud_image", None)
+            self.data.pop("cloud_error", None)
+            self.submit("cloud_image", tag, draw_cloud, *layout, self.cloud_cancel)
+        return self.data.get("cloud_image")
 
     def composite_photo(self, frame, bounds):
         x, y, side = bounds
@@ -1042,6 +1120,8 @@ class Kiosk:
                 previous_count = self.page_count
                 board = self.screen.page == "board" and not self.screen.greeting
                 data = self.board_data if board else self.data
+                if self.screen.page == "skills":
+                    data = {**data, "shop_colors": self.shop_colors, "draw_cloud": self.cloud_image}
                 bounds = []
                 image, self.page_count = render(output.size, self.screen, now, data, self.page,
                                                 variant=self.variant, dimmed=self.dimmed,
@@ -1162,9 +1242,14 @@ class Kiosk:
             self.next_board_refresh = self.next_recent_refresh = at
             if self.screen.page == "impact":
                 self.next_refresh = at  # Recheck date-only events without restarting the spotlight.
+            elif self.screen.page in ("busytimes", "skills", "workshopactivity"):
+                self.dirty = True  # Update the date without interrupting the active chart.
             else:
                 self.screen.generation += 1
         if self.drawn_generation != self.screen.generation:
+            if self.cloud_cancel is not None:
+                self.cloud_cancel.set()
+                self.cloud_cancel = None
             for (name, tag), task in list(self.jobs.items()):
                 if (name not in ("snapshot", "lookup", "verify_command", "recent", "floorplan_art", "stripe", "station", "attendance_preview", "attendance_confirm")
                         and tag[:2] not in (self.screen_tag(), ("board", day))):
@@ -1175,6 +1260,9 @@ class Kiosk:
             self.agenda_changes.clear()
             self.page, self.page_count, self.dirty = 0, 1, True
             self.next_page, self.next_refresh = at + 8, at
+            if self.screen.page == "workshopactivity":
+                self.data["activity"] = self.occupancy.activity(at)
+                self.next_refresh = at + 60
         if self.screen.page == "agenda":
             if self.personal_schedule is not None:
                 labels = self.rails.personal_labels(self.personal_schedule.rows, now)
@@ -1228,12 +1316,16 @@ class Kiosk:
                     return  # Keep this refresh due until the in-flight read finishes.
                 self.last_information_refresh = at
                 interval = self.settings.information_refresh_seconds
+                if self.screen.page == "workshopactivity":
+                    interval = 60
             else:
                 interval = float("inf") if self.screen.page in ("agenda", "welcome") else 15
             self.refresh(now)
             self.next_refresh = at + interval
 
     def close(self):
+        if self.cloud_cancel is not None:
+            self.cloud_cancel.set()
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")
         self.work.shutdown(wait=False, cancel_futures=True)
         self.identity_work.shutdown(wait=False, cancel_futures=True)

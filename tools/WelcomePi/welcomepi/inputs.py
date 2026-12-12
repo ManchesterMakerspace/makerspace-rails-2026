@@ -34,16 +34,16 @@ INFORMATION_SCREENS_BY_COLLECTION = {
     "volunteer_tasks": ("tasks", "impact"),
     "volunteer_credits": ("impact",),
     "volunteer_events": ("impact",),
-    "tool_checkouts": ("impact",),
+    "tool_checkouts": ("impact", "skills"),
     "tool_checkout_requests": (),
     "tool_groups": (),
     "checkout_approvers": (),  # Assignment changes invalidate a local member's approval scope.
     "fix_tickets": ("tasks",),
-    "shops": ("tasks", "reservations"),
-    "tools": ("tasks", "reservations"),
+    "shops": ("tasks", "reservations", "skills"),
+    "tools": ("tasks", "reservations", "skills"),
     "members": ("checkins", "reservations", "impact"),
     "cards": ("checkins",),
-    "checkins": ("checkins",),
+    "checkins": ("checkins", "busytimes"),
 }
 CORE_TOPICS = [("checkins/insert", 2), (ACTIVITY, 2), (DIRECTORY_TOPIC, 2)] + [
     (f"{collection}/{op}", 2) for collection in DIRECTORY_COLLECTIONS for op in MUTATIONS
@@ -320,7 +320,7 @@ def start_mqtt(settings, emit, stats=None):
             stats.received(msg.topic, now, at)
         preview = None
         if snapshot:
-            preview = MessagePreview.from_payload(msg.topic, msg.payload, now, at)
+            preview = MessagePreview.from_payload(msg.topic, msg.payload, now, at, msg.retain)
             test_topic = msg.topic.lower().endswith("test")
             SNAPSHOT_LOG.info("Received MQTT snapshot #%d on %r (%d bytes, retained=%s)%s",
                               preview.order, msg.topic, len(msg.payload), msg.retain,
@@ -329,7 +329,7 @@ def start_mqtt(settings, emit, stats=None):
                 emit("camera_snapshot", preview, msg.payload)
         parsed_location = False
         if not private and any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
-            preview = preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at)
+            preview = preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at, msg.retain)
             parsed_location = settings.matches_location(msg.topic) and appearance(msg.payload) is not None
             emit("floorplan", preview, msg.payload, parsed_location)
 

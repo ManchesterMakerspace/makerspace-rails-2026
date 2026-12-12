@@ -21,6 +21,9 @@ INFORMATION_TITLES = {
     "rates": "Membership Options",
     "reservations": f"Reservations in the next {DEFAULT_RESERVATION_HOURS} hours",
     "impact": "This Week at the Makerspace",
+    "skills": "What Makers Are Learning",
+    "busytimes": "Busy Times",
+    "workshopactivity": "Workshop Activity",
 }
 HANDOFF_SECONDS = 30
 SLEEP_SECONDS = 4 * 3600
@@ -195,6 +198,7 @@ class Screen:
     def show_information(self, command, uid, at):
         self.show(command, at)
         self.info_uid = uid
+        self.skills_days = 1
         self.last_activity = max(self.last_activity, at)
 
     def greet_record(self, name, at):

@@ -143,6 +143,9 @@ class ReaderTests(unittest.TestCase):
     def test_uri_record_priority_and_first_literal_suffix_in_record_order(self):
         text, uri = ndef.TextRecord, ndef.UriRecord
         cases = [
+            ([text("SKILLS")], "skills"),
+            ([uri("https://example.org/kiosk/BusyTimes")], "busytimes"),
+            ([text("workshopactivity")], "workshopactivity"),
             ([text("checkins"), uri("https://example.org/home"), uri("https://example.org/TaSks"),
               uri("urn:rates")], "tasks"),
             ([text("checkins"), uri("https://example.org/tasks/")], None),

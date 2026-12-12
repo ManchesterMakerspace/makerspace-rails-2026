@@ -3,6 +3,29 @@ require 'swagger_helper'
 RSpec.describe 'Public catalog contracts', type: :request do
   let(:shop) { create(:shop, out_of_service: true, out_of_service_note: 'Private maintenance note') }
   let(:tool) { create(:tool, shop: shop, out_of_service: true) }
+  path '/public/shop_colors' do
+    get 'Gets the public shop color palette' do
+      tags 'Public catalog'
+      operationId 'getPublicShopColors'
+      security []
+      produces 'application/json'
+      response '200', 'Calendar color IDs mapped to hexadecimal shop colors' do
+        schema type: :object, additionalProperties: { type: :string, pattern: '^#[0-9a-fA-F]{6}$' }
+        before do
+          palette = { colors: [{ id: '24', backgroundColor: '#123456', name: 'Unused label' },
+                               { id: '4', backgroundColor: 'invalid' }] }
+          allow(REDIS).to receive(:get).and_call_original
+          allow(REDIS).to receive(:get).with(Service::GoogleWorkspace::CALENDAR_COLOR_CACHE_KEY)
+            .and_return(palette.to_json)
+          expect(Service::GoogleWorkspace).not_to receive(:calendar)
+        end
+        run_test! do |response|
+          expect(response.parsed_body).to include('4' => '#ff887c', '24' => '#123456')
+          expect(response.parsed_body.values).to all(match(/\A#\h{6}\z/))
+        end
+      end
+    end
+  end
   %w[shop tool].each do |kind|
     ["/#{kind}/{id}/public", "/api/#{kind}/{id}/public", "/#{kind}s/{id}/public"].flat_map { |route| [route, "#{route}.{format}"] }.each do |route|
       path route do
