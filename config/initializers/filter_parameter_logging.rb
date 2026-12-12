@@ -2,7 +2,7 @@
 
 # Configure sensitive parameters which will be filtered from the log file.
 Rails.application.config.filter_parameters += [
-  :endpoint_url,
+  :endpoint_url, :image_base64, :imageBase64, :photo_signature,
   :reporter_id, :actor_id, :member_ids, :assignee_ids, :note, :description,
   :announcement_note, :private_metadata, :response_url,
   :payload, # Slack's JSON string can contain a nested response URL.

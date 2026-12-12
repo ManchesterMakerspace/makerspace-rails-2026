@@ -1,4 +1,18 @@
 class AdminToolSerializer < ToolSerializer
+  attributes :photo_ids, :can_add_photo, :can_remove_photo
+
+  def can_add_photo
+    photo_policy.upload?(object)
+  end
+
+  def can_remove_photo
+    photo_policy.manage?(object)
+  end
+
+  def photo_policy
+    @photo_policy ||= ToolPhotoPolicy.new(scope, approver: checkout_context&.approver)
+  end
+
   attribute :can_generate_checkout_required_sheet do
     if checkout_context
       checkout_context.can_generate_checkout_required_sheet?(object)

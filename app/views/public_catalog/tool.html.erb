@@ -28,3 +28,7 @@
   </figure>
 <% end %>
 <%= render "public_catalog/calendars", calendars: page[:calendars] %>
+<% if page[:photo_url] %>
+  <img class="tool-photo" src="<%= page[:photo_url] %>" loading="lazy"
+       alt="<%= page[:name] %> in <%= page[:shop][:name] %>" onerror="this.hidden=true">
+<% end %>

@@ -37,7 +37,7 @@ RUN apt-get update -qq && \
       gpg --dearmor -o /usr/share/keyrings/mongodb-server-7.0.gpg && \
     echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-7.0.gpg ] https://repo.mongodb.org/apt/debian bookworm/mongodb-org/7.0 main" > /etc/apt/sources.list.d/mongodb-org-7.0.list && \
     apt-get update -qq && \
-    apt-get install -y -qq librsvg2-bin mongodb-database-tools && \
+    apt-get install -y -qq librsvg2-bin mongodb-database-tools python3-pil && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY Gemfile Gemfile.lock ./

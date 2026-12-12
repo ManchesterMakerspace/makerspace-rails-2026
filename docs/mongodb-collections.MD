@@ -1,5 +1,19 @@
 # MongoDB Collections
 
+## Tool galleries
+
+`tools.photos` is an ordered embedded array. Each element has a random
+`id`, `added_at`, `source` (portal or ledger), encrypted Slack file ID
+`file` bound to the tool, and SHA-256 `digest` for Slack deletion events.
+`photo_receipts` maps hashed request identities to IDs. An atomic append
+writes both the receipt and `last_photo_added_at`. Receipts and the timestamp
+survive unlinking to prevent replay and stop outstanding quests at cutoff.
+`photo_alerts` stores outstanding invalidation warnings by opaque ID.
+New fields default to empty or absent on older tools. There is no collection,
+index build or migration to run. Tool audit snapshots exclude photo data.
+Ledger reads only presence and latest addition time alongside inventory fields.
+It retains original submissions and awards in its own database.
+
 ## WelcomePi directory journal
 
 ChangeStream2MQTT owns five top-level collections in the Rails database. Provision them with `python directory_sync.py indexes` before starting the tracker. Existing member and card documents need no backfill.

@@ -42,6 +42,7 @@ every 1.month, at: '3:15am' do
 end
 
 every 1.hour do
+  runner "ToolPhotoValidationJob.perform_now"
   runner "MemberProvisioningReconciliationJob.perform_now"
 end
 

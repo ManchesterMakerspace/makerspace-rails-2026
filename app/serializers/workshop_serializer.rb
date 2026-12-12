@@ -24,6 +24,7 @@ class WorkshopSerializer < ActiveModel::Serializer
   end
 
   def tools
+    photos = ToolPhotoPolicy.new(viewer, approver: checkout_approver)
     visible_tools.map do |tool|
       checkout = checkout_for(tool)
       request = checkout_request_for(tool)
@@ -33,6 +34,9 @@ class WorkshopSerializer < ActiveModel::Serializer
       {
         id: tool.id.to_s,
         name: tool.name,
+        photoIds: tool.photo_ids,
+        canAddPhoto: photos.upload?(tool),
+        canRemovePhoto: photos.manage?(tool),
         wikiUrl: tool.effective_wiki_url,
         checkoutTrainingPlanUrl: tool.checkout_training_plan_url,
         gdriveId: tool.gdrive_id,

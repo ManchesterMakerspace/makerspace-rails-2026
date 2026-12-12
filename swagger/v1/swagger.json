@@ -1796,6 +1796,21 @@
               "canManageCheckoutExpiration": {
                 "type": "boolean"
               },
+              "photoIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "readOnly": true
+              },
+              "canAddPhoto": {
+                "type": "boolean",
+                "readOnly": true
+              },
+              "canRemovePhoto": {
+                "type": "boolean",
+                "readOnly": true
+              },
               "canGenerateCheckoutRequiredSheet": {
                 "type": "boolean",
                 "readOnly": true,
@@ -18309,6 +18324,18 @@
                                 "canGenerateCheckoutRequiredSheet": {
                                   "type": "boolean"
                                 },
+                                "photoIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "canAddPhoto": {
+                                  "type": "boolean"
+                                },
+                                "canRemovePhoto": {
+                                  "type": "boolean"
+                                },
                                 "locationName": {
                                   "type": "string",
                                   "nullable": true
@@ -21078,6 +21105,318 @@
                   "note": {
                     "type": "string",
                     "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/{id}/photos": {
+      "post": {
+        "summary": "Add a tool photo as manager, board, admin or authorized checkout approver",
+        "tags": [
+          "Tools"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Stored or previously stored photo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "photoId"
+                  ],
+                  "properties": {
+                    "photoId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "403": {
+            "description": "Outside upload scope"
+          },
+          "404": {
+            "description": "Unavailable tool"
+          },
+          "422": {
+            "description": "Invalid image or upload ID"
+          },
+          "503": {
+            "description": "Slack unavailable"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "imageBase64",
+                  "uploadId"
+                ],
+                "properties": {
+                  "imageBase64": {
+                    "type": "string",
+                    "format": "byte",
+                    "description": "JPEG or PNG up to 10 MiB, 25 MP"
+                  },
+                  "uploadId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/{id}/photos/{photo_id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "photo_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "View a photo of a tool visible to the signed-in member",
+        "tags": [
+          "Tools"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gallery image",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "404": {
+            "description": "Photo unavailable"
+          },
+          "503": {
+            "description": "Slack unavailable"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Unlink a photo as the tool manager, board or admin",
+        "tags": [
+          "Tools"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Unlinked"
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "403": {
+            "description": "Outside management scope"
+          },
+          "404": {
+            "description": "Unavailable photo"
+          }
+        }
+      }
+    },
+    "/tool/{id}/public/photo/{key}": {
+      "get": {
+        "summary": "Read the selected photograph of a public tool",
+        "tags": [
+          "Public catalog"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public JPEG, cacheable for seven days",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "Missing Slack file replaced by another daily selection"
+          },
+          "404": {
+            "description": "Unavailable or unselected photo or hidden tool or shop"
+          },
+          "503": {
+            "description": "Slack unavailable"
+          }
+        }
+      }
+    },
+    "/integrations/ledger/tools/{id}/photos": {
+      "post": {
+        "summary": "Import an approved Ledger submission",
+        "tags": [
+          "Tools"
+        ],
+        "description": "HMAC-SHA256 hex over timestamp, POST, full request path and raw JSON joined by LF. Five-minute clock tolerance. Submission ID is idempotent per tool.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Ledger-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Ledger-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Stored once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "photoId"
+                  ],
+                  "properties": {
+                    "photoId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required"
+          },
+          "401": {
+            "description": "Invalid signature or stale request"
+          },
+          "404": {
+            "description": "Missing tool"
+          },
+          "409": {
+            "description": "Tool moved, hidden or out of service"
+          },
+          "422": {
+            "description": "Invalid payload"
+          },
+          "503": {
+            "description": "Retry later"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "questId",
+                  "submissionId",
+                  "shopId",
+                  "imageBase64"
+                ],
+                "properties": {
+                  "questId": {
+                    "type": "string"
+                  },
+                  "submissionId": {
+                    "type": "string"
+                  },
+                  "shopId": {
+                    "type": "string"
+                  },
+                  "imageBase64": {
+                    "type": "string",
+                    "format": "byte"
                   }
                 }
               }

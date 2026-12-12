@@ -30,3 +30,4 @@ header > h1 { margin: 0; font-size: clamp(1.5rem, 5vw, 2.125rem); }
 .eventbrite-listing time, .eventbrite-listing p { font-size: 0.9375rem; line-height: 1.4; }
 .eventbrite-listing p { margin: 0.15rem 0 0; }
 .eventbrite-listing .sold-out { color: #b42318; font-weight: 700; }
+.tool-photo:not([hidden]) { display: block; max-width: 100%; max-height: 75vh; height: auto; margin: 1.5rem auto 0; object-fit: contain; }

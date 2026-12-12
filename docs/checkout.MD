@@ -1,5 +1,24 @@
 # Safety checkouts
 
+## Tool galleries
+
+Use **Workshops** > **Tools** > **Find tool** for mapped or unmapped
+tools, or **Photos** in the tool management view. The workshop and admin
+tool lists return `photoIds`, `canAddPhoto` and `canRemovePhoto`.
+[Permissions](member-permissions.md#tool-photos) are independent of whether
+the tool needs a checkout. Choose a still JPEG or PNG up to 10 MiB and
+25 megapixels, check the preview and select **Upload photo**. Keep people
+and sensitive information out of the frame. Any accepted photo can be
+[shown publicly](public-catalog.md#daily-tool-photo). **Remove photo**
+and **Remove** unlink just that image. The Slack file remains.
+
+Authenticated requests use the usual session, TOTP and CSRF checks.
+`POST /api/tools/:id/photos` takes JSON `imageBase64` and `uploadId`
+(reuse a UUID on retry) and returns `photoId`. GET and DELETE on
+`/api/tools/:id/photos/:photo_id` read a private JPEG and unlink it.
+Successful Ledger imports use the same storage path. See the
+[service inventory](jobs-tasks-services.MD#tool-photo-storage-and-validation).
+
 ## Printable Checkout Required sheets
 
 The member portal offers **Checkout Required Sheet** from shop details and tools

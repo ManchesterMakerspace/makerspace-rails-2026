@@ -1,5 +1,16 @@
 # MongoDB member permissions
 
+## Tool photos
+
+Signed-in viewers see galleries for visible tools. As in Workshops, a
+valid checkout also exposes a hidden tool in a visible shop to its holder.
+Admins, board members and managers of the tool's shop can view, add and
+unlink photos in their scope. A checkout-eligible approver assigned to the
+specific visible tool may also add a photo, including on open tools. Approver
+authority alone cannot unlink. [ToolPhotoPolicy](../app/services/tool_photo_policy.rb)
+checks the resource on each portal request. Only the [daily public image](public-catalog.md#daily-tool-photo)
+is anonymous. Ledger imports have separate machine authentication.
+
 ## Empty reservation announcements and Slack entry
 
 The shop setting `slack_announce_empty_reservations` uses existing shop-edit
