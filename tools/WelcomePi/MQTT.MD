@@ -102,8 +102,8 @@ Every matching delivery writes its actual topic to stderr. Nonempty receipts inc
 | --- | --- | --- |
 | Door activity publisher | `activity/checkins/#` | Receives activity such as `welcome` and `processed`. The last topic segment identifies the sending reader. A fresh name-only arrival can show a first-name greeting. A card UID lets the kiosk look up the assigned member and check eligibility for the agenda. |
 | ChangeStream2MQTT | `checkins/insert` | Receives the inserted check-in. The kiosk reconciles copies of the same tap across both feeds. Arrivals from excluded locations can still update **Recent check-ins**. |
-| ChangeStream2MQTT | `members/insert`, `members/update`, `members/replace`, `members/delete` | Updates or removes entries in the local member directory. |
-| ChangeStream2MQTT | `cards/insert`, `cards/update`, `cards/replace`, `cards/delete` | Updates or removes card assignments used to resolve UIDs. |
+| Legacy ChangeStream2MQTT | Member and card `insert`, `update`, `replace`, `delete` | A conflicting unsequenced notice closes private access pending verification. Legacy consumers continue to receive their usual payloads. |
+| Directory publisher | `welcomepi-sync/v1/directory/update` | Applies complete projected member/card batches in revision order. A gap schedules changed-ID recovery. |
 
 A fresh change on one of the following collection topics triggers a read of the open list within 30 seconds. The kiosk reads from the same portal or database source it uses when the card is first scanned. ChangeStream2MQTT already publishes `<collection>/<operation>` for the watched database. Each collection below uses `insert`, `update`, `replace` and `delete`.
 
@@ -130,6 +130,7 @@ WelcomePi itself requires only read access so it can subscribe to the appropriat
 
 ```user welcomepi
 topic read activity/checkins/#
+topic read welcomepi-sync/v1/directory/update
 topic read +/insert
 topic read +/update
 topic read +/replace
@@ -156,10 +157,11 @@ collection_grants() {
 printf '%s\n' 'user welcomepi' 'topic read activity/checkins/#'
 printf '%s\n' 'topic read floorplan/#' 'topic read /floorplan/#'
 collection_grants read
-printf '%s\n' 'topic read welcomepi_stations/changed'
+printf '%s\n' 'topic read welcomepi_stations/changed' 'topic read welcomepi-sync/v1/directory/update'
 printf '\n%s\n' 'user changestream2mqtt'
 collection_grants write
 printf '%s\n' 'topic write welcomepi_stations/changed'
+printf '\n%s\n' 'user welcomepi-directory-publisher' 'topic write welcomepi-sync/v1/directory/update'
 printf '%s\n' '' 'user door-reader-01' \
     'topic write activity/checkins/reader-01' \
     'topic write activity/checkins/activeMember/reader-01'
@@ -175,3 +177,27 @@ At the kiosk's configured syslog destination, **DEBUG** marks receipt on either 
 
 1. On the Pi, run `sudo bash setup.sh check` from the transferred WelcomePi directory. The check prints the number of acknowledged subscriptions for the configured roots. Grant any listed missing reads for both spellings of your floorplan roots and rerun the check.
 2. Run `sudo bash setup.sh watch-door`, wait for **Listening**, then use a working fob at a matching door. The observer reports any missing information-screen grants and continues listening for a door check-in for up to 90 seconds. It reports the received topic and whether the record included a UID. [Door commissioning procedure](setup-pi0.MD)
+
+## Directory rollout
+
+Use a replica set that supports `snapshot` reads at `atClusterTime` outside a transaction. The Pi reads both collections at the marker timestamp returned by the head so concurrent assignments have a single observation time. [MongoDB snapshot read concern](https://www.mongodb.com/docs/manual/reference/read-concern-snapshot/)
+
+1. Inventory the deployed bridge instances. Prepare the five empty collections and indexes with `docker compose --profile setup run --rm indexes` in the prepared bridge project using the database operator credential. Grant Rails `find` on `welcomepi_directory_head` and `welcomepi_directory_changes`. Give those same two grants only to tokenless kiosk roles. Keep checkpoint, marker and outbox private. Provision tracker and publisher roles as described in the [bridge operations guide](https://github.com/Kv603/ChangeStream2MQTT#welcomepi-directory-workers).
+2. Deploy the legacy bridge prefix exclusion on every instance before any worker writes sync data. Keep the normal `changestream2mqtt.py` service running. Start one tracker with `docker compose up -d tracker` and deploy the Rails API. Leave the publisher stopped. Observe two advancing head timestamps in a quiet period with the same generation and revision. A stale or absent head returns 503 after a 60-second freshness window.
+3. Before granting publish access or starting the publisher, inspect the broker's effective ACLs and subscriptions. Include durable offline clients, shared subscriptions and wildcard filters such as `#`, `+/+/+/update`, and `welcomepi-sync/#`. A two-level `+/update` filter misses the new four-level topic. Identify the owner of every matching filter and restrict access to trusted directory readers. Review broker logs or management state and client configurations. A new subscription probe cannot enumerate other clients.
+4. Capture legacy member and card operations using test identities on the deployed path. Replay the exact topic, payload bytes, QoS and retain flag into an isolated copy of a representative deployed consumer. Check inserts, replacements, updates, key-only deletes and null lookups against its recorded behavior. Store captures with the same restrictions as the source directory. Resolve any unexpected matching client or compatibility difference before proceeding.
+5. Grant the dedicated publisher write access to the exact new topic and grant one pilot Pi read access. Start the publisher with `docker compose --profile publish up -d publisher`. Install the kiosk candidate directly on the pilot before publishing a fleet release. In particular, merging changes under `tools/WelcomePi` to Rails master can trigger automatic fleet publication. Use a revisioned test assignment and revocation, disconnect and reconnect the pilot, then dim, sleep and wake it. Over three unchanged awake intervals, verify three head reads and zero directory collection reads. While paused, observe LAN and MQTT updates and use client-side database command counts to verify zero scheduled reads. Wake with a fob before the overdue head check completes and confirm the targeted lookup.
+6. After pilot acceptance, publish the fleet release. To roll back, restore the previous kiosk release and run `docker compose --profile publish stop publisher`. The legacy service and its grants stay active. Keep the prefix exclusion on any legacy bridge that can observe sync writes or TTL deletions.
+
+The new publisher uses QoS 2 and retain false. Its envelope is `update <unix-seconds> {"document": …}`. The document includes `generation`, exclusive `after` and inclusive `revision`. A complete batch includes one `changes` entry per revision with `collection`, BSON `id` and projected `record` (null for deletion). An omitted `changes` requests repair. A zero-to-zero announcement introduces a generation. Restart after an acknowledgement can repeat a batch. Readers discard already-applied revisions.
+
+For Atlas Free (M0), provision these grants in **Database & Network Access → Custom Roles**. The [Atlas M0 deployment guide](https://github.com/Kv603/ChangeStream2MQTT/blob/1666f6bc7c051231c509b1d1dee3f599d150fb66/docs/atlas-m0.md) lists each action and collection and includes a read-only checkpoint probe. Its Docker Compose project starts the legacy bridge and tracker by default.
+
+For self-managed MongoDB, run `python directory_sync.py roles` as the database role administrator to create or update the three dedicated roles. In the database where each account authenticates, assign `{role: "welcomepiDirectoryReader", db: "makerauth"}` to Rails and tokenless kiosks, `welcomepiDirectoryTracker` to the tracker and `welcomepiDirectoryPublisher` to the outbox publisher. Keep each kiosk's existing application read grants. Sites managing permissions on an existing tokenless role can apply the equivalent MongoDB grants below in the Rails database. Substitute the installed role name.
+
+```javascript
+db.grantPrivilegesToRole("welcomepiTokenless", [
+  {resource: {db: db.getName(), collection: "welcomepi_directory_head"}, actions: ["find"]},
+  {resource: {db: db.getName(), collection: "welcomepi_directory_changes"}, actions: ["find"]}
+])
+```

@@ -1,6 +1,6 @@
 """Single-owner display loop. Reader, broker, database and Slack work run off-thread."""
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
@@ -13,6 +13,10 @@ from xml.etree.ElementTree import ParseError
 from PIL import Image
 from pymongo.errors import PyMongoError
 
+from urllib.error import HTTPError
+
+from . import polling
+from .directory import DirectoryReader
 from .attendance import Attendance
 from .data import RailsData, database_provider
 from .impact import WeeklyImpact, read_impact
@@ -26,7 +30,7 @@ from .render import VARIANT_COUNT, agenda_complete, agenda_ready, attendance_pan
 from .snapshot import Snapshot, camera_name, load_snapshot
 from .station import StationConnection
 from .data import PersonalSchedule
-from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, Screen, UTC, uid_key
+from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, SLEEP_SECONDS, Screen, UTC, uid_key
 from .web import WebState, serve, system_statistics
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
 
@@ -79,6 +83,14 @@ class Kiosk:
         self.recent_seed_due = clock() + 5
         self.connected = self.trusted = False
         self.epoch = self.revision = 0
+        self.generation, self.directory_revision = None, 0
+        self.required_revision = 0
+        self.buffer_overflow = False
+        self.directory_reader = DirectoryReader(rails)
+        self.credential_rejected = False
+        self.legacy_barriers = {}
+        self.pause_token = Event()
+        self.paused = False
         self.during_load = None
         self.next_snapshot = 0
         self.waiting = defaultdict(list)
@@ -96,7 +108,7 @@ class Kiosk:
         self.board_data = {}
         if settings.reservation_scope:
             self.board_data["attendance_enabled"] = False
-        self.next_board_refresh = 0
+        self.next_board_refresh = self.next_recent_refresh = 0
         self.page = 0
         self.page_count = 1
         self.next_page = self.next_refresh = 0
@@ -200,12 +212,57 @@ class Kiosk:
             if self.screen.page in ("board", "agenda") and not self.display.lost_signal:
                 self.photo_dirty = True
 
+    def reads_paused(self):
+        at = self.clock()
+        return (self.screen.page == "sleep" or at - self.screen.last_activity >= SLEEP_SECONDS or
+                (self.screen.page == "board" and at - self.last_display_activity >= self.settings.dim_after_minutes * 60))
+
+    def periodic(self, name):
+        return name not in ("lookup", "verify_command", "attendance_confirm", "attendance_preview",
+                            "floorplan_art", "information_layout", "system_statistics")
+
+    def sync_pause(self):
+        paused = self.reads_paused()
+        if paused == self.paused:
+            return
+        self.paused = paused
+        if paused:
+            self.pause_token.set()
+            for (name, tag), future in list(self.jobs.items()):
+                if self.periodic(name) and future.cancel():
+                    del self.jobs[name, tag]
+                    self.deferred(name)
+        else:
+            self.pause_token = Event()
+        if self.clock() >= self.next_snapshot:
+            self.trusted = False
+
+    def deferred(self, name):
+        if name == "snapshot":
+            self.during_load = None
+            self.next_snapshot = 0
+        elif name == "recent":
+            self.recent_seed_due = 0
+        elif name in ("stripe", "station"):
+            self.stripe_due = self.fallback_due = 0
+        elif name in ("leaders", "opportunities"):
+            self.next_board_refresh = 0
+        else:
+            self.next_refresh = 0
+
     def submit(self, name, tag, function, *args, identity=False):
         key = (name, tag)
         if key in self.jobs:
             return
         pool = self.identity_work if identity else self.work
-        future = pool.submit(function, *args)
+        if self.periodic(name):
+            if self.reads_paused():
+                self.deferred(name)
+                return
+            token = self.pause_token
+            future = pool.submit(polling.run, lambda: token.is_set() or self.reads_paused(), function, *args)
+        else:
+            future = pool.submit(function, *args)
         self.jobs[key] = future
         future.add_done_callback(lambda done: self.emit("result", name, tag, done))
 
@@ -214,15 +271,17 @@ class Kiosk:
         if connected:
             self.stripe_revision += 1
             self.stripe_due = 0
+        previous = self.jobs.pop(("snapshot", self.epoch), None)
+        if previous is not None:
+            previous.cancel()
         self.epoch += 1
         self.revision += 1
         self.connected, self.trusted = connected, False
         self.during_load = None
         self.next_snapshot = 0
-        self.directory = Directory()
         self.local_tap = None
         self.discard_scans(list(self.waiting), "identity cache reset")
-        if self.screen.member:
+        if self.screen.member or self.screen.info_uid:
             self.screen.show("board", self.clock())
         self.screen.pending = None
 
@@ -244,9 +303,9 @@ class Kiosk:
                     self.local_tap = None
                 self.discard_scans(uids, "card assignment changed")
         self.directory.update(collection, operation, doc)
-        if self.during_load is not None:
-            self.during_load[collection, doc["_id"]] = (collection, operation, doc)
-        if self.trusted:
+        if self.screen.info_uid and self.screen.info_uid in self.directory.by_uid:
+            self.screen.show("board", self.clock())
+        if self.trusted and not self.legacy_barriers:
             now = self.wall()
             self.recent.resolve(self.directory, now)
             self.update_recent_board(now)
@@ -263,6 +322,61 @@ class Kiosk:
                 self.screen.show("board", self.clock())
             elif touches(self.screen.pending):
                 self.screen.pending = None
+
+    def legacy_change(self, collection, operation, doc):
+        # Legacy deliveries have no cursor and updateLookup can observe a later write.
+        # They can close a visit immediately. Only ordered data may grant one.
+        key = doc["_id"]
+        cached = (self.directory.cards if collection == "cards" else self.directory.members).get(key)
+        expected = None if operation == "delete" else doc
+        member = self.screen.member
+        active_key = member and key == (member.member_id if collection == "members" else member.card_id)
+        if expected == cached and self.trusted and not self.legacy_barriers and not (active_key and cached is None):
+            return
+        self.information_changed(collection, self.clock())
+        self.legacy_barriers[collection, key] = (int(self.wall().timestamp()) + 5, expected)
+        self.local_tap = self.screen.pending = None
+        if self.attendance.affected_by(collection, doc, cached):
+            self.clear_attendance()
+        self.discard_scans(list(self.waiting), "unsequenced directory change")
+        self.revision += 1
+        uids = {uid_key(row.get("uid")) for row in (doc, cached) if row}
+        if active_key or (collection == "cards" and
+                ((member and uid_key(member.uid) in uids) or (self.screen.info_uid and self.screen.info_uid in uids))):
+            self.screen.show("board", self.clock())
+
+    def directory_batch(self, generation, after, revision, changes):
+        if generation == self.generation and revision <= self.directory_revision:
+            return
+        if generation == self.generation:
+            self.required_revision = max(self.required_revision, revision)
+        if self.during_load is not None and not self.buffer_overflow:
+            if len(self.during_load) < 128:
+                self.during_load.append((generation, after, revision, changes))
+            else:
+                # Finish this pinned read, then repair from its revision.
+                self.during_load.clear()
+                self.buffer_overflow = True
+        if generation != self.generation or after != self.directory_revision or changes is None:
+            self.revision += 1
+            self.trusted = False
+            self.next_snapshot = 0
+            self.clear_attendance()
+            self.local_tap = self.screen.pending = None
+            self.discard_scans(list(self.waiting), "directory gap")
+            if generation == self.generation:
+                for change in changes or ():
+                    self.change(*change)
+            if self.screen.member or self.screen.info_uid:
+                self.screen.show("board", self.clock())
+            return
+        for collection, operation, doc in changes:
+            key = (collection, doc["_id"])
+            barrier = self.legacy_barriers.get(key)
+            if barrier and barrier[1] == (None if operation == "delete" else doc):
+                del self.legacy_barriers[key]
+            self.change(collection, operation, doc)
+        self.directory_revision = revision
 
     def discard_scans(self, uids, reason):
         for uid in uids:
@@ -303,11 +417,17 @@ class Kiosk:
 
     def resolve(self, uid):
         scans = self.waiting[uid]
-        member = self.directory.lookup(uid, self.wall()) if self.trusted else None
+        if self.clock() >= self.next_snapshot:
+            self.trusted = False
+        if self.credential_rejected:
+            self.accept(None, self.waiting.pop(uid), "station credential rejected")
+            return
+        ready = self.trusted and not self.legacy_barriers
+        member = self.directory.lookup(uid, self.wall()) if ready else None
         if member:
             del self.waiting[uid]
             self.accept(member, scans)
-        elif self.trusted and self.local_tap and self.local_tap.uid == uid and uid not in self.directory.by_uid:
+        elif ready and self.local_tap and self.local_tap.uid == uid and uid not in self.directory.by_uid:
             # The synchronized snapshot contains every registered card, including ineligible ones.
             self.allow_ndef(uid)
             self.accept(None, self.waiting.pop(uid), "unregistered card", unidentified=True)
@@ -319,14 +439,19 @@ class Kiosk:
         if tap and tap.uid == uid and self.clock() - tap.at < PERSONAL_SECONDS:
             tap.read_ndef.set()
 
-    def card_command(self, uid, request, command):
+    def card_command(self, uid, request, command, *, verified=False):
         tap = self.local_tap
         if not tap or tap.read_ndef is not request or uid != tap.uid or not request.is_set():
+            return
+        if not verified and (not self.trusted or self.legacy_barriers or self.clock() >= self.next_snapshot):
+            if not self.credential_rejected:
+                self.submit("verify_command", (uid, self.revision, request, command), self.rails.scan_identity,
+                            uid, self.wall(), identity=True)
             return
         self.local_tap = None
         if command != "reservations":
             self.clear_attendance()
-        if command not in INFORMATION_TITLES or (self.trusted and uid in self.directory.by_uid):
+        if command not in INFORMATION_TITLES or (not verified and uid in self.directory.by_uid):
             return
         at = self.clock()
         if command == "reservations":
@@ -338,9 +463,18 @@ class Kiosk:
         LOG.info("Local information card opened %s", command)
 
     def result(self, name, tag, future):
-        if self.jobs.pop((name, tag), None) is not future or future.cancelled():
+        if self.jobs.get((name, tag)) is not future:
+            return
+        del self.jobs[name, tag]
+        if future.cancelled():
+            if name == "snapshot" and tag == self.epoch:
+                self.deferred(name)
             return
         error = future.exception()
+        if isinstance(error, CancelledError):
+            if name != "snapshot" or tag == self.epoch:
+                self.deferred(name)
+            return
         if error and self.station and self.station.online and (name == "reservations" or
                 (name == "information" and self.screen.page == "reservations")):
             self.station.online = False
@@ -369,8 +503,11 @@ class Kiosk:
                 self.station.online = False
                 self.stripe_due = min(self.stripe_due, self.clock() + 60)
                 if self.clock() >= self.fallback_due and self.has_display_scope():
-                    self.submit("stripe", tag, self.rails.reservation_stripe, self.wall())
-                    self.fallback_due = self.clock() + self.settings.stripe_refresh_minutes * 60
+                    if self.reads_paused():
+                        self.stripe_due = 0
+                    else:
+                        self.submit("stripe", tag, self.rails.reservation_stripe, self.wall())
+                        self.fallback_due = self.clock() + self.settings.stripe_refresh_minutes * 60
             else:
                 snapshot = future.result()
                 self.station.install(snapshot)
@@ -406,23 +543,58 @@ class Kiosk:
         if name == "snapshot":
             if tag != self.epoch or self.during_load is None:
                 return
-            if value is not None:
-                for change in self.during_load.values():
-                    value.update(*change)
-                self.directory, self.trusted = value, True
+            buffered, self.during_load = self.during_load, None
+            self.next_snapshot = self.check_started + 300 if value is not None else self.clock() + 5
+            self.trusted = self.connected and value is not None and self.clock() < self.next_snapshot
+            if value is None:
+                if isinstance(error, HTTPError) and error.code in (401, 403):
+                    self.credential_rejected = True
+                self.local_tap = self.screen.pending = None
+                self.clear_attendance()
+                if self.screen.member or self.screen.info_uid:
+                    self.screen.show("board", self.clock())
                 self.revision += 1
-                now = self.wall()
-                self.recent.resolve(value, now)
+                return
+            self.credential_rejected = False
+            self.legacy_barriers = {key: barrier for key, barrier in self.legacy_barriers.items()
+                                    if barrier[0] >= value.verified_seconds}
+            if self.legacy_barriers:
+                self.trusted = False
+                self.next_snapshot = self.clock() + 12
+            if value.snapshot is not None:
+                self.directory = value.snapshot
+                self.rails.directory_members = self.directory.members
+                self.revision += 1
+                self.local_tap = None
+                self.discard_scans(list(self.waiting), "directory snapshot replaced")
+                self.clear_attendance()
+            for change in value.changes:
+                self.change(*change)
+            if value.generation != self.generation:
+                self.required_revision = value.revision
+            self.generation, self.directory_revision = value.generation, value.revision
+            for batch in buffered:
+                self.directory_batch(*batch)
+            if self.buffer_overflow or self.directory_revision < self.required_revision:
+                self.trusted = False
+                self.next_snapshot = 0
+            now = self.wall()
+            if self.trusted and not self.legacy_barriers:
+                self.recent.resolve(self.directory, now)
                 self.update_recent_board(now)
-                self.screen.reconcile(value, now, self.clock())
-            self.during_load = None
-            self.next_snapshot = self.clock() + (300 if value is not None else 5)
+                self.screen.reconcile(self.directory, now, self.clock())
+            if self.screen.info_uid in self.directory.by_uid:
+                self.screen.show("board", self.clock())
         elif name == "recent":
             now = self.wall()
             self.stats.history_loaded(max((record.at for record in value or ()), default=None), error is None)
             for record in value or ():
                 self.recent.add(record.with_directory(self.directory) if self.trusted else record, now)
             self.update_recent_board(now)
+        elif name == "verify_command":
+            uid, version, request, command = tag
+            if not error and version == self.revision and value[1] is CardMatch.ABSENT and not self.credential_rejected:
+                self.card_command(uid, request, command, verified=True)
         elif name == "lookup":
             uid, revision = tag
             if uid not in self.waiting:
@@ -566,6 +738,7 @@ class Kiosk:
             self.last_reminder_activity = max(at, self.last_reminder_activity)
             self.reminder_requested = False
             self.last_display_activity = max(at, self.last_display_activity)
+            self.sync_pause()
             if self.screen.info_uid is not None:
                 self.screen.tick(at, self.wall())
                 if uid == self.screen.info_uid:
@@ -591,7 +764,7 @@ class Kiosk:
             self.resolve(uid)
 
     def resolve_retapped_information(self, uid):
-        if self.trusted and uid not in self.directory.by_uid:
+        if self.trusted and not self.legacy_barriers and self.clock() < self.next_snapshot and uid not in self.directory.by_uid:
             self.allow_ndef(uid)
         else:
             self.resolve(uid)
@@ -677,6 +850,10 @@ class Kiosk:
             if not accepted:
                 self.stats.unparsed(message, payload)
             self.update_lamps(accepted)
+        elif kind == "legacy_change":
+            self.legacy_change(*args)
+        elif kind == "directory_batch":
+            self.directory_batch(*args)
         elif kind == "change":
             self.change(*args)
         elif kind == "station_changed":
@@ -695,6 +872,9 @@ class Kiosk:
         elif kind in ("subscribed", "disconnected", "resync"):
             if kind != "resync":
                 self.stats.set_subscription(kind == "subscribed", *args)
+            if kind == "resync":
+                # A null legacy updateLookup has no ID. Wait for a later verified source marker.
+                self.legacy_barriers[None] = (int(self.wall().timestamp()) + 5, None)
             self.reset_directory(self.connected if kind == "resync" else kind == "subscribed")
         elif kind == "result":
             self.result(*args)
@@ -938,6 +1118,8 @@ class Kiosk:
 
     def tick(self):
         at, now = self.clock(), self.wall()
+        self.screen.tick(at, now)
+        self.sync_pause()
         if self.attendance.tick(at):
             self.dirty = True
         if self.station or self.settings.reservation_scope:
@@ -952,7 +1134,7 @@ class Kiosk:
             elif "reservation_stripe" in self.board_data:
                 self.board_data = {key: value for key, value in self.board_data.items() if key != "reservation_stripe"}
                 self.dirty = True
-            if at >= self.stripe_due and not any(name in ("stripe", "station") for name, _ in self.jobs):
+            if not self.paused and at >= self.stripe_due and not any(name in ("stripe", "station") for name, _ in self.jobs):
                 if self.station:
                     self.submit("station", (self.stripe_revision,), self.station.fetch,
                                 self.settings.reservation_hours + self.settings.stripe_refresh_minutes / 60)
@@ -964,7 +1146,6 @@ class Kiosk:
             self.next_decay = at + self.settings.floorplan_decay_interval_seconds
             if self.occupancy.decay(at):
                 self.update_lamps(True)
-        self.screen.tick(at, now)
         if self.screen.member and not self.screen.member.valid(now):
             self.screen.show("board", at)
         details = self.data.get("details")
@@ -978,14 +1159,14 @@ class Kiosk:
         day = now.astimezone(EASTERN).date()
         if day != self.day:
             self.day = day
-            self.next_board_refresh = at
+            self.next_board_refresh = self.next_recent_refresh = at
             if self.screen.page == "impact":
                 self.next_refresh = at  # Recheck date-only events without restarting the spotlight.
             else:
                 self.screen.generation += 1
         if self.drawn_generation != self.screen.generation:
             for (name, tag), task in list(self.jobs.items()):
-                if (name not in ("snapshot", "lookup", "recent", "floorplan_art", "stripe", "station", "attendance_preview", "attendance_confirm")
+                if (name not in ("snapshot", "lookup", "verify_command", "recent", "floorplan_art", "stripe", "station", "attendance_preview", "attendance_confirm")
                         and tag[:2] not in (self.screen_tag(), ("board", day))):
                     task.cancel()
             self.drawn_generation = self.screen.generation
@@ -1000,11 +1181,13 @@ class Kiosk:
                 if labels != self.data.get("reservations"):
                     self.data["reservations"] = labels
                     self.dirty = True
-            self.refresh_agenda_changes(now)
+            if not self.paused:
+                self.refresh_agenda_changes(now)
         if self.screen.page == "impact":
             self.update_spotlight(at)
-        if at >= self.next_board_refresh:
+        if at >= self.next_recent_refresh:
             self.update_recent_board(now)
+            self.next_recent_refresh = at + 60
         if self.page_count > 1 and at >= self.next_page:
             self.page = (self.page + 1) % self.page_count
             self.dirty = True
@@ -1022,12 +1205,18 @@ class Kiosk:
             if uid in self.waiting:
                 self.resolve(uid)
         self.uids_after_paint.clear()
+        if self.paused:
+            return
         if self.recent_seed_due is not None and (self.connected or at >= self.recent_seed_due):
             self.recent_seed_due = None
             self.submit("recent", (), self.rails.recent, now)
-        if self.connected and self.during_load is None and at >= self.next_snapshot:
-            self.during_load = {}
-            self.submit("snapshot", self.epoch, self.rails.directory, identity=True)
+        if (self.connected or self.generation is not None) and self.during_load is None and at >= self.next_snapshot:
+            self.trusted = False
+            self.during_load = []
+            self.buffer_overflow = False
+            self.check_started = at
+            self.submit("snapshot", self.epoch, self.directory_reader.read, self.generation,
+                        self.directory_revision, polling.check, identity=True)
         if at >= self.next_board_refresh:
             tag = ("board", day)
             self.submit("leaders", tag, self.rails.leaderboard)
@@ -1072,10 +1261,10 @@ def run(settings, display, stop, art_revision=lambda: 0):
     broker = Thread(target=listen_mqtt, args=(settings, kiosk.emit, stop, kiosk.stats), daemon=True, name="MQTT")
     web = Thread(target=serve, args=(kiosk.stats, stop), daemon=True, name="HTTP")
     try:
+        broker.start()
         web.start()
         kiosk.tick()
         reader.start()
-        broker.start()
         loaded_revision = 0
         while not stop.is_set():
             requested_revision = art_revision()

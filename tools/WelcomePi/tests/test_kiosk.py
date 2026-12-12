@@ -7,9 +7,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from bson import ObjectId, json_util
+from bson.timestamp import Timestamp
 
 from welcomepi.app import Kiosk
 from welcomepi.config import Settings
+from welcomepi.directory import DirectoryRead, TOPIC
 from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.inputs import DoorFeed, start_mqtt, subscriptions
@@ -164,15 +166,15 @@ class Inputs(unittest.TestCase):
         self.assertIn("duplicate", logs.output[0])
         self.assertEqual(feed.message("checkins/insert", msg({**doc, "_id": "other", "where": None}),
                                       False, NOW, 9)[1].location, "blank:")
-        with self.assertRaises(ValueError):
-            feed.message("members/update", msg(), False, NOW, 9)
         member = {"_id": ObjectId(), "firstname": "Test", "otp_secret_encrypted": "discard"}
-        event = feed.message("members/insert", msg(member), False, NOW, 0)
-        self.assertEqual(event[3], {"_id": member["_id"], "firstname": "Test"})
-        self.assertEqual(feed.message("members/update", b'update 1 {"document": null}', False, NOW, 0), ("resync",))
-        self.assertEqual(feed.message("cards/update", b'update 1 {"document": {"_id":"key"}}', False, NOW, 0), ("resync",))
-        delete = f'delete {epoch} {{"document": {json_util.dumps({"_id": member["_id"]})} }}'.encode()
-        self.assertEqual(feed.message("members/delete", delete, False, NOW, 9)[3], {"_id": member["_id"]})
+        batch = {"generation": "g", "after": 0, "revision": 1,
+                 "changes": [{"collection": "members", "id": member["_id"], "record": member}]}
+        packet = b"update 1 " + json_util.dumps({"document": batch}).encode()
+        event = feed.message(TOPIC, packet, False, NOW, 0)
+        self.assertEqual(event[-1], [("members", "replace", {"_id": member["_id"], "firstname": "Test"})])
+        self.assertEqual(feed.message("members/insert", msg(member), False, NOW, 0)[3],
+                         {"_id": member["_id"], "firstname": "Test"})
+        self.assertEqual(feed.message(TOPIC, packet, True, NOW, 0), ("resync",))
 
     def test_station_bridge_formats_only_emit_invalidation_metadata(self):
         settings = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"})
@@ -221,7 +223,7 @@ class Inputs(unittest.TestCase):
         client.on_subscribe(client, None, 1, [2] * len(topics))
         emit.assert_called_once_with("subscribed")
         with self.assertLogs("welcomepi.inputs"):
-            client.on_message(client, None, SimpleNamespace(topic="members/update", retain=False,
+            client.on_message(client, None, SimpleNamespace(topic=TOPIC, retain=False,
                               payload=b'update 1 {"document":{"_id":{"$oid":"oops"}}}'))
         self.assertEqual(emit.call_args.args, ("resync",))
         reader_topic = "activity/checkins/activeMember/A0B1C2"
@@ -237,7 +239,9 @@ class Inputs(unittest.TestCase):
 class ManualExecutor:
     """Keep I/O in flight until the test chooses the completion order."""
     def submit(self, fn, *args):
-        return Future()
+        future = Future()
+        future.run = lambda: fn(*args)
+        return future
 
     def shutdown(self, **kwargs):
         pass
@@ -287,6 +291,8 @@ class Controller(unittest.TestCase):
             if name == "lookup":
                 match = CardMatch.LINKED if known or value is not None else CardMatch.ABSENT
                 value = value, match
+            if name == "snapshot" and isinstance(value, Directory):
+                value = DirectoryRead("test", 0, value, [], int(self.k.wall().timestamp()))
             future.set_result(value)
         while not self.k.events.empty():
             self.k.handle(self.k.events.get_nowait())
@@ -351,14 +357,19 @@ class Controller(unittest.TestCase):
 
     def information_card(self, uid, command):
         permission = self.local_card(uid)
+        if not permission.is_set():
+            self.assertTrue(any(name == "lookup" for name, _ in self.k.jobs))
+            self.finish("lookup", None)
         self.assertTrue(permission.is_set())
         self.k.handle(("card_command", uid, permission, command))
+        if any(name == "verify_command" for name, _ in self.k.jobs):
+            self.finish("verify_command", (None, CardMatch.ABSENT))
         self.k.tick()
         self.assertEqual((self.k.screen.page, self.k.screen.info_uid), (command, uid))
         return permission
 
     def test_quiet_stripe_waits_30_minutes_but_mqtt_changes_refresh_immediately(self):
-        self.k.settings = replace(self.k.settings, reservation_shops=("wood",))
+        self.k.settings = replace(self.k.settings, reservation_shops=("wood",), dim_after_minutes=60)
         self.k.tick()
         self.finish("stripe", [])
         self.at = 1799
@@ -644,6 +655,7 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.page_count, 2)  # The old pages stay readable during refresh.
         self.k.jobs["information_layout", pending].set_running_or_notify_cancel()
         self.local_card("AA")
+        self.finish("lookup", self.cache.lookup("AA", self.k.wall()))
         self.finish("information_layout", pages, tag=pending)
         self.assertEqual(self.k.screen.page, "agenda")
         self.assertNotIn("layout_pages", self.k.data)
@@ -767,6 +779,7 @@ class Controller(unittest.TestCase):
         self.assertEqual((image.size, image.getbbox()), (output.size, None))
         self.display.probe.return_value = False
         self.scan("AA")
+        self.finish("lookup", self.cache.lookup("AA", self.k.wall()))
         self.assertEqual((self.frames[-1].member.first, self.frames[-1].dimmed), ("Mara", False))
         self.at += 14400
         self.k.tick()
@@ -798,6 +811,7 @@ class Controller(unittest.TestCase):
 
             with self.assertLogs("welcomepi.app", "WARNING"):
                 self.scan("AA")
+                self.finish("lookup", self.cache.lookup("AA", self.k.wall()))
             output.present.assert_called_once()
             self.assertIsNone(self.k.screen.welcome_presented_at)
             self.at += 1
@@ -997,8 +1011,9 @@ class Controller(unittest.TestCase):
         self.k.handle(("subscribed",))
         self.k.tick()
         person, card = self.pairs[0]
-        self.k.handle(("change", "cards", "update", {**card, "uid": "00FF"}))
-        self.k.handle(("change", "members", "delete", {"_id": self.pairs[1][0]["_id"]}))
+        self.k.handle(("directory_batch", "test", 0, 2, [
+            ("cards", "replace", {**card, "uid": "00FF"}),
+            ("members", "delete", {"_id": self.pairs[1][0]["_id"]})]))
         self.finish("snapshot", self.cache)
         self.assertIsNone(self.k.directory.lookup("AA", NOW))
         self.assertIsNone(self.k.directory.lookup("BB", NOW))
@@ -1014,7 +1029,8 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.screen.page, "board")
         self.k.handle(("subscribed",))
         self.k.tick()
-        self.finish("snapshot", directory(*self.pairs))
+        self.finish("snapshot", DirectoryRead("test", 4, None, [
+            ("cards", "replace", card), ("members", "replace", self.pairs[1][0])], int(self.k.wall().timestamp())))
         self.scan("AA")
         self.assertEqual(self.k.screen.page, "agenda")
 
@@ -1223,10 +1239,125 @@ class Controller(unittest.TestCase):
         self.assertTrue(self.k.trusted)
         self.assertEqual(self.k.screen.member.first, "Mara")
 
+    def test_three_unchanged_awake_intervals_only_read_the_head(self):
+        self.preload()
+        self.k.settings = replace(self.k.settings, dim_after_minutes=30)
+        stamp = Timestamp(int(NOW.timestamp()), 1)
+        with patch.object(self.k.directory_reader, "head", return_value=("test", 0, stamp)) as head:
+            for self.at in (300, 600, 900):
+                self.k.tick()
+                future = self.k.jobs["snapshot", self.k.epoch]
+                self.finish("snapshot", future.run())
+                self.assertTrue(self.k.trusted)
+            self.assertEqual(head.call_count, 3)
+            self.assertFalse(self.k.rails.mock_calls)
+
+    def test_dim_headless_sleep_and_single_wake_catchup(self):
+        self.preload()
+        self.display.output = None
+        self.k.settings = replace(self.k.settings, dim_after_minutes=1, reservation_shops=("wood",))
+        self.finish("leaders", [])
+        self.finish("opportunities", [])
+        self.finish("recent", [])
+        self.finish("stripe", [])
+        self.at = 59
+        self.k.tick()
+        self.assertFalse(self.k.paused)
+        self.at = 60
+        self.k.tick()
+        self.assertTrue(self.k.paused)
+        with patch.object(self.k, "submit", wraps=self.k.submit) as submit:
+            self.k.handle(("directory_batch", "test", 0, 1, [("cards", "delete", self.pairs[1][1])]))
+            self.assertNotIn("BB", self.k.directory.by_uid)
+            self.k.handle(("directory_batch", "test", 2, 3, None))
+            self.k.handle(("information_change", "reservations", self.at))
+            for self.at in (300, 900, 3600, 14400, 14401):
+                self.k.tick()
+            self.assertEqual(self.k.screen.page, "sleep")
+            submit.assert_not_called()
+            # Wake with an apparently unassigned card before repair can finish.
+            grant = self.local_card("BB")
+            self.assertFalse(grant.is_set())
+            owner = replace(self.cache.lookup("AA", NOW), uid="BB", card_id=self.pairs[1][1]["_id"])
+            self.finish("lookup", owner)
+            self.k.tick()
+            self.k.tick()
+            sources = [call.args[0] for call in submit.call_args_list]
+            for name in ("snapshot", "leaders", "stripe"):
+                self.assertEqual(sources.count(name), 1, name)
+            self.assertFalse(grant.is_set())
+
+    def test_live_assignment_between_ndef_read_and_acceptance(self):
+        permission = self.local_card("DD")
+        self.finish("lookup", None)
+        self.assertTrue(permission.is_set())
+        self.k.handle(("card_command", "DD", permission, "reservations"))
+        self.assertEqual(self.k.screen.page, "board")
+        self.finish("verify_command", (None, CardMatch.UNLINKED))
+        self.assertEqual(self.k.screen.page, "board")
+
+    def test_rejected_head_disables_an_inflight_absent_fob_result(self):
+        from urllib.error import HTTPError
+        self.k.handle(("subscribed",))
+        self.k.tick()
+        grant = self.local_card("CC")
+        self.finish("snapshot", error=HTTPError("https://station.example", 401, "", {}, None))
+        self.finish("lookup", None)
+        self.assertFalse(grant.is_set())
+        self.assertFalse(self.local_card("CC").is_set())
+        self.assertFalse(any(name == "lookup" for name, _ in self.k.jobs))
+
+    def test_paused_queued_work_and_late_station_failure(self):
+        self.preload()
+        self.k.settings = replace(self.k.settings, dim_after_minutes=1, reservation_shops=("wood",))
+        self.k.station = Mock(metadata=None, online=True)
+        self.k.tick()
+        self.k.jobs["station", (self.k.stripe_revision,)].set_running_or_notify_cancel()
+        queued = self.k.jobs["leaders", ("board", self.k.day)]
+        self.at = 60
+        self.k.tick()
+        self.assertTrue(queued.cancelled())
+        with patch.object(self.k, "submit", wraps=self.k.submit) as submit:
+            self.finish("station", error=OSError("offline"))
+            self.k.tick()
+            submit.assert_not_called()
+        self.k.last_display_activity = self.at
+        self.k.tick()
+        self.assertIn(("leaders", ("board", self.k.day)), self.k.jobs)
+
+    def test_out_of_order_revocation_is_immediate_and_an_older_head_cannot_restore_trust(self):
+        self.preload()
+        self.local_card("AA")
+        self.assertIsNotNone(self.k.screen.member)
+        revoked = ("cards", "delete", {"_id": self.pairs[0][1]["_id"]})
+        self.k.handle(("directory_batch", "test", 2, 3, [revoked]))
+        self.assertIsNone(self.k.screen.member)
+        self.assertNotIn("AA", self.k.directory.by_uid)
+        self.k.tick()
+        self.finish("snapshot", DirectoryRead("test", 1, None, [], int(NOW.timestamp())))
+        self.assertFalse(self.k.trusted)
+        self.assertFalse(self.local_card("AA").is_set())
+        self.finish("snapshot", DirectoryRead("test", 3, None, [revoked], int(NOW.timestamp())))
+        self.assertTrue(self.k.trusted)
+        self.assertNotIn("AA", self.k.directory.by_uid)
+
+    def test_silent_final_revocation_is_applied_on_the_next_awake_check(self):
+        self.preload()
+        self.at = 299
+        self.local_card("AA")
+        self.assertIsNotNone(self.k.screen.member)
+        self.at = 300
+        self.k.tick()
+        card = self.pairs[0][1]
+        self.finish("snapshot", DirectoryRead("test", 1, None, [("cards", "delete", {"_id": card["_id"]})],
+                                              int(self.k.wall().timestamp())))
+        self.assertIsNone(self.k.screen.member)
+        self.assertNotIn("AA", self.k.directory.by_uid)
+
     def test_day_rollover_while_board_visible(self):
         first = self.k.screen_tag()
         self.at = (datetime(2026, 11, 23, 5, tzinfo=UTC) - NOW).total_seconds()
-        self.k.screen.last_activity = self.at - 300
+        self.k.screen.last_activity = self.k.last_display_activity = self.at - 300
         self.k.tick()
         self.assertNotEqual(first, self.k.screen_tag())
         self.assertIn(("leaders", ("board", self.k.day)), self.k.jobs)

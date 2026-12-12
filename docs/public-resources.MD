@@ -334,3 +334,7 @@ accepts that key under the existing admin/board authorization and CSRF rules.
 Blank uses upcoming-events. No public route or public /api/config field is added.
 The private Eventbrite receiver's response contract is unchanged; publish/unpublish
 and order notifications now also drive durable Slack announcement work.
+
+## WelcomePi station directory
+
+`GET /api/welcomepi/directory/head` requires the station bearer token and returns `generation`, `revision` and `snapshotTime` as MongoDB seconds and increment. `GET /api/welcomepi/directory/changes?generation=…&after=0&target=1` uses the same authentication. Pin the target from the initial head and use the returned exclusive `after` cursor until it equals the target. Each page contains up to 100 member/card IDs and deletion flags. ObjectIds use Extended JSON. Both routes disable response caching and return 401 for rejected credentials or 503 when freshness cannot be verified. Changes returns 400 for an invalid range and 410 for a previous generation or expired history. [Executable contract](../spec/api/welcomepi_directory_spec.rb)

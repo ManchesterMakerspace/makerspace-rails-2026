@@ -7,9 +7,9 @@ import re
 from threading import Lock
 
 from bson import ObjectId
-from pymongo import MongoClient
+from pymongo import MongoClient, ReadPreference
 
-from . import portal
+from . import polling, portal
 from .config import DEFAULT_RAILS_URI, DEFAULT_RESERVATION_HOURS
 from .impact import Metric
 from .logs import MongoFailures
@@ -29,9 +29,9 @@ def database_provider(uri, listener=None):
             if database is None:
                 client = MongoClient(uri, connect=False, tz_aware=True, appname="WelcomePi",
                                      serverSelectionTimeoutMS=3000, connectTimeoutMS=3000,
-                                     socketTimeoutMS=6000, maxPoolSize=8,
+                                     socketTimeoutMS=6000, maxPoolSize=8, retryReads=False,
                                      event_listeners=[listener if listener is not None else MongoFailures()])
-                database = client.get_default_database()
+                database = polling.ReadDatabase(client.get_default_database())
         return database
 
     return get
@@ -113,6 +113,7 @@ class RailsData:
                  attendance_enabled=False, refresh_minutes=30, station=None, rails_uri=DEFAULT_RAILS_URI):
         self.rails_uri = rails_uri
         self.database = database
+        self.directory_members = None
         self.organization_ids = organization_ids
         self.hours, self.tool_names, self.shop_names = hours, tools, shops
         self.attendance_enabled = attendance_enabled
@@ -122,14 +123,6 @@ class RailsData:
     def db(self):
         return self.database()
 
-    def directory(self):
-        cache = Directory()
-        for member in self.db.members.find({"merged_at": None}, list(MEMBER_FIELDS)):
-            cache.update("members", "insert", member)
-        for card in self.db.cards.find({}, list(CARD_FIELDS)):
-            cache.update("cards", "insert", card)
-        return cache
-
     def identity(self, uid, now):
         member, _ = self.scan_identity(uid, now)
         return member
@@ -138,13 +131,18 @@ class RailsData:
         """Only an exact, confirmed miss may enable reading a local card's NDEF."""
         if not isinstance(uid, str) or not uid.strip():
             return None, CardMatch.UNLINKED
-        cards = list(self.db.cards.find({"uid": uid_filter(uid)}, list(CARD_FIELDS)).limit(2))
+        # Resolve the UID and owner in a single majority-committed snapshot.
+        collection = self.db.cards.with_options(read_preference=ReadPreference.PRIMARY)
+        cards = list(collection.aggregate([
+            {"$match": {"uid": uid_filter(uid)}}, {"$limit": 2},
+            {"$lookup": {"from": "members", "localField": "member_id", "foreignField": "_id", "as": "owner"}},
+            {"$project": {**dict.fromkeys(CARD_FIELDS, 1), **{"owner." + k: 1 for k in MEMBER_FIELDS}}},
+        ], readConcern={"level": "snapshot"}))
         if not cards:
             return None, CardMatch.ABSENT
         if len(cards) != 1 or uid_key(cards[0]["uid"]) != uid_key(uid):
             return None, CardMatch.UNLINKED
-        member = self.db.members.find_one({"_id": cards[0].get("member_id"), "merged_at": None},
-                                          list(MEMBER_FIELDS))
+        member = next((row for row in cards[0]["owner"] if row.get("merged_at") is None), None)
         return identify(cards[0], member, now), CardMatch.LINKED if member else CardMatch.UNLINKED
 
     def valid_tools(self, member_id, now):
@@ -350,9 +348,12 @@ class RailsData:
         schedule = [(r, resources, match) for r, resources, match in self._reservation_resources(now, prefetch=stripe)
                     if match or not stripe]
         ids = {object_id(row["member_id"]) for row, _, _ in schedule if row.get("member_id") is not None}
-        owners = {str(m["_id"]): short_name(m.get("firstname"), m.get("lastname"))
-                  for m in self.db.members.find({"_id": {"$in": list(ids)}, "merged_at": None},
-                                                ["firstname", "lastname"])} if ids else {}
+        if self.directory_members is None:
+            people = self.db.members.find({"_id": {"$in": list(ids)}, "merged_at": None},
+                                          ["firstname", "lastname"]) if ids else ()
+        else:
+            people = map(self.directory_members.get, ids)
+        owners = {str(m["_id"]): short_name(m.get("firstname"), m.get("lastname")) for m in people if m}
         return [StripeReservation(row.get("title") or "Reservation", owners.get(str(row.get("member_id")), "Member"),
                                   " · ".join(resources), row["status"], row["start_at"], row["end_at"],
                                   bool(row.get("checked_in_at")), match) for row, resources, match in schedule]
@@ -513,6 +514,19 @@ class RailsData:
             {"$match": {"status": {"$in": ["approved", "reversal"]}}},
             {"$group": {"_id": "$member_id", "total": {"$sum": "$credit_value"}}},
             {"$sort": {"total": -1, "_id": 1}},
+        ]
+        members = self.directory_members
+        if members is not None:
+            leaders = []
+            with self.db.volunteer_credits.aggregate(pipeline) as totals:
+                for row in totals:
+                    member = members.get(row["_id"])
+                    if member:
+                        leaders.append((short_name(member.get("firstname"), member.get("lastname")), points(row["total"])))
+                        if len(leaders) == 10:
+                            break
+            return leaders
+        pipeline += [
             {"$lookup": {"from": "members", "localField": "_id", "foreignField": "_id", "as": "member"}},
             {"$unwind": "$member"}, {"$match": {"member.merged_at": None}}, {"$limit": 10},
             {"$project": {"first": "$member.firstname", "last": "$member.lastname", "total": 1}},

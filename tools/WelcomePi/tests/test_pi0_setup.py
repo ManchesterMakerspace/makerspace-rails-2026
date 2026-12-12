@@ -213,6 +213,7 @@ class Commissioning(unittest.TestCase):
                 patch.object(Settings, "load", return_value=settings), \
                 patch.object(check, "connected_hdmi", return_value="card2-HDMI-A-2") as hdmi, \
                 patch.object(check, "probe_reader") as reader, patch.object(check, "probe_mqtt") as mqtt, \
+                patch.object(check, "probe_directory", side_effect=ValueError("secret URI")), \
                 patch.object(check, "read_collections", side_effect=ValueError("secret URI")), \
                 redirect_stderr(output), redirect_stdout(output):
             self.assertEqual(check.main(), 1)

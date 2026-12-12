@@ -22334,6 +22334,196 @@
         }
       }
     },
+    "/welcomepi/directory/head": {
+      "get": {
+        "summary": "Read WelcomePi directory head",
+        "tags": [
+          "WelcomePi"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Station bearer token",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified directory metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "generation",
+                    "revision",
+                    "snapshotTime"
+                  ],
+                  "properties": {
+                    "generation": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer"
+                    },
+                    "snapshotTime": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "MongoDB cluster timestamp [seconds, increment]"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or rejected bearer credential"
+          },
+          "503": {
+            "description": "Source freshness cannot be verified"
+          }
+        }
+      }
+    },
+    "/welcomepi/directory/changes": {
+      "get": {
+        "summary": "Read WelcomePi directory changes",
+        "tags": [
+          "WelcomePi"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "description": "Station bearer token",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "generation",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "description": "Exclusive revision cursor",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": true,
+            "description": "Inclusive revision from the initial head",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified directory metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "generation",
+                    "target",
+                    "after",
+                    "changes"
+                  ],
+                  "properties": {
+                    "generation": {
+                      "type": "string"
+                    },
+                    "target": {
+                      "type": "integer"
+                    },
+                    "after": {
+                      "type": "integer"
+                    },
+                    "changes": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "collection",
+                          "id",
+                          "deleted"
+                        ],
+                        "properties": {
+                          "collection": {
+                            "type": "string",
+                            "enum": [
+                              "members",
+                              "cards"
+                            ]
+                          },
+                          "deleted": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "oneOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "object",
+                                "required": [
+                                  "$oid"
+                                ],
+                                "properties": {
+                                  "$oid": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or rejected bearer credential"
+          },
+          "503": {
+            "description": "Source freshness cannot be verified"
+          },
+          "400": {
+            "description": "Missing or invalid revision range"
+          },
+          "410": {
+            "description": "Generation changed or the requested journal interval expired"
+          }
+        }
+      }
+    },
     "/welcomepi/reservations/preview": {
       "post": {
         "summary": "Preview a station-scoped reservation attendance scan",

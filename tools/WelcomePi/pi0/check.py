@@ -10,7 +10,9 @@ from uuid import uuid4
 from pymongo.errors import PyMongoError
 
 from welcomepi.config import Settings
-from welcomepi.data import database_provider
+from welcomepi.data import RailsData, database_provider
+from welcomepi.directory import DirectoryReader
+from welcomepi.station import StationConnection
 from welcomepi.display import connected_hdmi
 from welcomepi.inputs import start_mqtt, subscriptions
 from welcomepi.logs import MongoFailures, driver_detail, kiosk_logging
@@ -33,6 +35,18 @@ def read_collections(uri, collections):
     finally:
         listener.closing = True
         db.client.close()
+
+
+def probe_directory(settings):
+    device = StationConnection(settings.reservation_token, rails_uri=settings.rails_uri) if settings.reservation_token else None
+    database = None if device else database_provider(settings.mlab_uri)()
+    try:
+        reader = DirectoryReader(RailsData(lambda: database, station=device))
+        generation, revision, _ = reader.head()
+        reader.page(generation, revision, revision)
+    finally:
+        if database is not None:
+            database.client.close()
 
 
 def probe_reader(settings):
@@ -127,6 +141,7 @@ def run_checks(settings, args):
         else:
             checks.append(("Reader discovery", probe_reader, (settings,)))
         checks.extend([
+            ("Verified directory head and journal access", probe_directory, (settings,)),
             ("Rails member, card and check-in reads", read_collections, (settings.mlab_uri, ("members", "cards", "checkins"))),
             ("Checkout screen reads", read_collections,
              (settings.mlab_uri, ("checkout_approvers", "tool_checkout_requests", "tool_groups", "tool_checkouts", "tools", "shops"))),

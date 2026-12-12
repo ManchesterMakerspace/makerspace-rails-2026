@@ -1,5 +1,19 @@
 # MongoDB Collections
 
+## WelcomePi directory journal
+
+ChangeStream2MQTT owns five top-level collections in the Rails database. Provision them with `python directory_sync.py indexes` before starting the tracker. Existing member and card documents need no backfill.
+
+| Collection | Contents and indexes |
+| --- | --- |
+| `welcomepi_directory_head` | Singleton `directory` stores the generation, inclusive revision and verified MongoDB timestamp as seconds and increment. |
+| `welcomepi_directory_changes` | One changed member or card ID per revision, with collection, deletion flag and expiry. Unique compound index on `generation, revision`. TTL on `expiresAt` with zero delay. Readers enforce the seven-day cutoff even between TTL sweeps. |
+| `welcomepi_directory_marker` | Singleton heartbeat written on a quiet source and after mutations. Observing its change in stream order establishes the snapshot boundary. |
+| `welcomepi_directory_checkpoint` | Private singleton with the resume token and committed position. Replaced in the same majority transaction as the head, ID rows and announcement. |
+| `welcomepi_directory_outbox` | Projected revision batches, delivery flag, index on `sent, _id` and seven-day TTL on `expiresAt`. A crash between MQTT acknowledgement and marking the row sent can repeat the batch. |
+
+Tokenless kiosk credentials need `find` on the head and changes collections in addition to their existing read grants. Provisioned kiosks read those two through Rails. The legacy publisher excludes the entire `welcomepi_directory_` prefix.
+
 Rails stores the station name, creation and modification timestamps, authorization revision, SHA-256 digest and shop/physical-tool grants in top-level `welcomepi_stations`. Unique indexes cover the digest and case-insensitive name. An internal attendance guard serializes scan commits with admin mutations. Provision indexes before registering stations (`bundle exec rails runner 'WelcomepiStation.create_indexes'`). The patched bridge publishes an ID-only MQTT notice and suppresses guard updates. WelcomePi also accepts the original bridge’s full-document mutation notices and reads the authoritative configuration from Rails.
 
 The top-level `reservation_cache_revisions` collection contains the current list revision and in-flight writer IDs. Each reservation has an optional `cache_revision`. The first read initializes the revision for existing databases. Legacy documents are loaded on demand. Readers bypass incomplete snapshots. Administrative station events use the existing `audit_logs` collection.

@@ -13,6 +13,7 @@ from bson.errors import BSONError
 import paho.mqtt.client as mqtt
 
 from .checkin_payload import CheckinFormatError, parse_checkin
+from .directory import TOPIC as DIRECTORY_TOPIC, decode_batch
 from .logs import MQTT_SUBSCRIPTION_LOG, SNAPSHOT_LOG, driver_detail
 from .mqtt_receipt import MessagePreview
 from .occupancy import appearance
@@ -44,12 +45,12 @@ INFORMATION_SCREENS_BY_COLLECTION = {
     "cards": ("checkins",),
     "checkins": ("checkins",),
 }
-CORE_TOPICS = [("checkins/insert", 2), (ACTIVITY, 2)] + [
+CORE_TOPICS = [("checkins/insert", 2), (ACTIVITY, 2), (DIRECTORY_TOPIC, 2)] + [
     (f"{collection}/{op}", 2) for collection in DIRECTORY_COLLECTIONS for op in MUTATIONS
 ]
 TOPICS = CORE_TOPICS + [
     (f"{collection}/{op}", 2) for collection in INFORMATION_SCREENS_BY_COLLECTION
-    for op in MUTATIONS if (f"{collection}/{op}", 2) not in CORE_TOPICS
+    for op in MUTATIONS if collection not in DIRECTORY_COLLECTIONS and (f"{collection}/{op}", 2) not in CORE_TOPICS
 ]
 MONGO_TOPICS = frozenset(topic for topic, _ in TOPICS if topic != ACTIVITY)
 
@@ -147,6 +148,11 @@ class DoorFeed:
                 reason = "duplicate delivery"
             CHECKIN_LOG.warning("MQTT check-in on %s ignored for welcome: %s", topic, reason)
             return ("checkin", record, monotonic, topic, False)
+        if topic == DIRECTORY_TOPIC:
+            operation, stamp, body = payload.decode("utf-8").split(None, 2)
+            if retained or operation != "update" or not stamp.isdecimal():
+                return ("resync",)
+            return ("directory_batch", *decode_batch(json_util.loads(body)["document"]))
         if topic in STATION_TOPICS:
             if retained:
                 return None
@@ -299,11 +305,12 @@ def start_mqtt(settings, emit, stats=None):
 
     def received(_client, _data, msg):
         station_notice = msg.topic in STATION_TOPICS
+        private = station_notice or msg.topic == DIRECTORY_TOPIC
         if station_notice and not settings.reservation_token:
             return
         # Station documents may include credentials and grants. Never send their
         # payloads to camera, floorplan, or diagnostic previews on overlapping filters.
-        snapshot = not station_notice and any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.snapshot_topics)
+        snapshot = not private and any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.snapshot_topics)
         if not msg.payload:
             if snapshot:
                 SNAPSHOT_LOG.info("Received MQTT snapshot on %r, ignored empty payload", msg.topic)
@@ -321,13 +328,13 @@ def start_mqtt(settings, emit, stats=None):
             if not test_topic:
                 emit("camera_snapshot", preview, msg.payload)
         parsed_location = False
-        if not station_notice and any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
+        if not private and any(mqtt.topic_matches_sub(f, msg.topic) for f in settings.floorplan_topics):
             preview = preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at)
             parsed_location = settings.matches_location(msg.topic) and appearance(msg.payload) is not None
             emit("floorplan", preview, msg.payload, parsed_location)
 
         def report_malformed():
-            if stats is not None and msg.topic in MONGO_TOPICS and not parsed_location:
+            if stats is not None and not private and msg.topic in MONGO_TOPICS and not parsed_location:
                 stats.unparsed(preview or MessagePreview.from_payload(msg.topic, msg.payload, now, at), msg.payload)
 
         try:
@@ -338,8 +345,10 @@ def start_mqtt(settings, emit, stats=None):
             if not parsed_location:
                 LOG.warning("Ignored malformed MQTT message on %s (%s)", msg.topic, reason)
             report_malformed()
-            event = ("resync",) if msg.topic.split("/")[0] in DIRECTORY_COLLECTIONS else None
-        if event:
+            event = ("resync",) if msg.topic == DIRECTORY_TOPIC or msg.topic.split("/")[0] in DIRECTORY_COLLECTIONS else None
+        if event and event[0] == "change":
+            emit("legacy_change", *event[1:])
+        elif event:
             emit(*event)
 
     def driver_log(_client, _data, level, message):

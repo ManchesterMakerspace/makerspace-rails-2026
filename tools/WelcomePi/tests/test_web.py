@@ -716,8 +716,7 @@ class PublicFrames(unittest.TestCase):
         self.assertEqual(self.k.screen.page, "sleep")
         self.assertEqual(self.k.web_board.variant, 1)
         reads = [call.args for call in self.k.submit.call_args_list if call.args[0] == "opportunities"]
-        self.assertEqual(len(reads), 2)  # One read at startup and one while asleep.
-        self.assertEqual(reads[-1][3:], (None, self.k.wall(), 10))
+        self.assertEqual(len(reads), 1)  # LAN paging continues from the startup read.
 
     def test_failed_encoder_retries_and_serves_last_complete_image(self):
         self.frame()
