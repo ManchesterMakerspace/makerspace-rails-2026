@@ -9,7 +9,10 @@ from unittest.mock import Mock, patch
 from bson import ObjectId, json_util
 from bson.timestamp import Timestamp
 
+from PIL import Image
+
 from welcomepi.app import Kiosk
+from welcomepi.discovery import Place, Tool
 from welcomepi.config import Settings
 from welcomepi.directory import DirectoryRead, TOPIC
 from welcomepi.display import Display
@@ -589,6 +592,171 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.data["information"], [("New rate", "")])
         self.assertEqual(self.k.next_refresh, self.at + 90)
         self.assertEqual(self.k.screen.entered, 0)
+
+    def tool_visit(self, count=1, reveal=True):
+        self.preload()
+        self.k.settings = replace(self.k.settings, insets=(5, 6, 7, 8))
+        self.information_card("CC", "tool")
+        tour = self.k.tour
+        rows = [Tool(str(i), "Wheel", "Ceramics", "#43bdb6",
+                     Place("1", (((15, 25),),), ((15, 25),)), description="Clay " * 170) for i in range(count)]
+        tour.job.set_result(rows)
+        self.k.tick()
+        self.assertIsNone(tour.started)
+        tour.job.set_result(tour.job.run())
+        self.k.tick()
+        with patch("welcomepi.tool_tour.illustration", return_value=(Image.new("RGB", (120, 120)), True)):
+            tour.job.set_result(tour.job.run())
+        self.k.tick()
+        if reveal:
+            for self.at in (2, 2.15, 4, 5, 7.5, 12.5, 13):
+                self.k.tick()
+            self.assertEqual(tour.shown, 13)
+        return tour
+
+    def test_tool_holds_deadline_skips_frames_and_only_updates_moving_regions(self):
+        with patch.object(self.k.web_board, "update") as web:
+            tour = self.tool_visit(reveal=False)
+            web.reset_mock()
+            output = self.display.output
+            self.assertEqual(output.present.call_args.args[0].size, output.size)
+            output.reset_mock()
+            self.at = 1.95
+            self.k.tick()
+            output.present.assert_not_called()
+            self.at = 2
+            self.k.tick()
+            self.at = 3.5
+            self.k.tick()
+            self.assertEqual(output.present_strip.call_count, 1)
+            self.assertLessEqual(output.present_strip.call_args.args[0].width, 73)
+            self.at = 7.5
+            self.k.tick()
+            output.reset_mock()
+            self.at = 12.4
+            self.k.tick()
+            output.present.assert_not_called()
+            self.assertIsNone(tour.shown)
+            self.at = 12.5
+            self.k.tick()
+            self.display.output = None
+            self.at = 30
+            self.k.tick()
+            self.assertIsNone(tour.shown)
+            self.display.output = output
+            self.display.probe.return_value = True
+            self.k.tick()
+            self.display.probe.return_value = False
+            self.assertEqual(tour.shown, 30)
+            self.at = 31
+            self.k.tick()
+            part, (x, y) = output.present_strip.call_args.args
+            self.assertTrue(x >= 5 and y >= 6 and part.width < 100 and part.height < 60)
+            self.at = 38
+            self.k.tick()
+            self.assertEqual(tour.last, ("page", 1))
+            self.assertTrue(all(call.args[3] is None for call in web.call_args_list))
+            self.at = 120
+            self.k.tick()
+            self.assertEqual(self.k.screen.page, "board")
+
+    def test_tool_resize_reuses_media_and_does_not_restart_the_timer(self):
+        tour = self.tool_visit()
+        old = tour.attachment
+        self.display.output.size = (480, 800)
+        self.display.probe.return_value = True
+        self.at += 1
+        self.k.tick()
+        with patch("welcomepi.tool_tour.illustration") as fetch:
+            tour.job.set_result(tour.job.run())
+            fetch.assert_not_called()
+        self.display.probe.return_value = False
+        self.k.tick()
+        self.assertNotEqual(tour.attachment.size, old.size)
+        self.assertEqual(tour.background.size, (468, 786))
+        self.assertEqual(tour.shown, 13)
+
+    def test_tool_retap_preserves_visit_zooms_back_and_stops_after_last_tool(self):
+        tour = self.tool_visit(2)
+        first = tour.tool.key
+        self.information_card("CC", "tool")
+        self.assertEqual(tour.mode, "return")
+        self.at += 1
+        self.k.tick()
+        self.assertNotEqual(tour.tool.key, first)
+        self.assertEqual(len(tour.seen), 2)
+        tour.job.set_result(tour.job.run())
+        self.k.tick()
+        self.information_card("CC", "tool")
+        self.at += 1
+        self.k.tick()
+        self.assertEqual(self.k.screen.page, "board")
+
+    def test_wild_retap_rerolls_and_an_assigned_tag_can_never_choose_a_command(self):
+        self.preload()
+        with patch("welcomepi.app.random.choice", side_effect=["tool", "rates"]) as pick:
+            request = self.local_card("AA")
+            self.k.card_command("AA", request, "wild")
+            self.assertFalse(request.is_set())
+            pick.assert_not_called()
+            for expected in ("tool", "rates"):
+                request = self.local_card("CC")
+                self.k.card_command("CC", request, "wild")
+                self.k.tick()
+                self.assertEqual(self.k.screen.page, expected)
+            self.assertEqual(pick.call_count, 2)
+            self.assertEqual(len(pick.call_args.args[0]), 10)
+            self.assertNotIn("wild", pick.call_args.args[0])
+
+    def test_claim_only_on_displayed_card_success_celebrates_then_advances(self):
+        tour = self.tool_visit(2)
+        first = tour.tool
+        with patch("welcomepi.tool_tour.deliver", return_value=True) as sent:
+            self.local_card("AA")
+            self.k.tick()
+            self.assertEqual(tour.mode, "sending")
+            tour.job.set_result(tour.job.run())
+            self.assertEqual(sent.call_args.args[4:6], (first, tour.attachment))
+        self.k.tick()
+        self.assertEqual(tour.mode, "won")
+        self.at += .2
+        self.k.tick()
+        tile, (_, y) = self.display.output.present_strip.call_args.args
+        self.assertLess(y + tile.height, self.k.settings.insets[1] + tour.size[1] * .84)
+        self.at += 2.5
+        self.k.tick()
+        self.assertNotEqual(tour.tool.key, first.key)
+
+    def test_claim_failure_resumes_same_deadline_and_fresh_arrival_cancels_pending_delivery(self):
+        tour = self.tool_visit()
+        self.local_card("BB")
+        self.k.tick()
+        tour.job.set_result(False)
+        self.k.tick()
+        self.assertEqual(tour.mode, "failed")
+        self.at += 4
+        self.k.tick()
+        self.assertEqual((tour.mode, tour.shown), ("tour", 13))
+        self.local_card("AA")
+        self.k.tick()
+        pending = tour.job
+        pending.set_running_or_notify_cancel()
+        self.named_checkin("Lee", "BB")
+        pending.set_result(True)
+        self.k.tick()
+        self.assertTrue(tour.cancelled.is_set())
+        self.assertIsNone(self.k.tour)
+        self.assertEqual(self.k.screen.page, "agenda")
+
+    def test_tool_map_interrupts_normally_and_different_unassigned_card_replaces_collectible(self):
+        tour = self.tool_visit(reveal=False)
+        self.local_card("AA")
+        self.k.tick()
+        self.assertTrue(tour.cancelled.is_set())
+        self.assertEqual(self.k.screen.page, "agenda")
+        self.information_card("CC", "tool")
+        self.information_card("DD", "tasks")
+        self.assertIsNone(self.k.tour)
 
     def test_skills_retaps_change_window_and_discard_late_results_without_extending_visit(self):
         self.preload()

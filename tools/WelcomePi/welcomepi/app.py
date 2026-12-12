@@ -4,6 +4,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
+import random
 from queue import Empty, Queue
 from subprocess import SubprocessError
 from threading import Event, Lock, Thread
@@ -33,6 +34,7 @@ from .snapshot import Snapshot, camera_name, load_snapshot
 from .station import StationConnection
 from .data import PersonalSchedule
 from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, SLEEP_SECONDS, Screen, UTC, uid_key
+from .tool_tour import Tour
 from .web import WebState, serve, system_statistics
 from .web_board import FULL_HD, DisplayedBoard, WebBoard
 
@@ -48,7 +50,7 @@ class LocalTap:
     uid: str
     at: float
     read_ndef: Event
-    skills_visit: int | None = None
+    retap_visit: int | None = None
 
 
 class Kiosk:
@@ -69,6 +71,7 @@ class Kiosk:
         self.identity_work = ThreadPoolExecutor(2, "directory")
         self.jobs = {}
         self.screen = Screen(clock())
+        self.tour = None
         hours = settings.reservation_hours
         self.screen.reservation_heading = f"Reservations in the next {hours:g} hour{'s' if hours != 1 else ''}"
         self.attendance = Attendance(settings, self.submit, clock)
@@ -390,6 +393,14 @@ class Kiosk:
     def accept(self, member, scans, reason="card or membership is ineligible", *, unidentified=False):
         for seq, local, at, source, record in scans:
             now = self.wall()
+            if (local and self.screen.page == "tool" and self.tour and self.tour.claim == seq
+                    and self.screen.visit == self.tour.visit and seq >= self.last_accepted):
+                self.clear_attendance()
+                if member and member.valid(now) and self.clock() - at < PERSONAL_SECONDS:
+                    self.local_tap = None
+                    self.tour.send(member, self.clock())
+                    continue
+                self.screen.show("board", self.clock())
             if member is None or not member.valid(now):
                 if local:
                     LOG.info("Card scan at %s, member unknown", source)
@@ -454,6 +465,9 @@ class Kiosk:
                             uid, self.wall(), identity=True)
             return
         self.local_tap = None
+        wild = command == "wild"
+        if wild:
+            command = random.choice(tuple(INFORMATION_TITLES))
         if command != "reservations":
             self.clear_attendance()
         if command not in INFORMATION_TITLES or (not verified and uid in self.directory.by_uid):
@@ -464,16 +478,21 @@ class Kiosk:
             self.dirty = True
         if at - tap.at >= PERSONAL_SECONDS:
             return
-        if tap.skills_visit is not None:
+        if tap.retap_visit is not None:
             self.screen.tick(at, self.wall())
-            if (self.screen.visit == tap.skills_visit and self.screen.info_uid == uid and
-                    command == self.screen.page == "skills" and self.screen.skills_days < 30):
-                self.screen.skills_days = 7 if self.screen.skills_days == 1 else 30
-                self.screen.generation += 1
-            return
-        if self.screen.info_uid == uid:
+            if self.screen.visit != tap.retap_visit or self.screen.info_uid != uid:
+                return
+            if not wild:
+                if command == self.screen.page == "skills" and self.screen.skills_days < 30:
+                    self.screen.skills_days = 7 if self.screen.skills_days == 1 else 30
+                    self.screen.generation += 1
+                elif command == self.screen.page == "tool" and self.tour:
+                    self.tour.advance(at)
+                return
+        if self.screen.info_uid == uid and not (wild and self.screen.wild):
             return
         self.screen.show_information(command, uid, at)
+        self.screen.wild = wild
         LOG.info("Local information card opened %s", command)
 
     def result(self, name, tag, future):
@@ -834,20 +853,22 @@ class Kiosk:
             self.reminder_requested = False
             self.last_display_activity = max(at, self.last_display_activity)
             self.sync_pause()
-            skills_visit = None
+            retap_visit = None
             if self.screen.info_uid is not None:
                 self.screen.tick(at, self.wall())
                 if uid == self.screen.info_uid:
-                    if self.screen.page == "reservations" and ndef_request is not None:
+                    if self.screen.page == "reservations" and not self.screen.wild and ndef_request is not None:
                         self.local_tap = LocalTap(uid, at, ndef_request)
                         self.resolve_retapped_information(uid)
-                    if self.screen.page != "skills" or ndef_request is None:
+                    if ndef_request is None or (not self.screen.wild and self.screen.page not in ("skills", "tool")):
                         return
-                    skills_visit = self.screen.visit
-            if self.screen.info_uid is not None and skills_visit is None:
-                self.screen.show("board", at)
+                    retap_visit = self.screen.visit
+            if self.screen.info_uid is not None and retap_visit is None:
+                if not (self.screen.page == "tool" and self.tour and self.tour.visit == self.screen.visit
+                        and self.tour.collect(self.sequence + 1, at)):
+                    self.screen.show("board", at)
             if ndef_request is not None:
-                self.local_tap = LocalTap(uid, at, ndef_request, skills_visit)
+                self.local_tap = LocalTap(uid, at, ndef_request, retap_visit)
         self.sequence += 1
         # A new card supersedes older lookups, even if it supplies no display name.
         # Consecutive local taps on the same card still run in their original order.
@@ -1135,9 +1156,18 @@ class Kiosk:
         try:
             idle = self.screen.page == "sleep"
             standby = idle and self.settings.idle_display == "standby"
-            if self.display.probe(at, sleeping=standby):
+            recovered = self.display.probe(at, sleeping=standby)
+            if recovered:
                 self.dirty = True
             output = self.display.output
+            if output and self.screen.page == "tool" and self.tour:
+                self.visible_reminder = None
+                if self.display.lost_signal:
+                    return
+                self.tour.paint(output, at, force=recovered or bool(self.retry_paint_at))
+                self.dirty = self.photo_dirty = self.strip_dirty = False
+                self.retry_paint_at = 0
+                return
             if output and not idle:
                 if self.screen.greeting and self.screen.welcome_presented_at is not None:
                     if not self.screen.dated_welcome_presented:
@@ -1249,6 +1279,16 @@ class Kiosk:
     def tick(self):
         at, now = self.clock(), self.wall()
         self.screen.tick(at, now)
+        if self.tour and self.tour.visit != self.screen.visit:
+            self.tour.close()
+            self.tour = None
+        if self.screen.page == "tool":
+            if self.tour is None:
+                self.tour = Tour(self)
+            if not self.tour.tick(at):
+                self.tour.close()
+                self.tour = None
+                self.screen.show("board", at)
         self.sync_pause()
         if not self.paused:
             for name, entry in self.feed_cache.items():
@@ -1363,7 +1403,7 @@ class Kiosk:
             self.check_started = at
             self.submit("snapshot", self.epoch, self.directory_reader.read, self.generation,
                         self.directory_revision, polling.check, identity=True)
-        if (at >= self.next_refresh and self.screen.page not in ("sleep", "board")
+        if (at >= self.next_refresh and self.screen.page not in ("sleep", "board", "tool")
                 and ("information", self.screen_tag()) not in self.jobs):
             if self.screen.info_uid is not None:
                 self.last_information_refresh = at
@@ -1376,7 +1416,14 @@ class Kiosk:
             self.next_refresh = at + interval
         self.refresh_feeds(at, now)
 
+    def wait_seconds(self):
+        if self.tour and self.display.output and not self.display.lost_signal and not self.retry_paint_at:
+            return max(0, min(.2, self.tour.due - self.clock()))
+        return .2
+
     def close(self):
+        if self.tour:
+            self.tour.close()
         if self.cloud_cancel is not None:
             self.cloud_cancel.set()
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")
@@ -1417,7 +1464,7 @@ def run(settings, display, stop, art_revision=lambda: 0):
                 loaded_revision = requested_revision
                 kiosk.submit("floorplan_art", (), Artwork.load, settings.floorplan_svg_path)
             try:
-                event = kiosk.events.get(timeout=0.2)
+                event = kiosk.events.get(timeout=kiosk.wait_seconds())
             except Empty:
                 event = None
             if event:

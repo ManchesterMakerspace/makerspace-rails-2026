@@ -77,7 +77,7 @@ def ndef_command(octets):
             uris.append(record.type)
     for value in uris or texts:
         folded = value.casefold()
-        for command in INFORMATION_TITLES:
+        for command in (*INFORMATION_TITLES, "wild"):
             if folded.endswith(command):
                 return command
     return None

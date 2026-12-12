@@ -101,6 +101,14 @@ class BootProfile(unittest.TestCase):
 
 
 class Commissioning(unittest.TestCase):
+    def test_commissioning_reads_locations_and_rasterizes_all_three_floors(self):
+        with patch.object(check, "lines") as raster, patch.object(check, "probe_directory"), \
+                patch.object(check, "read_collections") as reads, patch.object(check, "probe_mqtt"), \
+                patch.object(check, "connected_hdmi"), redirect_stdout(StringIO()):
+            self.assertEqual(check.run_checks(self.settings, SimpleNamespace(mode="check", reader_in_use=True)), 0)
+        self.assertEqual({c.args[0] for c in raster.call_args_list}, {"B", "1", "2"})
+        self.assertTrue(any("locations" in call.args[1] for call in reads.call_args_list))
+
     def test_probe_logs_live_cancellation_and_timeout_but_skips_close_cancellation(self):
         def provider(uri, listener):
             def heartbeat(error):

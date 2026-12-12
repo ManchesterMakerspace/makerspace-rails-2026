@@ -185,6 +185,10 @@ retrying failed reads. Set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` in
 read within 30 seconds. Periodic reads continue when the broker is unavailable.
 [MQTT subscriptions and grants](../tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
 
+The [Tool Discovery card](../tools/WelcomePi/README.md#tool-discovery) runs inside the kiosk service. A verified unassigned `tool` tag starts a visit. `wild` randomly chooses one of the ten screens on each tap. The `discovery` worker loads a projected catalog and map geometry with the [additional locations grant](../tools/WelcomePi/MQTT.MD#tool-discovery-database-grant). A visit draws without replacement and gives eligible assigned-approver tools triple weight. `blueprint` caches the three packaged floor rasters. `tool_tour` drives the HDMI-only zoom and `tool_card` rotates details at eight-second intervals. The 90-second deadline starts on first full presentation. A failed catalog or map load shows **Tool catalog unavailable** and returns to the board. No job schedule, admin action or database write is involved.
+
+`tool_delivery` reads the public Rails tool page and selected photo, falls back to the Rails shortcode SVG and finally encodes the long public URL locally. A valid fob during the collectible requests a Slack DM with the visible image. The worker verifies ownership and the unique Slack link, checks checkout status for that member and tool, opens the DM, uploads a PNG and confirms sharing with Slack. It rechecks the owner and link before sharing. A successful receipt leads to **Card collected!** and the next tool. Errors leave the original deadline in force. There is no automatic retry or persistent receipt. Operators can [run the offline preview and Pi benchmark](../tools/WelcomePi/README.md#tool-discovery-commissioning).
+
 The `skills` card groups recent new sign-offs by public tool. Distinct taps expand its single-screen cloud of tools clustered and colored by workshop from 24 hours to seven and 30 days. The kiosk reads the palette over public HTTPS and uses its last successful colors or the bundled palette offline. The `busytimes` card reads only door timestamps, one 24-hour window at a time. It preserves completed slices on read failure and retries the missing slice on refresh. The `workshopactivity` card collects twelve ten-minute peaks per workshop from live MQTT and refreshes its view once a minute. All three run inside the existing kiosk daemon. [Activity card operation](../tools/WelcomePi/README.md#activity-cards)
 
 The `impact` card combines makerauth sign-offs, net volunteer points, hosted events,
@@ -193,7 +197,7 @@ It displays positive, rounded seven-day totals and highlights one statistic ever
 60 seconds using the data already loaded. A read failure identifies the affected
 source and leaves available totals visible. [Metric definitions](../tools/WelcomePi/README.md#weekly-impact)
 
-The screen returns to the board after 15 minutes. A different local UID or a fresh MQTT check-in
+The nine list and activity screens return to the board after 15 minutes. A different local UID or a fresh MQTT check-in
 from any door ends the screen earlier. Holding or retapping the same tag
 preserves the original deadline. [Information cards and reader checks](../tools/WelcomePi/README.md#information-cards)
 

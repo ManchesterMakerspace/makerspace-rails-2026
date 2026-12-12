@@ -171,11 +171,18 @@ class RailsData:
         member = next((row for row in cards[0]["owner"] if row.get("merged_at") is None), None)
         return identify(cards[0], member, now), CardMatch.LINKED if member else CardMatch.UNLINKED
 
-    def valid_tools(self, member_id, now):
+    def valid_tool_filter(self, member_id, now):
         # Mongoid Date is stored as midnight UTC for the calendar label.
         today = datetime.combine(now.astimezone(EASTERN).date(), time.min, UTC)
-        query = {"member_id": member_id, "revoked_at": None, "superseded_by_id": None,
-                 "$or": [{"expires_on": None}, {"expires_on": {"$gte": today}}]}
+        return {"member_id": member_id, "revoked_at": None, "superseded_by_id": None,
+                "$or": [{"expires_on": None}, {"expires_on": {"$gte": today}}]}
+
+    def checked_out(self, member_id, tool_id, now):
+        query = dict(self.valid_tool_filter(member_id, now), tool_id=object_id(tool_id))
+        return bool(self.db.tool_checkouts.count_documents(query, limit=1))
+
+    def valid_tools(self, member_id, now):
+        query = self.valid_tool_filter(member_id, now)
         return {row["tool_id"] for row in self.db.tool_checkouts.find(query, ["tool_id"])
                 if row.get("tool_id") is not None}
 

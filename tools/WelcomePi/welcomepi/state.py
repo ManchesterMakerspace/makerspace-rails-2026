@@ -24,6 +24,7 @@ INFORMATION_TITLES = {
     "skills": "What Makers Are Learning",
     "busytimes": "Busy Times",
     "workshopactivity": "Workshop Activity",
+    "tool": "Tool Discovery",
 }
 HANDOFF_SECONDS = 30
 SLEEP_SECONDS = 4 * 3600
@@ -170,6 +171,7 @@ class Screen:
         self.greeting = False
         self.record_first = ""
         self.info_uid = None
+        self.wild = False
         self.member = None
         self.local = False
         self.scope = None
@@ -188,6 +190,7 @@ class Screen:
         if local and scope is None and not member.reads_approver_assignment:
             self.scope = ApprovalScope(member.managed_shops)
         self.info_uid = None
+        self.wild = False
         self.greeting = page == "agenda"
         self.pending = None
         self.generation += 1
@@ -276,7 +279,7 @@ class Screen:
             if self.page != "sleep":
                 self.show("sleep", at)
         elif ((self.page in ("welcome", "agenda", "checkouts", "details") and idle >= PERSONAL_SECONDS)
-              or (self.info_uid is not None and at - self.entered >= INFORMATION_SECONDS)
+              or (self.info_uid is not None and self.page != "tool" and at - self.entered >= INFORMATION_SECONDS)
               or (self.member and not self.member.valid(now))):
             self.show("board", at)
         elif self.pending and at >= self.entered + HANDOFF_SECONDS:

@@ -208,7 +208,7 @@ def attendance_panel(size, insets, stroke, notice, page):
 
 def lamp_strip(size, screen, variant, dimmed, insets, snapshot):
     """Return an upright strip image and its position in full display coordinates."""
-    if not snapshot or (screen.page != "board" and screen.page not in INFORMATION_TITLES):
+    if not snapshot or screen.page == "tool" or (screen.page != "board" and screen.page not in INFORMATION_TITLES):
         return None
     left, top, right, bottom = insets
     w, h = size[0] - left - right, size[1] - top - bottom
