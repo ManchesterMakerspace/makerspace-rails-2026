@@ -31,6 +31,9 @@ class ClientConfigController < ApplicationController
     turnstile_site_key = ENV["TURNSTILE_SITE_KEY"].to_s.strip
     config[:turnstile_site_key] = turnstile_site_key if turnstile_site_key.present?
 
+    background_hue = PortalBackground.hue
+    config[:background_hue] = background_hue if background_hue
+
     render json: config, status: :ok
   end
 end

@@ -11,8 +11,7 @@ Retrieved 2026-03-14, License - CC BY-SA 4.0
   pointer-events: none;
   opacity: 0.15;
   font-size: 52px;
-  color: 'DarkSlateGray';
-  background: '#ccc';
+  color: inherit;
   position: absolute;
   cursor: default;
   user-select: none;

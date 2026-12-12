@@ -1061,6 +1061,16 @@ dry run. Run production commands only when the task's effect is wanted.
 
 ## Supporting services
 
+[`PortalBackground.hue`](../app/services/portal_background.rb) runs synchronously
+for the React HTML shell and `GET /api/config`. It derives the rounded HSL hue
+(0–359) of [`BGCOLOR`](environment-vars.MD) using ChunkyPNG. Missing, invalid or
+achromatic colors return `nil`, so both responses omit the hue. This service has
+no database writes, network calls, scheduled work or status records.
+
+The [content security policy initializer](../config/initializers/content_security_policy.rb)
+generates a nonce per request for the shell's shortcode and appearance scripts.
+Rails shares it within the response. This adds no new policy directives or jobs.
+
 `Service::SlackConnector::ChannelErrorLogging` covers the Slack SDK's HTTP
 requests and channel-name lookup for both `SlackConnector.client` and
 `admin_client`, including direct SDK calls. Each `channel_not_found` error,
