@@ -36,7 +36,11 @@ class ToolPhotoFile
     raise Unavailable unless result['ok'] && id.present?
     id
   rescue StandardError => e
-    Rails.logger.warn("[ToolPhoto] upload failed: #{e.class}")
+    message = "[ToolPhoto] upload failed: #{e.class}"
+    if e.is_a?(Slack::Web::Api::Errors::MissingScope)
+      message << ' Check files:write and files:read on the portal bot and reinstall the Slack app.'
+    end
+    Rails.logger.warn(message)
     raise Unavailable, 'Slack upload failed', cause: nil
   end
 

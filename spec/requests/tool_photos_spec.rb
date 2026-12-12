@@ -76,6 +76,31 @@ RSpec.describe 'Tool photos', type: :request do
     expect { ToolPhotoFile.verify('F1') }.to raise_error(ToolPhotoFile::Missing)
   end
 
+  it 'logs the bot permission fix without recording a failed upload or exposing Slack details' do
+    member.update!(role: 'board_member')
+    sign_in member
+    stubs = Faraday::Adapter::Test::Stubs.new
+    stubs.post('/api/files.getUploadURLExternal') do
+      [200, { 'Content-Type' => 'application/json' },
+       { ok: false, error: 'missing_scope', needed: 'files:write', provided: 'private-details' }.to_json]
+    end
+    client = Slack::Web::Client.new(token: 'xoxb-test-secret')
+    client.send(:connection).builder.adapter(:test, stubs)
+    allow(ToolPhotoFile).to receive(:client).and_return(client)
+    allow(ToolPhotoFile).to receive(:upload).and_call_original
+    allow(Rails.logger).to receive(:warn)
+
+    post path, params: upload, as: :json
+
+    stubs.verify_stubbed_calls
+    expect(response.status).to eq(503)
+    expect(response.parsed_body).to eq('error' => 'Photo service unavailable. Please retry.')
+    expect(tool.reload.photos).to be_empty
+    expect(tool.photo_receipts).to be_empty
+    expect(Rails.logger).to have_received(:warn).with(a_string_including('MissingScope', 'files:write', 'reinstall'))
+    expect(Rails.logger).not_to have_received(:warn).with(/private-details|xoxb-test-secret/)
+  end
+
   it 'preserves prior entries when Slack rejects an upload' do
     member.update!(role: 'board_member')
     sign_in member
