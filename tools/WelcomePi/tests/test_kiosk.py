@@ -822,6 +822,32 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertEqual(self.k.screen.page, "board")
 
+    def test_unmatched_local_taps_reach_stderr_even_if_removed_before_lookup(self):
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                patch("welcomepi.logs.SysLogHandler") as syslog:
+            local.is_socket.return_value = True
+            with kiosk_logging(self.k.settings):
+                removed = self.local_card("DEADBEEF")
+                self.k.handle(("card_removed", removed))
+                self.finish("lookup")
+                self.assertFalse(removed.is_set())
+                live = self.local_card("DEADBEEF")
+                self.finish("lookup")
+                self.assertTrue(live.is_set())
+                self.k.handle(("reader_connected", False))
+                self.preload()
+                self.assertFalse(self.local_card("AA").is_set())
+                self.assertTrue(self.local_card("DEADBEEF").is_set())
+                self.scan("CC", local=False)
+                self.finish("lookup")
+        output = stderr.getvalue()
+        self.assertEqual(output.count("No matching member card"), 3)
+        self.assertEqual(output.count("reading NDEF"), 2)
+        self.assertIn("NDEF skipped", output)
+        self.assertIn("NDEF read interrupted by reader disconnect", output)
+        self.assertNotIn("DEADBEEF", output)
+        self.assertFalse(any("NDEF" in c.args[0].getMessage() for c in syslog.return_value.handle.call_args_list))
+
     def test_ndef_stderr_names_the_launched_screen_after_verification(self):
         with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
                 patch("welcomepi.app.random.choice", return_value="rates"):

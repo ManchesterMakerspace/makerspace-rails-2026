@@ -14,6 +14,7 @@ from .state import INFORMATION_TITLES
 LOG = logging.getLogger(__name__)
 UID_POLL_SECONDS = 0.160
 NDEF_COMMANDS = (*INFORMATION_TITLES, "wild")
+NDEF_RECORD_LOG_LIMIT = 16
 
 
 class I2cTransport:
@@ -68,27 +69,61 @@ def ndef_preview(value):
     return value[:80].encode("utf-8")[:80].decode("utf-8", errors="backslashreplace")
 
 
+def decode_record(record):
+    """Run ndeflib's typed decoder after inspecting the original payload."""
+    import ndef
+
+    encoded = next(ndef.message_encoder([record]))
+    return next(ndef.message_decoder(encoded))
+
+
+def ndef_text(record):
+    """Decode a well-known T payload, including writers that supply just the command."""
+    data = record.data
+    # Every ASCII command starts with a letter, setting the reserved status bit.
+    # Treat the whole payload as text in that case, never a suffix of it.
+    if data and data[0] & 0x40:
+        return data.decode("ascii"), "raw ASCII (no status or language)"
+    if data and data[0] == 0:
+        return data[1:].decode("utf-8"), "language='' encoding=UTF-8"
+    text = decode_record(record)
+    return text.text, f"language={text.language!r} encoding={text.encoding}"
+
+
 def ndef_command(octets):
     """Prefer a matching URI suffix, then an exact Text command in record order."""
     import ndef
 
+    if not octets:
+        NDEF_LOG.info("No records found, empty NDEF message")
+        return None
     uri_match = text_match = None
     saw_uri = saw_text = False
-    types = {"urn:nfc:wkt:U": ndef.UriRecord, "urn:nfc:wkt:T": ndef.TextRecord}
-    for record in ndef.message_decoder(octets, known_types=types):
-        if isinstance(record, ndef.TextRecord):
+    # Typed decoding can reject a T without a language header or recompress a URI,
+    # losing the original payload length. Inspect the generic records first.
+    for index, record in enumerate(ndef.message_decoder(octets, known_types={}), 1):
+        absolute = (not record.type.startswith(("urn:nfc:wkt:", "urn:nfc:ext:"))
+                    and re.match(r"^[A-Za-z][A-Za-z0-9+.\-]*:", record.type))
+        if index <= NDEF_RECORD_LOG_LIMIT:
+            # An absolute URI is itself the type field. Respect the preview policy below.
+            kind = "absolute URI" if absolute else ndef_preview(record.type)
+            NDEF_LOG.info("NDEF record %d type=%r id_bytes=%d payload_bytes=%d",
+                          index, kind, len(record.name), len(record.data))
+        elif index == NDEF_RECORD_LOG_LIMIT + 1:
+            NDEF_LOG.info("NDEF record log limit reached, scanning remaining records")
+        if record.type == "urn:nfc:wkt:T":
+            text, fields = ndef_text(record)
             if not saw_text:
-                NDEF_LOG.info("NDEF TEXT record found, first 80 bytes %r", ndef_preview(record.text))
+                NDEF_LOG.info("NDEF TEXT record found, %s, first 80 bytes %r", fields, ndef_preview(text))
                 saw_text = True
             if text_match is None:
-                folded = record.text.casefold()
+                folded = text.casefold()
                 if folded in NDEF_COMMANDS:
                     text_match = folded
             continue
-        if isinstance(record, ndef.UriRecord):
-            uri = record.iri
-        elif (not record.type.startswith(("urn:nfc:wkt:", "urn:nfc:ext:"))
-              and re.match(r"^[A-Za-z][A-Za-z0-9+.\-]*:", record.type)):
+        if record.type == "urn:nfc:wkt:U":
+            uri = decode_record(record).iri
+        elif absolute:
             # In an absolute-URI (TNF 3) record the URI is the type field.
             uri = record.type
         else:
@@ -102,6 +137,8 @@ def ndef_command(octets):
     command = uri_match or text_match
     if command:
         NDEF_LOG.info("NDEF %s matched command %r", "URI/URL" if uri_match else "TEXT", command)
+    else:
+        NDEF_LOG.info("NDEF scan complete, no matching command")
     return command
 
 
@@ -137,15 +174,25 @@ class NdefReader:
         # a quick card swap cannot lend another tag's records to this tap.
         try:
             target = self.frontend.sense(nfc.clf.RemoteTarget("106A", sel_req=uid))
-            if target_uid(target) != uid:
+            selected = target_uid(target)
+            if selected != uid:
+                NDEF_LOG.info("NDEF skipped at %s (%s)", self.source,
+                              "different card" if selected else "card no longer present or incomplete response")
                 return None
             tag = nfc.tag.activate(self.frontend, target)
-            message = tag.ndef if tag is not None else None
-            if message is not None and message.is_readable:
+            if tag is None:
+                NDEF_LOG.info("NDEF unavailable at %s (tag activation failed)", self.source)
+                return None
+            message = tag.ndef
+            if message is None:
+                NDEF_LOG.info("Found no NDEF data on %s", type(tag).__name__)
+            elif not message.is_readable:
+                NDEF_LOG.info("NDEF data on %s is not readable", type(tag).__name__)
+            else:
                 return ndef_command(message.octets)
         except (ndef.DecodeError, nfc.tag.TagCommandError, nfc.clf.CommunicationError,
                 ValueError, IndexError, StructError) as error:
-            LOG.info("Unreadable NDEF at %s (%s)", self.source, type(error).__name__)
+            NDEF_LOG.info("Unreadable NDEF at %s (%s)", self.source, type(error).__name__)
         return None
 
 
