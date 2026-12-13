@@ -1,7 +1,7 @@
 from collections import deque
 from contextlib import ExitStack, redirect_stderr
 import errno
-from io import StringIO
+from io import BytesIO, StringIO
 import sys
 import unittest
 from unittest.mock import Mock, call, patch
@@ -19,6 +19,17 @@ from welcomepi.logs import kiosk_logging
 MAD_KEY = bytes.fromhex("a0a1a2a3a4a5")
 NDEF_KEY = bytes.fromhex("d3f7d3f7d3f7")
 MAD1_SECTOR_2 = bytes.fromhex("fd 00 0000 03e1") + bytes(26)
+
+
+def classic_wild_replies(uid):
+    # Sector 1 is unrelated. An ordinary Text record fits in the first block of sector 2.
+    return {
+        b"\x60\x01" + MAD_KEY + uid: b"\x00",
+        b"\x30\x01": b"\x00" + MAD1_SECTOR_2[:16],
+        b"\x30\x02": b"\x00" + MAD1_SECTOR_2[16:],
+        b"\x60\x08" + NDEF_KEY + uid: b"\x00",
+        b"\x30\x08": b"\x00" + b"\x03\x0b\xd1\x01\x07T\x02enwild\xfe".ljust(16, b"\x00"),
+    }
 
 
 class ChipOnBus:
@@ -313,21 +324,14 @@ class ReaderTests(unittest.TestCase):
         chip = ChipOnBus()
         self.bus(chip)
         uid = bytes.fromhex("00ab00de")
-        # Sector 1 is unrelated. An ordinary Text record fits in the first block of sector 2.
-        chip.classic = {
-            b"\x60\x01" + MAD_KEY + uid: b"\x00",
-            b"\x30\x01": b"\x00" + MAD1_SECTOR_2[:16],
-            b"\x30\x02": b"\x00" + MAD1_SECTOR_2[16:],
-            b"\x60\x08" + NDEF_KEY + uid: b"\x00",
-            b"\x30\x08": b"\x00" + b"\x03\x0b\xd1\x01\x07T\x02enwild\xfe".ljust(16, b"\x00"),
-        }
+        chip.classic = classic_wild_replies(uid)
         device = reader.I2cReader("/dev/i2c-1", 0x24)
         self.addCleanup(device.close)
         with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
                 patch("welcomepi.logs.SysLogHandler") as syslog:
             local.is_socket.return_value = True
             with kiosk_logging(self.settings):
-                for atqa, sak in ((0x04, 0x08), (0x02, 0x18)):  # The short message fits before MAD2.
+                for atqa, sak in ((0x04, 0x08), (0x02, 0x18), (0x04, 0x88)):
                     target = b"\x01\x01\x00" + bytes([atqa, sak, 4]) + uid
                     chip.targets.extend((target, target))
                     chip.commands.clear()
@@ -337,12 +341,13 @@ class ReaderTests(unittest.TestCase):
                     self.assertIn((0x08, b"\x63\x03\x80"), chip.commands)  # CIU_RxMode CRC restored
                     self.assertEqual([data[1:] for cmd, data in chip.commands if cmd == 0x40], list(chip.classic))
         output = stderr.getvalue()
+        self.assertIn("SAK=0x88 ATQA=0x0004 UID length=4", output)
         self.assertIn("Classic", output)
         self.assertIn("NDEF TEXT matched command 'wild'", output)
         for value in (uid, MAD_KEY, NDEF_KEY):
             self.assertNotIn(value.hex(), output.lower())
-        self.assertFalse(any("wild" in c.args[0].getMessage() or "Classic" in c.args[0].getMessage()
-                             for c in syslog.return_value.handle.call_args_list))
+        for entry in syslog.return_value.handle.call_args_list:
+            self.assertNotRegex(entry.args[0].getMessage(), "wild|Classic|SAK=|ATQA=|UID length")
 
     def test_classic_i2c_recovers_from_denial_and_rejects_a_bad_directory_crc(self):
         chip = ChipOnBus()
@@ -391,6 +396,41 @@ class ReaderTests(unittest.TestCase):
             activate.assert_not_called()
             chip.write_register.assert_any_call("CIU_RxMode", 0x91)
             self.assertEqual([bytes(c.args[0]) for c in chip.in_data_exchange.call_args_list], list(replies))
+
+    def test_classic_uart_1k_rechecks_sak_after_failed_type2_selection(self):
+        from nfc.clf import pn532, transport
+
+        bus = ChipOnBus()
+        uid = bytes.fromhex("00ab00de")
+        classic = b"\x01\x01\x00\x04\x08\x04" + uid
+        type2 = b"\x01\x01\x00\x04\x00\x04" + uid
+        bus.tag_memory = bytes(16)  # No Type 2 mapping.
+        bus.classic = classic_wild_replies(uid)
+        with patch("serial.Serial") as serial:
+            def write(frame):
+                bus.write(frame)
+                # UART carries the same frames without the I2C status bytes.
+                serial.return_value.read.side_effect = BytesIO(b"".join(r[1:] for r in bus.replies)).read
+                bus.replies.clear()
+
+            serial.return_value.write.side_effect = write
+            frontend = nfc.ContactlessFrontend()
+            chipset = pn532.Chipset(transport.TTY("/dev/ttyAMA0"), reader.LOG)
+            frontend.device = pn532.Device(chipset, reader.LOG)
+            with patch("welcomepi.reader.Path.resolve", return_value=reader.Path("/dev/ttyAMA0")), \
+                    patch("nfc.ContactlessFrontend", return_value=frontend):
+                device = reader.SerialReader("/dev/serial0")
+            for replies in ((classic, classic), (classic, type2, classic)):
+                bus.targets.extend(replies)
+                bus.commands.clear()
+                with self.subTest(polls=len(replies)), self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+                    self.assertEqual(device.read_uid(), uid)
+                    self.assertEqual(device.read_command(uid), "wild")
+                    output = "\n".join(log.output)
+                    self.assertIn("SAK=0x08 ATQA=0x0004 UID length=4", output)
+                    self.assertNotIn(uid.hex(), output.lower())
+                    self.assertEqual("retry target" in output, len(replies) == 3)
+                    self.assertEqual([data[1:] for cmd, data in bus.commands if cmd == 0x40], list(bus.classic))
 
     def test_topaz_on_i2c_reads_ndef_only_after_rid_uid_matches(self):
         chip = ChipOnBus()
@@ -452,6 +492,58 @@ class ReaderTests(unittest.TestCase):
             activate.return_value.ndef.octets = b"".join(ndef.message_encoder([ndef.TextRecord("CHECKINS")]))
             self.assertEqual(device.read_command(uid), "checkins")
             self.assertTrue(all(args[0].sel_req == uid for args, _ in frontend.return_value.sense.call_args_list))
+
+    def test_type2_retry_handles_transient_read_failure_only_on_the_original_card(self):
+        uid = bytearray.fromhex("03112233445566")
+        card = nfc.clf.RemoteTarget("106A", sens_res=b"\x44\x00", sel_res=b"\x00", sdd_res=uid)
+        other = nfc.clf.RemoteTarget("106A", sens_res=b"\x44\x00", sel_res=b"\x08", sdd_res=bytes(7))
+        type4 = nfc.clf.RemoteTarget("106A", sens_res=b"\x44\x00", sel_res=b"\x20", sdd_res=uid)
+        header = bytes(12) + b"\xe1\x10\x12\x00"
+        page = b"\x03\x0b\xd1\x01\x07T\x02enwild\xfe".ljust(16, b"\x00")
+        for replacement in (other, None, type4, card):
+            with self.subTest(replacement=replacement):
+                device = reader.NdefReader()
+                device.source = "local PN532 UART"
+                device.frontend = Mock()
+                device.frontend.sense.side_effect = [card, replacement]
+
+                def exchange(command, timeout):
+                    if device.frontend.sense.call_count == 1:
+                        raise nfc.clf.TimeoutError()
+                    self.assertIs(replacement, card)
+                    return {0: header, 4: page}[command[1]]
+
+                device.frontend.exchange.side_effect = exchange
+                with self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+                    self.assertEqual(device.read_command(uid), "wild" if replacement is card else None)
+                output = "\n".join(log.output)
+                self.assertIn("SAK=0x00 ATQA=0x0044 UID length=7", output)
+                self.assertNotIn(uid.hex(), output.lower())
+                self.assertEqual(device.frontend.sense.call_count, 2)
+                self.assertEqual([c.args[0].sel_req for c in device.frontend.sense.call_args_list], [uid, None])
+                device.frontend.device.chipset.in_data_exchange.assert_not_called()
+
+    def test_type2_failure_distinguishes_missing_mapping_and_unreadable_memory(self):
+        uid = bytes.fromhex("deadbeef")
+        card = nfc.clf.RemoteTarget("106A", sens_res=b"\x04\x00", sel_res=b"\x00", sdd_res=uid)
+        for header, reason in [(bytes(16), "missing NDEF capability container"),
+                               (bytes(12) + b"\xe1\x20\x12\x00", "unsupported mapping"),
+                               (bytes(12) + b"\xe1\x10\x00\x00", "zero capacity"),
+                               (bytes(12) + b"\xe1\x10\x12\xf0", "does not permit public reads"),
+                               (nfc.clf.TimeoutError(), "header read failed")]:
+            device = reader.NdefReader()
+            device.source = "local PN532 UART"
+            device.frontend = Mock()
+            device.frontend.sense.return_value = card
+            if isinstance(header, Exception):
+                device.frontend.exchange.side_effect = header
+            else:
+                device.frontend.exchange.return_value = header
+            with self.subTest(reason=reason), self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+                self.assertIsNone(device.read_command(uid))
+                self.assertIn(reason, "\n".join(log.output))
+                # On retry we must stop at the header for an invalid mapping.
+                self.assertEqual(device.frontend.exchange.call_args.args[0], b"\x30\x00")
 
     def test_ndef_read_failures_explain_missing_fields_without_card_identifiers(self):
         uid = bytes.fromhex("deadbeef")
