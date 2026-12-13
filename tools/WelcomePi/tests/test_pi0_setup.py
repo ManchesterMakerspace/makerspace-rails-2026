@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
+from urllib.error import HTTPError
 
 from pymongo.errors import NetworkTimeout, _OperationCancelled
 
@@ -101,6 +102,23 @@ class BootProfile(unittest.TestCase):
 
 
 class Commissioning(unittest.TestCase):
+    def test_directory_failures_report_the_endpoint_and_status_without_private_details(self):
+        settings = replace(self.settings, reservation_token="station-secret")
+        for code, expected in ((401, "station credential rejected"), (403, "request forbidden"),
+                               (503, "directory verification unavailable")):
+            url = "https://example.org/api/welcomepi/directory/changes?generation=private"
+            error = HTTPError(url, code, "private response", {}, None)
+            with self.subTest(code=code), patch.object(check, "DirectoryReader") as reader:
+                reader.return_value.head.return_value = ("generation", 1, None)
+                reader.return_value.page.side_effect = error
+                with self.assertRaises(check.CheckFailed) as failure:
+                    check.probe_directory(settings)
+                message = str(failure.exception)
+                self.assertIn(f"GET /api/welcomepi/directory/changes returned HTTP {code}", message)
+                self.assertIn(expected, message)
+                self.assertNotIn("private", message)
+                self.assertNotIn(settings.reservation_token, message)
+
     def test_commissioning_reads_locations_and_rasterizes_all_three_floors(self):
         with patch.object(check, "lines") as raster, patch.object(check, "probe_directory"), \
                 patch.object(check, "read_collections") as reads, patch.object(check, "probe_mqtt"), \

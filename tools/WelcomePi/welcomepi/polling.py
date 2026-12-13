@@ -5,6 +5,11 @@ from contextvars import ContextVar
 _active = ContextVar("periodic_read", default=None)
 
 
+def next_retry_delay(previous):
+    """Back off transient failures from five seconds to five minutes."""
+    return min(300, previous * 2) if previous else 5
+
+
 def check():
     paused = _active.get()
     if paused is not None and paused():

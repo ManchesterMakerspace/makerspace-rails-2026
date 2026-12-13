@@ -1,5 +1,5 @@
 """Resolution-aware Pillow layouts. Only the current page gets a pixel buffer."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache
 from itertools import groupby, zip_longest
@@ -37,6 +37,43 @@ DIM_LIGHT = Palette("#91968B", "#101E1C", "#192B24", "#153027", "#14211E", "#A0A
 DIM_DARK = Palette("#0A1015", "#9BA9AB", "#829296", "#82A1A2", "#111D25", "#A9A69A", "#94A2A4", "#3A4B53")
 MAROON = Palette("#800000", "#FFFFFF", "#FFE1DB", "#FFE2AA", "#590000", "#FFFFFF", "#FFE1DB", "#E8A39B")
 QR_PAPER = "white"
+MEMBER_PREFIX = "Active member  ·  "
+
+
+@dataclass(frozen=True)
+class DateLabel:
+    """Just enough of the last HDMI layout to redraw today's date on a tap."""
+    x: int
+    y: int
+    text: str
+    face: object
+    stroke: int
+    background: str
+    anchor: str = "lt"
+
+    def moved(self, dx, dy):
+        return replace(self, x=self.x + dx, y=self.y + dy)
+
+    def patch(self, rejected, panel=None):
+        # Keep the status prefix in the typeset line for identical alignment,
+        # then clip it out. Never recolor a membership expiration date.
+        left, top, right, bottom = self.face.getbbox(self.text, anchor=self.anchor, stroke_width=self.stroke)
+        start = 0
+        if self.text.startswith(MEMBER_PREFIX):
+            start = max(0, int(self.face.getlength(MEMBER_PREFIX)) - self.stroke)
+        if right - left <= start or bottom <= top:
+            return None
+        colors = ("#0754BF", "#B51420") if self.background == LIGHT.paper else ("#55B6FF", "#FF7373")
+        tile = Image.new("RGB", (right - left, bottom - top), self.background)
+        ImageDraw.Draw(tile).text((-left, -top), self.text, font=self.face, fill=colors[rejected],
+                                  anchor=self.anchor, stroke_width=self.stroke)
+        if start:
+            tile = tile.crop((start, 0, tile.width, tile.height))
+        position = self.x + left + start, self.y + top
+        if panel:
+            overlay, (x, y) = panel
+            tile.paste(overlay, (x - position[0], y - position[1]))
+        return tile, position
 
 
 @lru_cache(maxsize=2)
@@ -253,25 +290,30 @@ class Canvas:
         self.pad = max(10, size)
         self.line = round(size * 1.55)
         self.width = self.w - 2 * self.pad
+        self.date_label = None
 
     def text(self, x, y, text, face, color=None, *, anchor="lt"):
         self.draw.text((x, y), text, font=face, fill=color or self.palette.ink, anchor=anchor, stroke_width=self.stroke)
 
     def aligned_text(self, x, y, width, text, face, color=None):
         if self.media_left:
-            x += width - face.getlength(text)
+            # The full frame and a later date patch must share a pixel origin.
+            x += width - round(face.getlength(text))
         self.text(x, y, text, face, color)
+        return x
 
     def paste_qr(self, qr, x, y):
         self.qr_position = (x, y, qr.width)
         self.image.paste(qr, (x, y))
 
     def greeting(self, first, date, expires_ms=None):
-        status = fit(f"Active member  ·  {date}", self.small, self.width)
+        status = fit(MEMBER_PREFIX + date, self.small, self.width)
         status_x = self.w - self.pad if self.media_left else self.pad
         status_y = self.pad if self.lower_header else self.h - self.pad
         anchor = ("r" if self.media_left else "l") + ("t" if self.lower_header else "b")
         self.text(status_x, status_y, status, self.small, self.palette.muted, anchor=anchor)
+        if status.startswith(MEMBER_PREFIX) and status[len(MEMBER_PREFIX):].strip("…"):
+            self.date_label = DateLabel(status_x, status_y, status, self.small, self.stroke, self.palette.paper, anchor)
         # Reserve the date line from the first frame so adding it never moves the name.
         room = self.h - 3 * self.pad - self.small.size - self.line
         start_y = 2 * self.pad + self.small.size if self.lower_header else self.pad
@@ -377,14 +419,14 @@ class Canvas:
             if screen.page == "reservations":
                 headline = screen.reservation_heading
         else:
-            kicker = f"Active member  ·  {date}"
+            kicker = MEMBER_PREFIX + date
             first = display_name(screen.member.first)
             headline = f"Welcome, {first}!" if screen.page == "agenda" else first
             if rank is not None:
                 side = height - self.pad
                 available -= side + self.pad
             if self.small.getlength(kicker) > available:
-                kicker = f"Active member  ·  {today:%b} {today.day}"
+                kicker = f"{MEMBER_PREFIX}{today:%b} {today.day}"
 
         # Preserve the original labels and font sizes when enlarging the QR.
         face = self.title
@@ -409,9 +451,15 @@ class Canvas:
             self.draw.regular_polygon(((x + side / 2, y + side / 2), side * 0.45), 6, fill=self.palette.kicker)
             self.text(x + side / 2, y + side / 2, str(rank), self.title, self.palette.band, anchor="mm")
         x = self.w - self.pad - available if self.media_left else self.pad
-        self.aligned_text(x, top + self.pad, available, kicker, self.small, self.palette.kicker)
-        self.aligned_text(x, top + self.pad + self.small.size + self.pad // 2, available,
-                          headline, face, self.palette.title)
+        title_y = top + self.pad + self.small.size + self.pad // 2
+        kicker_x = self.aligned_text(x, top + self.pad, available, kicker, self.small, self.palette.kicker)
+        title_x = self.aligned_text(x, title_y, available, headline, face, self.palette.title)
+        if board and headline.strip("…"):
+            self.date_label = DateLabel(title_x, title_y, headline, face, self.stroke, self.palette.band)
+        elif screen.page != "skills" and not board:
+            prefix = "" if screen.page in INFORMATION_TITLES else MEMBER_PREFIX
+            if kicker.startswith(prefix) and kicker[len(prefix):].strip("…"):
+                self.date_label = DateLabel(kicker_x, top + self.pad, kicker, self.small, self.stroke, self.palette.band)
         bounds = (self.pad, top - self.pad) if self.lower_header else (height + self.pad, self.h - self.pad)
         return bounds, board_qr
 
@@ -476,6 +524,8 @@ class Canvas:
             count = body.board_content(screen, today, date, data, page)
             offset = stripe_height if self.lower_header else 0
             self.image.paste(body.image, (0, offset))
+            if body.date_label:
+                self.date_label = body.date_label.moved(0, offset)
             x, y, side = body.qr_position
             self.qr_position = (x, y + offset, side)
             y = self.pad + self.small.size if self.lower_header else body.h
@@ -817,7 +867,7 @@ class Canvas:
 
 
 def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(0, 0, 0, 0), stroke=0,
-           information_layout=information_pages, strip=None, qr_bounds=None):
+           information_layout=information_pages, strip=None, qr_bounds=None, date_labels=None):
     left, top = insets[:2]
     viewport = drawable_size(size, insets)
     strip_height = strip[0].height if strip else 0
@@ -834,9 +884,12 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
                     admin=screen.local and screen.member.role == "admin", palette=DARK if screen.page == "skills" else None)
     canvas.qr_position = None
     count = draw_page(canvas, screen, now, data, page, information_layout, rank=None if avatar_side else rank)
+    content_top = top + (strip_height if strip and strip[1][1] == top else 0)
+    if date_labels is not None and canvas.date_label:
+        date_labels.append(canvas.date_label.moved(left, content_top))
     if qr_bounds is not None and canvas.qr_position:
         x, y, side = canvas.qr_position
-        qr_bounds.append((left + x, top + y + (strip_height if strip and strip[1][1] == top else 0), side))
+        qr_bounds.append((left + x, content_top + y, side))
     image = canvas.image
     if avatar_side:
         image = ImageOps.expand(image, border=(0, 0, avatar_side, 0), fill=canvas.palette.paper)

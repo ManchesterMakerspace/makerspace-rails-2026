@@ -90,6 +90,7 @@ Replace the sample hostnames and every `REPLACE` value with site-provisioned set
 | Setting | What to supply |
 | --- | --- |
 | `RAILS_URI` | HTTPS base URL for the public events and rates feeds, station grants, reservation displays, and check-in/out. Unset or blank uses `https://members.manchestermakerspace.org`. To use another portal, set e.g. `RAILS_URI=https://portal.example.org:8443` in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi.service`. The Pi must trust the portal’s TLS certificate. |
+| `WELCOMEPI_RAILS_HTTP_HEADERS` | Optional comma-separated list such as `"X-Site: Manchester, X-Kiosk: welcome-pi2"` for every portal request. Unset or blank adds none. For values containing commas, use a JSON list. [Format and reserved names](README.md#rails-request-headers) |
 | `MLAB_URI` | Read-only Rails MongoDB URI. Include the database watched by ChangeStream2MQTT in the URI path, commonly `/makerauth`. |
 | `LEDGER_URI` | Read-only MongoDB URI with the actual Ledger database in its path. Include the correct `authSource` and TLS options where required in each URI. Percent-encode reserved characters in URI usernames and passwords. |
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS`, `MQTT_USERNAME`, `MQTT_PASSWORD` | Broker and subscribe-only credentials for this Pi. The example uses TLS on port 8883 with the OS trust store. |
@@ -110,7 +111,7 @@ Give the kiosk MongoDB **find** access on the collections in the [access table](
 sudo reboot
 ```
 
-Before installing a revision-enabled Pi, finish the [directory rollout checks](MQTT.MD#directory-rollout). A tokenless kiosk needs collection-scoped read access to the head and changed-ID journal. A provisioned kiosk uses its station token at the two directory endpoints. A 401 requires correcting the token. A 503 means the tracker has yet to verify a fresh source marker. Confirm the clock on the MongoDB primary, Rails host and Pi.
+Before installing a revision-enabled Pi, finish the [directory rollout checks](MQTT.MD#directory-rollout). A tokenless kiosk needs collection-scoped read access to the head and changed-ID journal. A provisioned kiosk uses its station token at the two directory endpoints.
 
 ## 6. Check the hardware and start the generic board
 
@@ -127,6 +128,17 @@ sudo bash setup.sh check
 ```
 
 Look for a synchronized clock, **connected**, and an active **1280×720** mode. If `kmsprint` reports permission denied, run `sudo kmsprint`. The check prints the provisioned reader, for example `local PN532 I2C /dev/i2c-1@0x24` or `local PN532 UART /dev/serial0`. If both probes fail it reports **No PN532 found. Running MQTT-only** and continues checking the Rails and Ledger reads and MQTT subscriptions. While the kiosk is running it owns the reader. Verify it with the local tap in step 7.
+
+If the PN532 registers a tap but the journal reports a directory hold, check **Verified directory head and journal access**. The diagnostic uses the installed kiosk and its service environment. It identifies the failing directory endpoint and HTTP status.
+
+| Directory result | Operator check |
+| --- | --- |
+| HTTP 401 | Verify `RAILS_URI` and the station’s `WELCOMEPI_RAILS_TOKEN` in `/etc/welcomepi.env` against **Member Portal Settings → WelcomePi Stations**. Restart the service after correcting the configuration. |
+| HTTP 403 | Earlier releases can log this as **MongoDB snapshot failed** and **station credential rejected**. Check the installed kiosk’s `WelcomePi/1.0` user agent and any headers required by the portal proxy. A proxy can deny a request before Rails checks the token. |
+| HTTP 410 | The next directory read rebuilds the snapshot because the requested history expired. |
+| HTTP 503 | Check the directory tracker, Rails access to directory metadata, and the clocks on the MongoDB primary, Rails host and Pi. |
+
+Each directory 4xx starts a ten-minute hold in the running kiosk. The journal reports the seconds left when a tap is skipped. A manual diagnostic runs independently. The kiosk retries at expiry while awake, or on the next wake-up. A fresh 4xx starts another ten minutes. A directory revision behind MQTT, other directory failures and MQTT client startup failures use increasing delays from five seconds to five minutes. After **Verified directory head and journal access** passes and the hold expires, lift and retap an active fob.
 
 ```sh
 sudo systemctl enable --now welcomepi.service
@@ -157,9 +169,15 @@ cd ~/WelcomePi
 sudo bash setup.sh watch-door
 ```
 
+The reader checks for a UID about every 160 ms. Present a test fob until the greeting appears, keep it in place and verify that it counts once. Lift it clear for at least half a second and tap again. Verify a separate tap advances the display. Test one unassigned NDEF information card as well.
+
+With today’s date visible on HDMI, tap a blank unassigned tag. The date should turn blue on detection and red on rejection. A lamp update should leave it red. The next full redraw should restore the normal date. Verify the LAN board keeps its usual colors. A valid fob or information card can replace the blue date almost immediately.
+
 At a door included by the kiosk's location settings, the observer should report **Received a fresh door check-in from a matching location**. From the generic board, confirm the large first-name greeting on HDMI. The observer prints the received MQTT topic and reports whether the document included a card UID. On an activity topic, the final segment identifies the sending reader. A name-only arrival shows the large first name immediately. When the check-in includes the card UID, or a fuller record of the same tap supplies it, confirm that the agenda opens for the member assigned to that card. A member can also open their agenda by tapping their active fob on the kiosk reader. A name-only arrival leaves an open private details page in place. In the selected log, look for the member's name and the local I²C/UART interface for the first tap, then the MQTT source and resolved location for the door scan. If you configured a location filter, a scan at an excluded door should be logged and update **Recent check-ins** without opening a welcome. Broker and database failures appear at **ERROR** with the driver reason. The observer omits member names and card IDs.
 
-For information cards, allow outbound HTTPS to the host and port in `RAILS_URI`. Tap an unassigned NDEF tag containing the Text record `rates` and compare the list with **Membership Options** on the portal signup page. Tap an `impact` tag to see the past seven days of community activity. With two or more positive totals, the top statistic changes every minute. Tap a different blank tag to return to the board. Test the [three activity cards](README.md#activity-cards), all ten information suffixes, `wild`, both reader transports in use and the 15-minute list timeout during commissioning. [Information-card commands](README.md#information-cards) · [Hardware checks](README.md#verification)
+For information cards, allow outbound HTTPS to the host and port in `RAILS_URI`. Tap an unassigned NDEF tag containing the Text record `rates` and compare the list with **Membership Options** on the portal signup page. Tap an `impact` tag to see the past seven days of community activity. With two or more positive totals, the top statistic changes every minute. Tap a different blank tag to return to the board. Test the [three activity cards](README.md#activity-cards), all ten information commands, `wild`, both reader transports in use and the 15-minute list timeout during commissioning. [Information-card commands](README.md#information-cards) · [Hardware checks](README.md#verification)
+
+Follow `sudo journalctl -b -u welcomepi.service -f` while tapping a test tag with the URI `https://example.org/home` and the Text value `RaTeS`. Check for both record previews, a Text match for `rates` and the launch of **Membership Options**. Change the URI to `https://example.org/tasks` and verify that **Available volunteer tasks** opens instead.
 
 Before enabling Tool Discovery, [grant read-only access to locations](MQTT.MD#tool-discovery-database-grant) and rerun the setup check. Confirm **Tool discovery floorplans** and **Tool locations and member Slack links** both pass. If the catalog fails, verify the read grants. If art fails, verify all three floor SVGs and `rsvg-convert`. Run [Tool Discovery commissioning](README.md#tool-discovery-commissioning) at 720p in both orientations, including the 90-second countdown, retaps, test Slack delivery and an interrupted zoom.
 

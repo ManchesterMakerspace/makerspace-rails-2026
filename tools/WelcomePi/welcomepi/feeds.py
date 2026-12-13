@@ -25,22 +25,25 @@ class FeedEntry:
     requested: bool = True
     revision: int = 0
     due: float = 0
+    refresh_after: float = 0
     value: object = None
-    failures: int = 0
+    retry_delay: int = 0
 
     def discard(self):
         self.revision += 1
         self.value = None
-        self.due = 0
+        if not self.retry_delay:
+            self.due = self.refresh_after
 
-    def complete(self, at, value):
-        self.value = value
+    def complete(self, at, value, *, stale=False):
+        # A change during the read invalidates its rows, not a failure deadline.
+        self.value = None if stale else value
         if value is None:
-            self.failures = min(self.failures + 1, 7)
-            self.due = at + min(300, 5 * 2 ** (self.failures - 1))
+            self.retry_delay = polling.next_retry_delay(self.retry_delay)
+            self.due = at + self.retry_delay
         else:
-            self.failures = 0
-            self.due = at + self.ttl
+            self.retry_delay = 0
+            self.due = self.refresh_after if stale else at + self.ttl
 
 
 def rows(value):
@@ -88,11 +91,14 @@ def decode(name, data, now):
     return {"tasks": tasks, "opportunities": opportunities}
 
 
-def read(name, now, rails, uri, token):
+def read(name, now, rails, uri, token, custom_headers=()):
     path = PATHS[name]
     if token or name != "events":
         try:
-            data = station.request(token, uri + path) if token else portal.read_json(uri + path)
+            if token:
+                data = station.request(token, uri + path, custom_headers=custom_headers)
+            else:
+                data = portal.read_json(uri + path, custom_headers)
             return decode(name, data, now)
         except HTTPError as error:
             reason = f"HTTP {error.code}"

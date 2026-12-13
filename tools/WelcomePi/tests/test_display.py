@@ -24,6 +24,39 @@ from welcomepi.state import HOME, INFORMATION_TITLES, Identity, Screen, UTC
 class Layout(unittest.TestCase):
     now = datetime(2026, 11, 23, 3, tzinfo=UTC)
 
+    def test_local_scan_date_patch_matches_ink_in_every_layout_and_leaves_prefix_alone(self):
+        for page, variant in product(("board", "rates", "greeting", "agenda", "skills", "impact"), range(4)):
+            with self.subTest(page=page, variant=variant):
+                screen = Screen(0)
+                if page in ("greeting", "agenda"):
+                    screen.show("agenda", 0, Identity(1, 2, "01", "Sam", "member", 1900000000000))
+                    screen.greeting = page == "greeting"
+                    screen.welcome_presented_at = 0
+                elif page != "board":
+                    screen.show_information(page, "CC", 0)
+                labels = []
+                strip = (Image.new("RGB", (200, 15)), (11, 9)) if page == "board" else None
+                image, _ = render((800, 480), screen, self.now, {"reservation_stripe": []}, variant=variant,
+                                  stroke=1, insets=(11, 9, 13, 7), strip=strip, date_labels=labels)
+                if page in ("skills", "impact"):
+                    self.assertEqual(labels, [])
+                    continue
+                label, = labels
+                blue, (x, y) = label.patch(False)
+                red, pos = label.patch(True)
+                self.assertEqual((x, y), pos)
+                if page in ("greeting", "agenda"):
+                    self.assertLess(blue.width, label.face.getlength("Sunday, November 22") + 6)
+                original = image.crop((x, y, x + blue.width, y + blue.height))
+                paper = Image.new("RGB", blue.size, label.background)
+                ink = ImageChops.difference(original, paper).convert("L").point(lambda p: 255 if p else 0)
+                changed = ImageChops.difference(blue, red).convert("L").point(lambda p: 255 if p > 8 else 0)
+                self.assertIsNotNone(changed.getbbox())
+                self.assertIsNone(ImageChops.subtract(changed, ink).getbbox())
+                overlay = Image.new("RGB", blue.size, "purple")
+                covered, _ = label.patch(False, (overlay, pos))
+                self.assertEqual(covered.tobytes(), overlay.tobytes())
+
     def test_reservation_stripe_colors_both_times_and_each_status(self):
         from dataclasses import replace
         row = StripeReservation("Project", "Mara K.", "Wood · Lathe", "unpaid", self.now,

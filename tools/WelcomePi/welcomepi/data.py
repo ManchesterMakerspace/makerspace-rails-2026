@@ -136,8 +136,10 @@ def weekday_hour(stamp):
 
 class RailsData:
     def __init__(self, database, organization_ids=(), *, hours=DEFAULT_RESERVATION_HOURS, tools=(), shops=(),
-                 attendance_enabled=False, refresh_minutes=30, station=None, rails_uri=DEFAULT_RAILS_URI):
+                 attendance_enabled=False, refresh_minutes=30, station=None, rails_uri=DEFAULT_RAILS_URI,
+                 custom_headers=()):
         self.rails_uri = rails_uri
+        self.custom_headers = custom_headers
         self.database = database
         self.directory_members = None
         self.organization_ids = organization_ids
@@ -271,9 +273,9 @@ class RailsData:
 
     def information(self, command, now):
         if command == "eventbrite":
-            return portal.eventbrite(self.rails_uri)
+            return portal.eventbrite(self.rails_uri, self.custom_headers)
         if command == "rates":
-            return portal.rates(self.rails_uri)
+            return portal.rates(self.rails_uri, self.custom_headers)
         if command == "reservations":
             return self.reservation_details(now)
         if command == "tasks":

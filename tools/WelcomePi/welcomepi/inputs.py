@@ -12,6 +12,7 @@ from bson import ObjectId, json_util
 from bson.errors import BSONError
 import paho.mqtt.client as mqtt
 
+from . import polling
 from .checkin_payload import CheckinFormatError, parse_checkin
 from .directory import TOPIC as DIRECTORY_TOPIC, decode_batch
 from .feeds import CHANGE_FEEDS
@@ -392,11 +393,13 @@ def start_mqtt(settings, emit, stats=None):
 
 
 def listen_mqtt(settings, emit, stop, stats=None):
+    delay = 0
     while not stop.is_set():
         try:
             client = start_mqtt(settings, emit, stats)
         except (OSError, ValueError, RuntimeError):
-            stop.wait(5)
+            delay = polling.next_retry_delay(delay)
+            stop.wait(delay)
             continue
         try:
             stop.wait()

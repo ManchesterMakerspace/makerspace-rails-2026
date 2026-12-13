@@ -171,28 +171,35 @@ class Delivery(unittest.TestCase):
                 patch("welcomepi.tool_tour.public_code", return_value=(CODE, True)) as fallback:
             media, _ = make_card(TOOL, "https://portal.example", (530, 690), (CODE, False))
             self.assertTrue(media[1])
-            fallback.assert_called_once_with("https://portal.example", "wheel")
+            fallback.assert_called_once_with("https://portal.example", "wheel", ())
 
     def test_daily_gallery_only_and_rails_shortcode_qr(self):
         base = "https://portal.example"
+        headers = (("X-Kiosk", "lobby"),)
         url = "/api/tool/wheel/public"
         path = url + "/photo/3bae1646-a219-4ba9-9c7b-04872928a666"
         raw = BytesIO()
         CODE.save(raw, "JPEG")
         with patch("welcomepi.tool_delivery.fetch", side_effect=[
                 f'<img class="tool-photo" src="{path}">'.encode(), raw.getvalue()]) as fetch:
-            self.assertFalse(illustration(base, "wheel")[1])
-            self.assertEqual([c.args[0] for c in fetch.call_args_list], [base + url + ".html", base + path])
+            self.assertFalse(illustration(base, "wheel", headers)[1])
+            requests = [c.args[0] for c in fetch.call_args_list]
+            self.assertEqual([r.full_url for r in requests], [base + url + ".html", base + path])
+            for request in requests:
+                self.assertEqual(request.get_header("X-kiosk"), "lobby")
+                self.assertIn("WelcomePi/", request.get_header("User-agent"))
+                self.assertIsNone(request.get_header("Authorization"))
         svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="4" height="8"/></svg>'
         for page in (b"", b'<img class="tool-photo" src="https://other.example/file">',
                      f'<img class="tool-photo" src="{path}">'.encode()):
             with patch("welcomepi.tool_delivery.fetch", side_effect=lambda dest, *args:
-                       svg if dest.endswith(".svg") else page) as fetch:
-                image, code = illustration(base, "wheel")
+                       svg if dest.full_url.endswith(".svg") else page) as fetch:
+                image, code = illustration(base, "wheel", headers)
                 self.assertTrue(code)
                 self.assertEqual(image.size, (640, 640))
-                self.assertEqual(fetch.call_args.args[0], base + url + ".svg")
-                self.assertTrue(all(c.args[0].startswith(base + url) for c in fetch.call_args_list))
+                self.assertEqual(fetch.call_args.args[0].full_url, base + url + ".svg")
+                self.assertEqual(fetch.call_args.args[0].get_header("X-kiosk"), "lobby")
+                self.assertTrue(all(c.args[0].full_url.startswith(base + url) for c in fetch.call_args_list))
         with patch("welcomepi.tool_delivery.fetch", side_effect=TimeoutError), \
                 patch("welcomepi.tool_delivery.qrcode.make", return_value=CODE) as make:
             self.assertTrue(illustration(base, "wheel")[1])

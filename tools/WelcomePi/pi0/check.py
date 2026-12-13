@@ -5,6 +5,7 @@ import logging
 from queue import Empty, Queue
 import sys
 import time
+from urllib.error import HTTPError
 from uuid import uuid4
 
 from pymongo.errors import PyMongoError
@@ -13,7 +14,7 @@ from welcomepi.blueprint import lines
 from welcomepi.discovery import FLOORS
 from welcomepi.config import Settings
 from welcomepi.data import RailsData, database_provider
-from welcomepi.directory import DirectoryReader
+from welcomepi.directory import DirectoryReader, directory_http_error
 from welcomepi.station import StationConnection
 from welcomepi.display import connected_hdmi
 from welcomepi.inputs import start_mqtt, subscriptions
@@ -46,12 +47,16 @@ def probe_floors():
 
 
 def probe_directory(settings):
-    device = StationConnection(settings.reservation_token, rails_uri=settings.rails_uri) if settings.reservation_token else None
+    device = StationConnection(settings.reservation_token, rails_uri=settings.rails_uri,
+                               custom_headers=settings.rails_http_headers) if settings.reservation_token else None
     database = None if device else database_provider(settings.mlab_uri)()
     try:
         reader = DirectoryReader(RailsData(lambda: database, station=device))
         generation, revision, _ = reader.head()
         reader.page(generation, revision, revision)
+    except HTTPError as error:
+        error.close()
+        raise CheckFailed(directory_http_error(error)) from None
     finally:
         if database is not None:
             database.client.close()
