@@ -211,6 +211,14 @@ each. These diagnostics stay out of the configured syslog feed. The kiosk report
 the matched command and, after verification, the screen opened or retained.
 For `wild` the launch message names the randomly selected screen.
 
+On UART and I²C, [the Classic reader](../tools/WelcomePi/welcomepi/classic.py)
+handles MIFARE Classic 1K and 4K cards after reselection confirms the full UID.
+It uses the PN532 to read the MIFARE Application Directory and only the NFC
+sectors it identifies, using the standard public read keys. It verifies each
+directory checksum, skips sector trailers and stops at the first complete NDEF
+message. A denied read, invalid directory or truncated message rejects the tap
+with a local diagnostic. The kiosk never writes to the card or tries other keys.
+
 `eventbrite` and `rates`
 read the public portal’s HTTPS event and signup feeds. `tasks`, `checkins` and
 `reservations` use the shared bounty feed, MongoDB and the station display

@@ -179,6 +179,8 @@ For information cards, allow outbound HTTPS to the host and port in `RAILS_URI`.
 
 Follow `sudo journalctl -b -u welcomepi.service -f` while tapping a test tag with the URI `https://example.org/home` and the Text value `RaTeS`. Check for both record previews, a Text match for `rates` and the launch of **Membership Options**. Change the URI to `https://example.org/tasks` and verify that **Available volunteer tasks** opens instead.
 
+For a MIFARE Classic 1K or 4K test, use an unassigned card formatted for public Classic NDEF with a Text record containing `wild`. Check for `Reading MIFARE Classic`, the NFC application sector, `NDEF TEXT matched command 'wild'` and the randomly chosen screen. Repeat on each installed PN532 transport. Then present a registered test fob and check that it follows the member flow without a Classic NDEF read.
+
 Before enabling Tool Discovery, [grant read-only access to locations](MQTT.MD#tool-discovery-database-grant) and rerun the setup check. Confirm **Tool discovery floorplans** and **Tool locations and member Slack links** both pass. If the catalog fails, verify the read grants. If art fails, verify all three floor SVGs and `rsvg-convert`. Run [Tool Discovery commissioning](README.md#tool-discovery-commissioning) at 720p in both orientations, including the 90-second countdown, retaps, test Slack delivery and an interrupted zoom.
 
 ## 8. Enable automatic updates from master
