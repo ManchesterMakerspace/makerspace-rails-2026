@@ -7,6 +7,7 @@ import re
 from threading import Event
 import time
 
+from .classic import read_classic_ndef
 from .logs import NDEF_LOG
 from .state import INFORMATION_TITLES
 
@@ -179,6 +180,11 @@ class NdefReader:
                 NDEF_LOG.info("NDEF skipped at %s (%s)", self.source,
                               "different card" if selected else "card no longer present or incomplete response")
                 return None
+            # nfcpy would classify Classic cards as Type2Tag, which looks for
+            # the NDEF message in a different memory layout.
+            if target.sel_res in (b"\x08", b"\x18") and len(uid) in (4, 7):
+                octets = read_classic_ndef(self.frontend.device.chipset, uid, target.sel_res[0])
+                return ndef_command(octets) if octets is not None else None
             tag = nfc.tag.activate(self.frontend, target)
             if tag is None:
                 NDEF_LOG.info("NDEF unavailable at %s (tag activation failed)", self.source)

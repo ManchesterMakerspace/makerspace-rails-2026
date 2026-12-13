@@ -15,6 +15,12 @@ from welcomepi import reader
 from welcomepi.logs import kiosk_logging
 
 
+# Public NFC Forum read keys and independent MAD fixtures (NXP AN1305 and AN10787).
+MAD_KEY = bytes.fromhex("a0a1a2a3a4a5")
+NDEF_KEY = bytes.fromhex("d3f7d3f7d3f7")
+MAD1_SECTOR_2 = bytes.fromhex("fd 00 0000 03e1") + bytes(26)
+
+
 class ChipOnBus:
     """Emulate i2c-dev transactions, with real PN532 ACK, status, frames and checksums."""
     def __init__(self, chip_id=0x32):
@@ -23,6 +29,7 @@ class ChipOnBus:
         self.targets = deque()
         self.commands = []
         self.tag_memory = b""
+        self.classic = {}
         self.type1_rid = b""
         self.closed = False
 
@@ -56,6 +63,9 @@ class ChipOnBus:
             data = self.targets.popleft()
         elif command == 0x06:  # CIU registers
             data = b"\x26" if args == b"\x63\x39" and not self.type1_rid else bytes(len(args) // 2)
+        elif command == 0x40 and self.classic:  # InDataExchange, target 1
+            assert args[0] == 1
+            data = self.classic[args[1:]]  # Reject any unlisted auth, read or write.
         elif command == 0x40:  # Type 1 RID or UID-addressed read of all static memory
             assert self.type1_rid and args[0] == 1
             if args[1:] == bytes.fromhex("78 0000 00000000"):
@@ -298,6 +308,89 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("type='urn:nfc:wkt:T' id_bytes=0 payload_bytes=4", stderr.getvalue())
         self.assertIn("NDEF TEXT matched command 'wild'", stderr.getvalue())
         self.assertNotIn(uid.hex(), stderr.getvalue())
+
+    def test_classic_i2c_reads_only_mad_and_the_declared_ndef_sector(self):
+        chip = ChipOnBus()
+        self.bus(chip)
+        uid = bytes.fromhex("00ab00de")
+        # Sector 1 is unrelated. An ordinary Text record fits in the first block of sector 2.
+        chip.classic = {
+            b"\x60\x01" + MAD_KEY + uid: b"\x00",
+            b"\x30\x01": b"\x00" + MAD1_SECTOR_2[:16],
+            b"\x30\x02": b"\x00" + MAD1_SECTOR_2[16:],
+            b"\x60\x08" + NDEF_KEY + uid: b"\x00",
+            b"\x30\x08": b"\x00" + b"\x03\x0b\xd1\x01\x07T\x02enwild\xfe".ljust(16, b"\x00"),
+        }
+        device = reader.I2cReader("/dev/i2c-1", 0x24)
+        self.addCleanup(device.close)
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                patch("welcomepi.logs.SysLogHandler") as syslog:
+            local.is_socket.return_value = True
+            with kiosk_logging(self.settings):
+                for atqa, sak in ((0x04, 0x08), (0x02, 0x18)):  # The short message fits before MAD2.
+                    target = b"\x01\x01\x00" + bytes([atqa, sak, 4]) + uid
+                    chip.targets.extend((target, target))
+                    chip.commands.clear()
+                    self.assertEqual(device.read_uid(), uid)
+                    self.assertFalse(any(cmd == 0x40 for cmd, _ in chip.commands))
+                    self.assertEqual(device.read_command(uid), "wild")
+                    self.assertIn((0x08, b"\x63\x03\x80"), chip.commands)  # CIU_RxMode CRC restored
+                    self.assertEqual([data[1:] for cmd, data in chip.commands if cmd == 0x40], list(chip.classic))
+        output = stderr.getvalue()
+        self.assertIn("Classic", output)
+        self.assertIn("NDEF TEXT matched command 'wild'", output)
+        for value in (uid, MAD_KEY, NDEF_KEY):
+            self.assertNotIn(value.hex(), output.lower())
+        self.assertFalse(any("wild" in c.args[0].getMessage() or "Classic" in c.args[0].getMessage()
+                             for c in syslog.return_value.handle.call_args_list))
+
+    def test_classic_i2c_recovers_from_denial_and_rejects_a_bad_directory_crc(self):
+        chip = ChipOnBus()
+        self.bus(chip)
+        uid = bytes.fromhex("00ab00de")
+        chip.targets.extend([b"\x01\x01\x00\x04\x08\x04" + uid] * 2)
+        device = reader.I2cReader("/dev/i2c-1", 0x24)
+        self.addCleanup(device.close)
+        auth = b"\x60\x01" + MAD_KEY + uid
+        chip.classic = {auth: b"\x14"}  # PN532 reports a sector authentication error.
+        with self.assertLogs("welcomepi.reader.ndef", "INFO"):
+            self.assertIsNone(device.read_command(uid))
+        self.assertEqual([data[1:] for cmd, data in chip.commands if cmd == 0x40], [auth])
+        chip.classic = {auth: b"\x00", b"\x30\x01": b"\x00\xff" + MAD1_SECTOR_2[1:16],
+                        b"\x30\x02": b"\x00" + MAD1_SECTOR_2[16:]}
+        with self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+            self.assertIsNone(device.read_command(uid))
+        self.assertIn("CRC", "\n".join(log.output))
+
+    def test_classic_uart_rejects_uid_swap_then_reads_mad2_and_a_large_sector(self):
+        uid = bytes.fromhex("04112233445566")
+        card = nfc.clf.RemoteTarget("106A", sens_res=b"\x42\x00", sel_res=b"\x18", sdd_res=uid)
+        other = nfc.clf.RemoteTarget("106A", sens_res=b"\x42\x00", sel_res=b"\x18",
+                                     sdd_res=b"\x04\xaa\xbb" + uid[-4:])
+        # Empty MAD1. MAD2 points to sector 33 (16 blocks per sector from sector 32 onward).
+        mad2 = b"\x91\x00" + bytes(32) + b"\x03\xe1" + bytes(12)
+        replies = {
+            b"\x60\x01" + MAD_KEY + uid[-4:]: b"",
+            b"\x30\x01": b"\xce" + bytes(15), b"\x30\x02": bytes(16),
+            b"\x60\x40" + MAD_KEY + uid[-4:]: b"",
+            b"\x30\x40": mad2[:16], b"\x30\x41": mad2[16:32], b"\x30\x42": mad2[32:],
+            b"\x60\x90" + NDEF_KEY + uid[-4:]: b"",
+            b"\x30\x90": b"\x03\x08\xd1\x01\x04Twild\xfe".ljust(16, b"\x00"),
+        }
+        with patch("welcomepi.reader.Path.resolve", return_value=reader.Path("/dev/ttyAMA0")), \
+                patch("nfc.ContactlessFrontend") as frontend, patch("nfc.tag.activate", return_value=None) as activate:
+            device = reader.SerialReader("/dev/serial0")
+            frontend.return_value.sense.side_effect = [card, other, card]
+            chip = frontend.return_value.device.chipset
+            chip.read_register.return_value = 0x11
+            chip.in_data_exchange.side_effect = lambda data, timeout: (bytearray(replies[bytes(data)]), False)
+            self.assertEqual(device.read_uid(), uid)
+            self.assertIsNone(device.read_command(uid))
+            chip.in_data_exchange.assert_not_called()
+            self.assertEqual(device.read_command(uid), "wild")
+            activate.assert_not_called()
+            chip.write_register.assert_any_call("CIU_RxMode", 0x91)
+            self.assertEqual([bytes(c.args[0]) for c in chip.in_data_exchange.call_args_list], list(replies))
 
     def test_topaz_on_i2c_reads_ndef_only_after_rid_uid_matches(self):
         chip = ChipOnBus()

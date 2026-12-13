@@ -282,7 +282,9 @@ Look for **You have Checked In** with the scheduled end time or **You have Check
 
 ### Information cards
 
-Any readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member card directory can open a list. Write a URI or Text record, then hold the tag steady on the local PN532. The first URI ending in a command below wins. If no URI matches, the reader uses the first NFC Forum Text record whose entire value matches a command. Both checks ignore letter case and preserve record order within each type. For example, the URI `https://example.org/RATES` and the Text value `Rates` both open Membership Options. The Text values `kiosk/rates` and `rates ` fail because of the prefix and trailing space. WelcomePi never follows the URI.
+Use a readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member card directory. Write a URI or Text record, then hold the tag steady on the local PN532. The first URI ending in a command below wins. If no URI matches, the reader uses the first NFC Forum Text record whose entire value matches a command. Both checks ignore letter case and preserve record order within each type. For example, the URI `https://example.org/RATES` and the Text value `Rates` both open Membership Options. The Text values `kiosk/rates` and `rates ` fail because of the prefix and trailing space. WelcomePi never follows the URI.
+
+For **MIFARE Classic 1K or 4K**, use an NDEF writer that supports Classic. The kiosk reads the [MIFARE Application Directory](https://www.nxp.com/docs/en/application-note/AN10787.pdf) and follows its [public NFC sector mapping](https://www.nxp.com/docs/en/application-note/AN1305.pdf) on both UART and I²C. It never writes to the card. Private sectors and commands stored as arbitrary block data are unsupported.
 
 | Command | Information on screen |
 | --- | --- |
@@ -309,6 +311,8 @@ To diagnose a tap, run `sudo journalctl -b -u welcomepi.service -f` on the Pi an
 1. Look for **No matching member card, reading NDEF**. A skipped read, card removal, activation failure, missing or unreadable data, empty message or decoding error also produces a diagnostic.
 2. Check the record types and ID and payload byte counts. The reader lists up to 16 records and checks the entire message. For the first Text record it shows the language and encoding or identifies raw ASCII. It previews up to 80 UTF-8 bytes of that Text value and of the first URI if that URI fails to match. Control characters are escaped. These diagnostics go to stderr only. Check for private content before sharing journal excerpts.
 3. Look for `NDEF TEXT matched command 'wild'` and the randomly chosen screen after verification. A matching URI takes priority. If no command matches, check for extra characters in the Text preview. If there is no NDEF data, verify the tag format with a tag reader.
+
+On Classic, look for `Reading MIFARE Classic` followed by the starting sector or a failure reason. Older kiosk releases can report `Found no NDEF data on Type2Tag` for a correctly written Classic card. Check the installed release before rewriting the tag. If the directory is unavailable, its CRC fails, or it lists no NFC application, check that the writer created a standard, publicly readable Classic NDEF message. If a read was interrupted, lift the card clear and hold it steady for the next tap.
 
 An expired or disabled member fob still belongs to the member-card flow. For a list that fails to load, check HTTPS connectivity for events, rates and tasks, the station credential for a locked volunteer feed, Rails database access for MongoDB fallback, check-ins, reservations, Busy Times and Skills, and both database connections for impact. The next refresh retries the read.
 
