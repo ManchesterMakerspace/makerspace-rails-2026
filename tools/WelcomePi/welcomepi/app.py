@@ -429,10 +429,14 @@ class Kiosk:
                     self.reject_scan()
                 remaining = self.directory_hold_until - self.clock()
                 if remaining > 0:
+                    if local:
+                        NDEF_LOG.info("NDEF skipped at %s (directory lookup paused)", source)
                     LOG.warning("Card scan at %s skipped during directory hold, retry in %ds",
                                 source, ceil(remaining))
                     continue
                 if local:
+                    if not ndef_pending:
+                        NDEF_LOG.info("NDEF skipped at %s (%s)", source, reason)
                     LOG.info("Card scan at %s, member unknown", source)
                 level = logging.ERROR if not local and unidentified else logging.WARNING
                 LOG.log(level, "No valid member found at %s (%s)", source, reason)
@@ -488,6 +492,7 @@ class Kiosk:
     def allow_ndef(self, uid):
         tap = self.local_tap
         if tap and tap.uid == uid and self.clock() - tap.at < PERSONAL_SECONDS:
+            NDEF_LOG.info("No matching member card, reading NDEF")
             tap.read_ndef.set()
             return True
         return False
@@ -716,6 +721,7 @@ class Kiosk:
             if not error and version == self.revision and value[1] is CardMatch.ABSENT and not self.directory_hold_until:
                 self.card_command(uid, request, command, verified=True)
             elif self.local_tap and self.local_tap.read_ndef is request:
+                NDEF_LOG.info("NDEF command %r rejected, could not confirm card is still unassigned", command)
                 self.cancel_ndef()
         elif name == "lookup":
             uid, revision = tag
@@ -728,9 +734,10 @@ class Kiosk:
             else:
                 member, match = value
                 pending = match is CardMatch.ABSENT and self.allow_ndef(uid)
-                self.accept(member, self.waiting.pop(uid),
-                            "card or membership is ineligible" if match is CardMatch.LINKED
-                            else "card could not be linked to a member",
+                reason = {CardMatch.LINKED: "card or membership is ineligible",
+                          CardMatch.UNLINKED: "card could not be linked to a member",
+                          CardMatch.ABSENT: "No matching member card"}[match]
+                self.accept(member, self.waiting.pop(uid), reason,
                             unidentified=match is not CardMatch.LINKED,
                             ndef_pending=pending)
         elif tag[:2] == self.screen_tag():
@@ -966,10 +973,14 @@ class Kiosk:
             if self.screen.info_uid is not None:
                 self.screen.tick(at, self.wall())
                 if uid == self.screen.info_uid:
-                    if self.screen.page == "reservations" and not self.screen.wild and ndef_request is not None:
-                        self.local_tap = LocalTap(uid, at, ndef_request)
-                        self.resolve_retapped_information(uid)
-                    if ndef_request is None or (not self.screen.wild and self.screen.page not in ("skills", "tool")):
+                    if ndef_request is None:
+                        return
+                    if not self.screen.wild and self.screen.page not in ("skills", "tool"):
+                        if self.screen.page == "reservations":
+                            self.local_tap = LocalTap(uid, at, ndef_request)
+                            self.resolve_retapped_information(uid)
+                        else:
+                            NDEF_LOG.info("NDEF skipped, same information card retained current screen %r", self.screen.page)
                         return
                     retap_visit = self.screen.visit
             if self.screen.info_uid is not None and retap_visit is None:
@@ -1061,10 +1072,14 @@ class Kiosk:
             self.card_command(*args)
         elif kind == "card_removed":
             if self.local_tap and self.local_tap.read_ndef is args[0]:
+                if args[0].is_set():
+                    NDEF_LOG.info("Card removed before NDEF could be read")
                 self.cancel_ndef()
         elif kind == "reader_connected":
             self.reader_connected, = args
             if not self.reader_connected:
+                if self.local_tap and self.local_tap.read_ndef.is_set():
+                    NDEF_LOG.info("NDEF read interrupted by reader disconnect")
                 self.cancel_ndef()
                 self.clear_attendance()
                 self.reminder_requested = False

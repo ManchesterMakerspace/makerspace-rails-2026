@@ -200,10 +200,16 @@ adds the camera's leading name from the MQTT topic when the entire label fits on
 An unassigned local NFC tag can open a public information screen. WelcomePi
 selects the first NDEF URI ending in a command. If no URI matches, it uses the
 first NFC Forum Text record whose full value matches a command. Both checks
-ignore case. The kiosk writes previews of the first Text record and the first URI
-(if that URI fails to match) to stderr only, limited to 80 UTF-8 bytes each.
-It reports the matched command and, after verification, the screen opened or
-retained. For `wild` the launch message names the randomly selected screen.
+ignore case. A well-known `T` record can also carry an empty language code
+or just the ASCII command. Only a confirmed directory miss permits an NDEF read.
+The kiosk reports unmatched local taps, skipped reads, missing or unreadable
+messages and decoding failures on stderr. It lists types and ID and payload
+lengths for up to 16 records while checking the entire message. The first Text
+record includes language and encoding or a raw ASCII label. Previews of that
+value and of the first URI (if it fails to match) are limited to 80 UTF-8 bytes
+each. These diagnostics stay out of the configured syslog feed. The kiosk reports
+the matched command and, after verification, the screen opened or retained.
+For `wild` the launch message names the randomly selected screen.
 
 `eventbrite` and `rates`
 read the public portal’s HTTPS event and signup feeds. `tasks`, `checkins` and
