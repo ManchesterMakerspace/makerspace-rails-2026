@@ -21,6 +21,7 @@ FLOORPLAN_MESSAGE_LOG = logging.getLogger("welcomepi.occupancy.message")
 FLOORPLAN_ART_LOG = logging.getLogger("welcomepi.occupancy.artwork")
 SNAPSHOT_LOG = logging.getLogger("welcomepi.snapshot")
 FEED_LOG = logging.getLogger("welcomepi.feeds")
+NDEF_LOG = logging.getLogger("welcomepi.reader.ndef")
 
 
 def driver_detail(error):
@@ -63,6 +64,7 @@ class KioskFormatter(logging.Formatter):
         prefix = "%(asctime)s " + socket.gethostname() + " " if settings.syslog_server else ""
         super().__init__(prefix + "welcomepi[%(process)d]: %(levelname)s %(message)s", "%b %d %H:%M:%S")
         secrets = {settings.mqtt_password, settings.slack_token, settings.reservation_token}
+        secrets.update(value for _, value in settings.rails_http_headers)
         for uri in (settings.mlab_uri, settings.ledger_uri):
             authority = uri.partition("://")[2].split("/", 1)[0]
             credentials, _, _ = authority.rpartition("@")
@@ -96,10 +98,11 @@ def kiosk_logging(settings):
     queue = SimpleQueue()
     handler = QueueHandler(queue)
     stderr_loggers = (CONFIG_LOG, HDMI_CABLE_LOG, MQTT_SUBSCRIPTION_LOG, FLOORPLAN_MESSAGE_LOG, FLOORPLAN_ART_LOG,
-                      SNAPSHOT_LOG, AVATAR_LOG, FEED_LOG)
+                      SNAPSHOT_LOG, AVATAR_LOG, FEED_LOG, NDEF_LOG)
     if sink is not stderr:
-        # Keep per-message sensor and snapshot diagnostics on the Pi.
-        handler.addFilter(lambda record: record.name not in (FLOORPLAN_MESSAGE_LOG.name, SNAPSHOT_LOG.name))
+        # Keep sensor, snapshot and untrusted card contents on the Pi.
+        local_only = (FLOORPLAN_MESSAGE_LOG.name, SNAPSHOT_LOG.name, NDEF_LOG.name)
+        handler.addFilter(lambda record: record.name not in local_only)
     listener = QueueListener(queue, sink)
     root = logging.getLogger()
     old_handlers, old_level, old_raise = root.handlers[:], root.level, logging.raiseExceptions

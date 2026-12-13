@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 from datetime import datetime
 import time
-from urllib.error import HTTPError
 from urllib.parse import urlencode
 
 from bson import ObjectId
@@ -17,6 +16,17 @@ from .state import CARD_FIELDS, MEMBER_FIELDS, Directory, UTC
 TOPIC = "welcomepi-sync/v1/directory/update"
 FIELDS = {"members": MEMBER_FIELDS, "cards": CARD_FIELDS}
 PAGE_SIZE = 100
+
+
+def directory_http_error(error):
+    """Report the failed operation without exposing request parameters or response text."""
+    path = (error.geturl() or "").partition("?")[0]
+    endpoint = "directory/changes" if path.endswith("/directory/changes") else "directory/head"
+    reasons = {401: "station credential rejected", 403: "request forbidden, check portal access rules",
+               410: "directory history expired, full reload required",
+               503: "directory verification unavailable"}
+    reason = reasons.get(error.code, "request failed")
+    return f"GET /api/welcomepi/{endpoint} returned HTTP {error.code} ({reason})"
 
 
 class HistoryExpired(Exception):
@@ -71,7 +81,8 @@ class DirectoryReader:
     def head(self):
         device = self.source.station
         if device:
-            row = station.request(device.token, device.rails_uri + "/api/welcomepi/directory/head")
+            row = station.request(device.token, device.rails_uri + "/api/welcomepi/directory/head",
+                                  custom_headers=device.custom_headers)
         else:
             row = self.metadata("head").find_one({"_id": "directory"})
         if (not row or not isinstance(row.get("generation"), str) or not row["generation"] or
@@ -86,12 +97,10 @@ class DirectoryReader:
         device = self.source.station
         if device:
             query = urlencode({"generation": generation, "after": after, "target": target})
-            try:
-                page = station.request(device.token, device.rails_uri + "/api/welcomepi/directory/changes?" + query)
-            except HTTPError as error:
-                if error.code == 410:
-                    raise HistoryExpired() from error
-                raise
+            # A 410 needs a full snapshot after the HTTP hold-down. Let the kiosk
+            # schedule it instead of immediately requesting a second head.
+            page = station.request(device.token, device.rails_uri + "/api/welcomepi/directory/changes?" + query,
+                                   custom_headers=device.custom_headers)
             rows = page["changes"]
             if (len(rows) != min(PAGE_SIZE, target - after) or
                     (page["generation"], page["target"], page["after"]) != (generation, target, after + len(rows))):

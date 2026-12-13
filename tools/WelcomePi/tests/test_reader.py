@@ -1,6 +1,7 @@
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
 import errno
+from io import StringIO
 import sys
 import unittest
 from unittest.mock import Mock, call, patch
@@ -11,6 +12,7 @@ from nfc.clf.device import Device
 
 from welcomepi.config import Settings
 from welcomepi import reader
+from welcomepi.logs import kiosk_logging
 
 
 class ChipOnBus:
@@ -140,21 +142,25 @@ class ReaderTests(unittest.TestCase):
             device.close()
             frontend.return_value.close.assert_called_once()
 
-    def test_uri_record_priority_and_first_literal_suffix_in_record_order(self):
+    def test_uri_suffix_priority_and_exact_text_fallback_in_record_order(self):
         text, uri = ndef.TextRecord, ndef.UriRecord
         cases = [
             ([text("SKILLS")], "skills"),
             ([text("ToOl")], "tool"),
             ([uri("https://example.org/TOOL")], "tool"),
-            ([text("Discover-WiLd")], "wild"),
+            ([text("Discover-WiLd")], None),
+            ([text("WiLd")], "wild"),
             ([uri("https://example.org/WILD")], "wild"),
             ([uri("https://example.org/kiosk/BusyTimes")], "busytimes"),
             ([text("workshopactivity")], "workshopactivity"),
             ([text("checkins"), uri("https://example.org/home"), uri("https://example.org/TaSks"),
               uri("urn:rates")], "tasks"),
-            ([text("checkins"), uri("https://example.org/tasks/")], None),
-            ([uri("https://example.org/home"), text("rates")], None),
-            ([text("prefix-rAtEs", encoding="UTF-16"), text("checkins")], "rates"),
+            ([text("checkins"), uri("https://example.org/tasks/")], "checkins"),
+            ([uri("https://example.org/home"), text("rAtEs")], "rates"),
+            ([text("prefix-rAtEs", encoding="UTF-16"), text("checkins")], "checkins"),
+            ([text("rAtEs", encoding="UTF-16"), text("checkins")], "rates"),
+            ([text(" tasks")], None),
+            ([text("kiosk/tasks")], None),
             ([ndef.Record("https://example.org/eVeNtBrItE"), text("rates")], "eventbrite"),
             ([ndef.Record("text/plain", data=b"tasks"), ndef.Record("urn:nfc:ext:example.org:rates")], None),
             ([text("tasks ")], None),
@@ -166,6 +172,41 @@ class ReaderTests(unittest.TestCase):
         for records, expected in cases:
             with self.subTest(records=records):
                 self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), expected)
+
+    def test_ndef_stderr_limits_first_records_by_byte_and_scans_complete_values(self):
+        uri = "https://example.org/".ljust(80, "x")
+        text = "é" * 40
+        records = [ndef.UriRecord(uri + "beyond-uri"), ndef.UriRecord("urn:second"),
+                   ndef.TextRecord(text + "beyond-text", encoding="UTF-16"), ndef.TextRecord("TaSkS")]
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                patch("welcomepi.logs.SysLogHandler") as syslog:
+            local.is_socket.return_value = True
+            with kiosk_logging(self.settings):
+                self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), "tasks")
+        output = stderr.getvalue()
+        self.assertIn("NDEF URI/URL record found, no match", output)
+        self.assertIn(repr(uri), output)
+        self.assertIn(repr(text), output)
+        self.assertNotIn("beyond-", output)
+        self.assertNotIn("urn:second", output)
+        self.assertEqual(output.count("NDEF TEXT record found"), 1)
+        self.assertEqual(output.count("NDEF URI/URL record found"), 1)
+        self.assertIn("NDEF TEXT matched command 'tasks'", output)
+        self.assertFalse(any("NDEF" in c.args[0].getMessage() for c in syslog.return_value.handle.call_args_list))
+
+    def test_uri_match_logs_first_text_even_when_uri_wins_and_escapes_controls(self):
+        records = [ndef.UriRecord("https://example.org/" + "x" * 90 + "/RaTeS"),
+                   ndef.TextRecord("tasks\nforged\x1b"), ndef.TextRecord("skills")]
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local:
+            local.is_socket.return_value = False
+            with kiosk_logging(self.settings):
+                self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), "rates")
+        output = stderr.getvalue()
+        self.assertIn(r"tasks\nforged\x1b", output)
+        self.assertNotIn("example.org", output)
+        self.assertNotIn("skills", output)
+        self.assertIn("NDEF URI/URL matched command 'rates'", output)
+        self.assertNotIn("NDEF TEXT matched", output)
 
     def test_i2c_reads_real_type_2_ndef_memory_for_selected_uid(self):
         chip = ChipOnBus()
@@ -191,7 +232,7 @@ class ReaderTests(unittest.TestCase):
         self.bus(chip)
         uid = bytes.fromhex("0010ab00")
         chip.type1_rid = b"\x11\x48" + uid
-        message = b"".join(ndef.message_encoder([ndef.TextRecord("kiosk/TASKS")]))
+        message = b"".join(ndef.message_encoder([ndef.TextRecord("TASKS")]))
         chip.tag_memory = (uid.ljust(8, b"\x00") + b"\xe1\x10\x0e\x00" + bytes([3, len(message)])
                            + message + b"\xfe").ljust(120, b"\x00")
         # A Topaz answers the Jewel poll (ATQA 0x0c00), not the anticollision poll.
@@ -267,6 +308,37 @@ class ReaderTests(unittest.TestCase):
         self.assertFalse(request.is_set())
         found.read_command.assert_not_called()
         found.close.assert_called_once()
+
+    def test_uid_polling_uses_160ms_period_with_immediate_ndef_and_real_removal(self):
+        device, stop = Mock(), Mock()
+        uid = b"\x01\x02\x03\x04"
+        samples = deque([None, uid, uid, None, None, uid])
+        clock, starts, commands = 0, [], []
+
+        def advance(delay):
+            nonlocal clock
+            clock += delay
+
+        def read():
+            starts.append(clock)
+            advance(0.03)  # Include transport time in the polling period.
+            return samples.popleft()
+
+        def emit(kind, *args):
+            if kind == "local_card":
+                args[-1].set()
+            elif kind == "card_command":
+                commands.append((round(clock, 3), args[-1]))
+
+        device.read_uid.side_effect = read
+        device.read_command.side_effect = ["rates", None]
+        stop.is_set.side_effect = lambda: not samples
+        stop.wait.side_effect = advance
+        with patch("welcomepi.reader.discover_reader", return_value=(device, "ready")), \
+                patch("welcomepi.reader.time.monotonic", side_effect=lambda: clock):
+            reader.read_nfc(self.settings, emit, stop)
+        self.assertEqual([round(t, 3) for t in starts], [0, .16, .32, .48, .64, .80])
+        self.assertEqual(commands, [(.19, "rates"), (.83, None)])
 
     def test_late_permission_for_first_card_cannot_read_replacement(self):
         first, second = b"\x01\x02\x03\x04", b"\x05\x06\x07\x08"

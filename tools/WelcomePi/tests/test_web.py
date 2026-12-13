@@ -642,6 +642,23 @@ class PublicFrames(unittest.TestCase):
         restored, = self.display.output.present.call_args.args
         self.assertIsNone(ImageChops.difference(restored, clean(size)).getbbox())
 
+    def test_scan_colors_stay_off_the_lan_and_full_paint_restores_normal_date(self):
+        self.display.output = Mock(size=FULL_HD)
+        baseline = self.frame()
+        self.k.trusted, self.k.next_snapshot = True, 300
+        request = Event()
+        self.k.handle(("local_card", "FF", 0, "local PN532", request))
+        self.k.tick()
+        self.k.handle(("card_command", "FF", request, None))
+        self.assertEqual(self.display.output.present_strip.call_count, 2)
+        self.assertIsNone(ImageChops.difference(baseline, self.frame()).getbbox())
+        self.display.output.present.assert_called_once()
+        self.k.dirty = True
+        self.k.tick()
+        self.assertEqual(self.display.output.present.call_count, 2)
+        physical, = self.display.output.present.call_args.args
+        self.assertIsNone(ImageChops.difference(baseline, physical).getbbox())
+
     def test_reminder_on_full_hd_output_preserves_cache_and_strip(self):
         self.check_reminder_frame(FULL_HD, 20)
 

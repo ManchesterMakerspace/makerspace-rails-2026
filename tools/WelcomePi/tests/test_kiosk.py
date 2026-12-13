@@ -1,10 +1,13 @@
 from concurrent.futures import Future
+from contextlib import redirect_stderr
 from dataclasses import replace
 from datetime import datetime, timedelta
+from io import StringIO
 from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from bson import ObjectId, json_util
 from bson.timestamp import Timestamp
@@ -19,6 +22,7 @@ from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
 from welcomepi.inputs import DoorFeed, start_mqtt, subscriptions
 from welcomepi.ledger import Avatar, Details, Suggestion
+from welcomepi.logs import kiosk_logging
 from welcomepi.mqtt_receipt import MessagePreview
 from welcomepi.reader import CardPresence
 from welcomepi.recent import Checkin
@@ -277,7 +281,8 @@ class Controller(unittest.TestCase):
         self.k.web_board.worker = ManualExecutor()
         self.k.tick()
 
-    def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout, strip, qr_bounds=None):
+    def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout, strip,
+               qr_bounds=None, date_labels=None):
         self.frames.append(SimpleNamespace(page=screen.page, member=screen.member, greeting=screen.greeting,
                                            record_first=screen.record_first, data=dict(data), jobs=list(self.k.jobs),
                                            number=page, variant=variant, dimmed=dimmed))
@@ -358,6 +363,80 @@ class Controller(unittest.TestCase):
         self.k.handle(("local_card", uid, self.at, "local PN532", permission))
         return permission
 
+    def show_date(self):
+        self.renderer.stop()
+        self.k.dirty = True
+        self.k.tick()
+        self.display.output.reset_mock()
+
+    def date_colors(self):
+        colors = []
+        for call in self.display.output.present_strip.call_args_list:
+            tile, _ = call.args
+            _, (r, _, b) = max(tile.getcolors(65536), key=lambda pair: abs(pair[1][0] - pair[1][2]))
+            self.assertGreater(abs(r - b), 80)
+            colors.append("blue" if b > r else "red")
+        return colors
+
+    def test_local_tap_feedback_waits_for_ndef_and_ignores_older_lookups(self):
+        self.show_date()
+        first = self.local_card("CC")
+        self.assertEqual(self.date_colors(), ["blue"])
+        self.finish("lookup", None)
+        self.assertTrue(first.is_set())
+        self.assertEqual(self.date_colors(), ["blue"])
+        self.k.handle(("card_command", "CC", first, "rates"))
+        second = self.local_card("DD")
+        self.finish("verify_command", error=TimeoutError())
+        self.assertEqual(self.date_colors(), ["blue", "blue"])
+        self.finish("lookup", None)
+        self.k.handle(("card_command", "DD", second, None))
+        self.assertEqual(self.date_colors(), ["blue", "blue", "red"])
+        self.display.output.present.assert_not_called()
+        self.k.dirty = True
+        self.k.tick()
+        self.display.output.present.assert_called_once()
+        self.scan("AA", local=False)
+        self.finish("lookup", error=OSError())
+        self.assertEqual(self.date_colors(), ["blue", "blue", "red"])
+
+    def test_local_scan_feedback_on_invalid_member_request_error_removal_and_hold(self):
+        self.show_date()
+        self.local_card("AA")
+        self.finish("lookup", known=True)
+        self.local_card("BB")
+        self.finish("lookup", error=TimeoutError())
+        request = self.local_card("CC")
+        self.finish("lookup", None)
+        self.k.handle(("card_command", "CC", request, "rates"))
+        self.finish("verify_command", error=TimeoutError())
+        removed = self.local_card("DD")
+        self.k.handle(("card_removed", removed))
+        self.finish("lookup", None)
+        self.assertFalse(removed.is_set())
+        self.k.handle(("subscribed",))
+        self.k.tick()
+        self.finish("snapshot", error=HTTPError("https://station.example", 403, "", {}, None))
+        self.local_card("AA")
+        self.assertEqual(self.date_colors(), ["blue", "red"] * 5)
+
+    def test_successful_local_member_and_ndef_are_blue_without_a_false_rejection(self):
+        self.preload()
+        self.show_date()
+        self.local_card("AA")
+        self.assertEqual(self.date_colors(), ["blue"])
+        self.k.tick()
+        self.assertTrue(self.k.screen.greeting)
+        self.information_card("CC", "rates")
+        self.assertEqual(self.date_colors(), ["blue", "blue"])
+        self.information_card("DD", "skills")
+        self.assertIsNone(self.k.visible_date)
+        self.display.output.reset_mock()
+        request = self.local_card("EE")
+        self.k.tick()
+        self.k.handle(("card_command", "EE", request, None))
+        self.display.output.present_strip.assert_not_called()
+
     def information_card(self, uid, command):
         permission = self.local_card(uid)
         if not permission.is_set():
@@ -371,7 +450,7 @@ class Controller(unittest.TestCase):
         self.assertEqual((self.k.screen.page, self.k.screen.info_uid), (command, uid))
         return permission
 
-    def test_quiet_stripe_waits_30_minutes_but_mqtt_changes_refresh_immediately(self):
+    def test_quiet_stripe_waits_30_minutes_and_mqtt_bursts_share_one_refresh(self):
         self.k.settings = replace(self.k.settings, reservation_shops=("wood",), dim_after_minutes=60)
         self.k.tick()
         self.finish("stripe", [])
@@ -384,8 +463,59 @@ class Controller(unittest.TestCase):
         for _ in range(3):
             self.k.handle(("information_change", "reservations", self.at))
         self.finish("stripe", [])
+        self.at += 14.99
+        self.k.tick()
+        self.assertFalse(any(name == "stripe" for name, _ in self.k.jobs))
+        self.at = 1815
         self.k.tick()
         self.assertEqual(sum(name == "stripe" for name, _ in self.k.jobs), 1)
+        self.finish("stripe", [])
+        self.assertFalse(any(name == "stripe" for name, _ in self.k.jobs))
+
+    def test_mqtt_changes_and_reconnects_cannot_shorten_a_failed_station_retry(self):
+        self.preload()
+        self.k.station = Mock(metadata=None, online=True)
+        self.k.tick()
+        self.k.handle(("information_change", "members", self.at))
+        self.at = 2
+        self.finish("station", error=TimeoutError())  # An invalidated read still failed.
+        for self.at in (3, 15, 60, 61.99):
+            self.k.handle(("station_changed", "mine"))
+            self.k.handle(("information_change", "reservations", self.at))
+            self.k.handle(("subscribed",))
+            self.k.tick()
+            self.assertFalse(any(name == "station" for name, _ in self.k.jobs))
+        self.at = 62
+        self.k.tick()
+        self.finish("station", error=OSError())
+        self.at = 121
+        self.k.handle(("information_change", "tools", self.at))
+        self.k.tick()
+        self.assertFalse(any(name == "station" for name, _ in self.k.jobs))
+        self.at = 122
+        self.k.tick()
+        self.assertIn(("station", (self.k.stripe_revision,)), self.k.jobs)
+
+    def test_agenda_changes_to_the_same_section_wait_for_one_followup(self):
+        self.preload()
+        self.scan("AA")
+        self.finish("reservations", [])
+        self.at = 20
+        self.k.handle(("information_change", "reservations", self.at))
+        self.k.tick()
+        self.finish("reservations", [])
+        key = ("reservations", self.k.screen_tag())
+        for self.at in (21, 25, 34.99):
+            self.k.handle(("information_change", "reservations", self.at))
+            self.k.tick()
+            self.assertNotIn(key, self.k.jobs)
+        self.at = 35
+        self.k.tick()
+        self.assertIn(key, self.k.jobs)
+        self.finish("reservations", [])
+        self.at = 60
+        self.k.tick()
+        self.assertNotIn(key, self.k.jobs)
 
     def test_quiet_personal_agenda_only_refreshes_changed_section(self):
         self.preload()
@@ -692,6 +822,28 @@ class Controller(unittest.TestCase):
         self.k.tick()
         self.assertEqual(self.k.screen.page, "board")
 
+    def test_ndef_stderr_names_the_launched_screen_after_verification(self):
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                patch("welcomepi.app.random.choice", return_value="rates"):
+            local.is_socket.return_value = False
+            with kiosk_logging(self.k.settings):
+                request = self.local_card("CC")
+                self.finish("lookup", None)
+                self.k.handle(("card_command", "CC", request, "tasks"))
+                self.finish("verify_command", error=TimeoutError())
+                self.preload()
+                request = self.local_card("CC")
+                self.k.handle(("card_command", "CC", request, "wild"))
+                self.k.tick()
+                self.assertEqual(self.k.screen.page, "rates")
+                self.information_card("DD", "skills")
+                self.information_card("DD", "skills")
+        output = stderr.getvalue()
+        self.assertNotIn("launching screen 'tasks'", output)
+        self.assertIn("NDEF command 'wild' launching screen 'rates' (Membership Options)", output)
+        self.assertEqual(output.count("NDEF command 'skills' launching screen 'skills' (What Makers Are Learning)"), 1)
+        self.assertIn("NDEF command 'skills' retained current screen 'skills'", output)
+
     def test_wild_retap_rerolls_and_an_assigned_tag_can_never_choose_a_command(self):
         self.preload()
         with patch("welcomepi.app.random.choice", side_effect=["tool", "rates"]) as pick:
@@ -824,6 +976,7 @@ class Controller(unittest.TestCase):
         self.assertFalse(any(name in ("information", "bounties") for name, _ in self.k.jobs))
         self.k.handle(("information_change", "fix_tickets", self.at))
         self.assertNotIn("information", self.k.data)
+        self.at += 15
         self.k.tick()
         self.finish("bounties", {"tasks": [], "opportunities": []})
         self.scan("AA")
@@ -1544,7 +1697,6 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.screen.page, "board")
 
     def test_rejected_head_disables_an_inflight_absent_fob_result(self):
-        from urllib.error import HTTPError
         self.k.handle(("subscribed",))
         self.k.tick()
         grant = self.local_card("CC")
@@ -1553,6 +1705,126 @@ class Controller(unittest.TestCase):
         self.assertFalse(grant.is_set())
         self.assertFalse(self.local_card("CC").is_set())
         self.assertFalse(any(name == "lookup" for name, _ in self.k.jobs))
+
+    def test_4xx_holds_scans_for_ten_minutes_despite_mqtt_reconnects_and_gaps(self):
+        self.k.handle(("subscribed",))
+        self.k.tick()
+        url = "https://station.example/api/welcomepi/directory/head?private-query"
+        with self.assertLogs("welcomepi.app", "INFO") as logs:
+            self.finish("snapshot", error=HTTPError(url, 403, "private-reason", {}, None))
+            self.assertFalse(self.local_card("AA").is_set())
+            self.assertFalse(any(name == "lookup" for name, _ in self.k.jobs))
+        messages = "\n".join(logs.output)
+        self.assertIn("directory/head", messages)
+        self.assertIn("HTTP 403", messages)
+        self.assertIn("Card scan at local PN532 skipped", messages)
+        for text in ("MongoDB snapshot", "credential rejected", "member unknown", "private-"):
+            self.assertNotIn(text, messages)
+        self.at = 5
+        self.k.handle(("disconnected",))
+        self.k.handle(("subscribed",))
+        self.k.handle(("directory_batch", "new", 0, 1, None))
+        self.k.tick()
+        self.assertIsNone(self.k.during_load)
+        self.at = 599.99
+        self.assertFalse(self.local_card("AA").is_set())
+        self.k.tick()
+        self.assertFalse(any(name in ("lookup", "snapshot") for name, _ in self.k.jobs))
+        self.at = 600
+        self.k.tick()
+        self.assertIn(("snapshot", self.k.epoch), self.k.jobs)
+        self.finish("snapshot", self.cache)
+        self.local_card("AA")
+        self.assertEqual(self.k.screen.member.first, "Mara")
+
+    def test_reconnect_during_directory_request_preserves_denial_and_coalesces_reads(self):
+        self.k.handle(("subscribed",))
+        self.k.tick()
+        original = ("snapshot", self.k.epoch)
+        self.k.jobs[original].set_running_or_notify_cancel()
+        for _ in range(3):
+            self.k.handle(("disconnected",))
+            self.k.handle(("subscribed",))
+            self.k.tick()
+            self.assertEqual([key for key in self.k.jobs if key[0] == "snapshot"], [original])
+        self.finish("snapshot", error=HTTPError("https://station.example", 403, "", {}, None))
+        self.at = 599
+        self.k.handle(("resync",))
+        self.k.tick()
+        self.assertFalse(any(name == "snapshot" for name, _ in self.k.jobs))
+        self.at = 600
+        self.k.tick()
+        self.assertIn(("snapshot", self.k.epoch), self.k.jobs)
+
+    def test_each_new_4xx_restarts_the_timer_and_the_first_post_hold_tap_recovers(self):
+        self.k.handle(("subscribed",))
+        self.k.tick()
+        for status in (400, 401, 404, 429, 499):
+            self.at += 3  # Count from the actual error, not the request start.
+            self.finish("snapshot", error=HTTPError("https://station.example", status, "", {}, None))
+            self.at += 599
+            self.local_card("AA")
+            self.k.tick()
+            self.assertFalse(any(name in ("lookup", "snapshot") for name, _ in self.k.jobs))
+            self.at += 1
+            self.local_card("AA")
+            self.k.tick()
+            self.assertIn(("snapshot", self.k.epoch), self.k.jobs)
+        self.finish("snapshot", self.cache)
+        self.assertEqual(self.k.screen.member.first, "Mara")
+
+    def test_expired_directory_journal_rebuilds_after_hold_even_on_a_sleeping_kiosk(self):
+        self.preload()
+        self.at = 300
+        self.k.tick()
+        self.finish("snapshot", error=HTTPError("https://station.example/directory/changes", 410, "", {}, None))
+        self.at = 14401
+        self.k.tick()
+        self.assertEqual(self.k.screen.page, "sleep")
+        self.assertIsNone(self.k.during_load)
+        self.local_card("AA")
+        with patch.object(self.k.directory_reader, "read", return_value=self.cache) as read:
+            self.k.tick()
+            future = self.k.jobs["snapshot", self.k.epoch]
+            self.finish("snapshot", future.run())
+        self.assertIsNone(read.call_args.args[0])
+        self.assertEqual(self.k.screen.member.first, "Mara")
+
+    def test_non_client_errors_keep_the_short_retry_and_do_not_renew_a_hold(self):
+        self.k.handle(("subscribed",))
+        self.k.tick()
+        self.finish("snapshot", error=HTTPError("https://station.example", 403, "", {}, None))
+        self.at = 600
+        self.local_card("AA")
+        self.k.tick()
+        self.finish("snapshot", error=HTTPError("https://station.example", 503, "", {}, None))
+        self.assertTrue(any(name == "lookup" for name, _ in self.k.jobs))
+        self.finish("lookup", self.cache.lookup("AA", self.k.wall()))
+        self.assertEqual(self.k.screen.member.first, "Mara")
+        self.assertEqual(self.k.next_snapshot, 605)
+        self.at = 605
+        self.k.tick()
+        self.assertIn(("snapshot", self.k.epoch), self.k.jobs)
+
+    def test_transient_directory_failures_back_off_and_success_restores_normal_polling(self):
+        self.k.settings = replace(self.k.settings, dim_after_minutes=60)
+        self.k.handle(("subscribed",))
+        self.k.tick()
+        for delay in (5, 10, 20, 40, 80, 160, 300, 300):
+            self.finish("snapshot", error=HTTPError("https://station.example", 503, "", {}, None))
+            self.k.handle(("directory_batch", "other", 0, 1, None))
+            self.at += delay - 1
+            self.k.tick()
+            self.assertIsNone(self.k.during_load)
+            self.at += 1
+            self.k.tick()
+            self.assertIn(("snapshot", self.k.epoch), self.k.jobs)
+        self.finish("snapshot", self.cache)
+        self.assertEqual(self.k.next_snapshot, self.at + 300)
+        self.at += 300
+        self.k.tick()
+        self.finish("snapshot", error=TimeoutError())
+        self.assertEqual(self.k.next_snapshot, self.at + 5)
 
     def test_paused_queued_work_and_late_station_failure(self):
         self.preload()
@@ -1584,9 +1856,37 @@ class Controller(unittest.TestCase):
         self.finish("snapshot", DirectoryRead("test", 1, None, [], int(NOW.timestamp())))
         self.assertFalse(self.k.trusted)
         self.assertFalse(self.local_card("AA").is_set())
+        self.at += 5
+        self.k.tick()
         self.finish("snapshot", DirectoryRead("test", 3, None, [revoked], int(NOW.timestamp())))
         self.assertTrue(self.k.trusted)
         self.assertNotIn("AA", self.k.directory.by_uid)
+
+    def test_successful_but_lagging_directory_head_backs_off_until_caught_up(self):
+        self.preload()
+        self.k.settings = replace(self.k.settings, dim_after_minutes=60)
+        gap = ("directory_batch", "test", 2, 3, None)
+        self.k.handle(gap)
+        self.k.tick()
+        for delay in (5, 10, 20, 40, 80, 160, 300, 300):
+            self.k.handle(gap)  # Also exercise buffered changes during a read.
+            self.finish("snapshot", DirectoryRead("test", 1, None, [], int(self.k.wall().timestamp())))
+            self.assertFalse(self.k.trusted)
+            self.assertEqual(self.k.next_snapshot, self.at + delay)
+            self.at += delay - 1
+            self.k.handle(gap)
+            self.k.tick()
+            self.assertIsNone(self.k.during_load)
+            self.at += 1
+            self.k.tick()
+            self.assertIn(("snapshot", self.k.epoch), self.k.jobs)
+        self.finish("snapshot", DirectoryRead("test", 3, None, [], int(self.k.wall().timestamp())))
+        self.assertTrue(self.k.trusted)
+        self.assertEqual(self.k.next_snapshot, self.at + 300)
+        self.k.handle(("directory_batch", "test", 4, 5, None))
+        self.k.tick()
+        self.finish("snapshot", DirectoryRead("test", 3, None, [], int(self.k.wall().timestamp())))
+        self.assertEqual(self.k.next_snapshot, self.at + 5)
 
     def test_silent_final_revocation_is_applied_on_the_next_awake_check(self):
         self.preload()

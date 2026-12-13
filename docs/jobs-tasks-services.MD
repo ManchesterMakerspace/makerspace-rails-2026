@@ -76,6 +76,8 @@ Every ten minutes `ReservationAttendanceReceipt.retry_pending!` retries checkout
 
 `ReservationAttendance` serves the station-authenticated preview and confirm requests. Preview reads the fob, current scope, booking fees and resource overlaps. Confirmation revalidates under the member/shop locks, commits the reservation changes and a replay receipt in one MongoDB transaction, then queues the existing Calendar, Slack reminder, canvas and announcement synchronization for released bookings. Replaying the confirmation can finish interrupted synchronization. The Pi refreshes the stripe on collection changes and updates time warnings locally. The Pi uses read-only database credentials and subscribes to ID-only station changes. [Station grants and rotation](../tools/WelcomePi/README.md#reservation-attendance-and-station-permissions)
 
+WelcomePi combines repeated MQTT updates for the same reservation stripe, agenda section or shared feed over 15 seconds. Changes invalidate shared rows immediately. A station grant change disables attendance until verification. Notifications preserve the one-minute minimum after a station failure and the five-second to five-minute exponential retry delay after both a feed and its MongoDB fallback fail. An obsolete response cannot restore invalidated rows.
+
 After WelcomePi presents a complete agenda for a local fob tap on HDMI, it reads the latest unexpired checkout suggestion in the background. An answer belongs to the current card and screen generation. If the entire paragraph fits, the agenda redraws without a tap, displacing no existing content. The local details screen also reads the suggestion alongside the character sheet or above kudos and current checkouts. An unavailable suggestion leaves those views unchanged. Only the separate Ledger recommendations worker generates paragraphs and handles requested Slack DMs. No Rails job or cron entry runs that worker.
 
 When `SNAPSHOT_TOPIC` is configured, the MQTT callback reserves one slot for a camera image. A background worker runs a cancellable HTTP(S) GET with an eight-second deadline and byte cap. It checks the image header against the Pi’s fixed 2,073,600-pixel budget before verification and decoding with Pillow. A decoded image can wait 30 seconds for a physical QR. Its first HDMI presentation starts a separate 30-second overlay and frees the slot. Later public-board presentations enable a full-brightness LAN overlay for the remainder of that window. Expired and superseded PNG encodes are discarded. All image data stays in RAM. [Snapshot operation](../tools/WelcomePi/README.md#camera-snapshots)
@@ -196,17 +198,24 @@ timestamps to month, day, hours and minutes, preserving the supplied time zone. 
 adds the camera's leading name from the MQTT topic when the entire label fits on one line.
 
 An unassigned local NFC tag can open a public information screen. WelcomePi
-reads NDEF URI records in order, or Text records when there are no URIs, and
-selects the first case-insensitive command suffix. `eventbrite` and `rates`
+selects the first NDEF URI ending in a command. If no URI matches, it uses the
+first NFC Forum Text record whose full value matches a command. Both checks
+ignore case. The kiosk writes previews of the first Text record and the first URI
+(if that URI fails to match) to stderr only, limited to 80 UTF-8 bytes each.
+It reports the matched command and, after verification, the screen opened or
+retained. For `wild` the launch message names the randomly selected screen.
+
+`eventbrite` and `rates`
 read the public portal’s HTTPS event and signup feeds. `tasks`, `checkins` and
-`reservations` read the Rails MongoDB collections with the kiosk’s existing
+`reservations` use the shared bounty feed, MongoDB and the station display
+endpoint respectively. MongoDB fallbacks use the kiosk’s existing
 read grants. The check-in screen lists individual visits from the last 24 hours
 with first name, last initial and local date/time. Reservations include
 ongoing bookings and starts within `RESERVATIONS_TIMEFRAME` (default eight hours). The kiosk pages long lists
 every eight seconds and reads the active list every five minutes by default,
 retrying failed reads. Set `WELCOMEPI_INFORMATION_REFRESH_SECONDS` in
 `/etc/welcomepi.env` to change the interval. A relevant MQTT change starts a
-read within 30 seconds. Periodic reads continue when the broker is unavailable.
+read within 30 seconds when awake and outside a retry delay. Periodic reads continue when the broker is unavailable.
 [MQTT subscriptions and grants](../tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
 
 The [Tool Discovery card](../tools/WelcomePi/README.md#tool-discovery) runs inside the kiosk service. A verified unassigned `tool` tag starts a visit. `wild` randomly chooses one of the ten screens on each tap. The `discovery` worker loads a projected catalog and map geometry with the [additional locations grant](../tools/WelcomePi/MQTT.MD#tool-discovery-database-grant). A visit draws without replacement and gives eligible assigned-approver tools triple weight. `blueprint` caches the three packaged floor rasters. `tool_tour` drives the HDMI-only zoom and `tool_card` rotates details at eight-second intervals. The 90-second deadline starts on first full presentation. A failed catalog or map load shows **Tool catalog unavailable** and returns to the board. No job schedule, admin action or database write is involved.
@@ -263,18 +272,42 @@ and Rails reads, including retries and fallbacks. An overdue first tap uses one
 live snapshot lookup to verify the UID and owner or confirm an unregistered card.
 
 `WelcomepiDirectory` serves synchronous, no-store reads to authenticated stations.
+The kiosk sends a browser-compatible `WelcomePi/1.0` user agent and any configured
+`WELCOMEPI_RAILS_HTTP_HEADERS` on every Rails request. The service and commissioning
+check report the directory endpoint and HTTP status. Each directory 4xx pauses
+directory reads and card lookups for ten minutes using the running process’s
+monotonic clock. Taps and MQTT reconnects preserve that deadline. The first tap
+after expiry can trigger the retry in standby. A 410 requires a fresh snapshot
+on retry. Other failures use exponential backoff from five seconds to five minutes.
+The same backoff applies if the verified head trails a revision already announced
+on MQTT or the buffer of pending directory changes overflows. The cache stays
+untrusted until repair. Reconnects preserve the outcome of a running request
+for retry scheduling and discard superseded rows. Catching up resets the delay.
+[Kiosk setup](../tools/WelcomePi/setup-pi0.MD#6-check-the-hardware-and-start-the-generic-board)
 Operators run `python directory_sync.py indexes` to create the five collections and their indexes.
 Provision the reader, tracker and publisher roles using Atlas custom database roles on M0 or
 `python directory_sync.py roles` on self-managed MongoDB.
 The independent ChangeStream2MQTT tracker commits the source marker, resume token,
-revision and changes before its optional publisher sends to MQTT. A head older
+revision and changes before its optional publisher sends to MQTT. While connected,
+the publisher checks an empty outbox after 0.5, 1, 2, 4 and then 8 seconds. It drains
+queued batches without waiting between acknowledgements. A head older
 than 60 seconds yields HTTP 503. A missing revision or replaced generation yields
 410. Both workers can restart independently of legacy forwarding. See the
 [rollout and rollback procedure](../tools/WelcomePi/MQTT.MD#directory-rollout).
 
 Reader discovery probes the enabled I²C adapter for PN532
 firmware, then tries UART. If neither responds it logs a warning and retries
-while the display handles door check-ins. Syslog records reader selection,
+while the display handles door check-ins. The reader targets 160 ms between
+UID polls, including transport time. Authorized NDEF reads can start immediately.
+When today’s date is visible, the local tap redraws its text in blue on HDMI.
+A rejected member lookup, failed verification, directory hold or unrecognized
+NDEF result turns it red. The reader reports a blank tag or removal so an
+unassigned card cannot stay pending after it leaves the field. A newer tap
+supersedes late results. The next full paint restores the palette. Lamp-only
+updates and the LAN board remain independent of this feedback.
+Failed MQTT client startup attempts back off from five seconds to five minutes.
+Once started, Paho handles reconnects with a 1–30 second delay.
+Syslog records reader selection,
 frame submission latency and each scan's verified member name and source.
 Each MQTT check-in emits a DEBUG receipt before parsing. Acted-on welcomes and
 verified scans log at INFO. Skipped welcomes log their reason at WARNING, and

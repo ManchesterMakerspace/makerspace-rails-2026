@@ -20,7 +20,7 @@ from pymongo.errors import NetworkTimeout, OperationFailure, ServerSelectionTime
 from pymongo.monitoring import CommandFailedEvent
 
 from welcomepi.config import Settings
-from welcomepi.inputs import start_mqtt, subscriptions
+from welcomepi.inputs import listen_mqtt, start_mqtt, subscriptions
 from welcomepi.ledger import Avatar, fetch_avatar
 from welcomepi.logs import HDMI_CABLE_LOG, MongoFailures, driver_detail, kiosk_logging
 from welcomepi.occupancy import Artwork, DEFAULT_SVG, Occupancy
@@ -49,6 +49,15 @@ class LocationSettings(unittest.TestCase):
 
 
 class SyslogTests(unittest.TestCase):
+    def test_rails_header_values_are_redacted_from_logs(self):
+        config = settings(WELCOMEPI_RAILS_HTTP_HEADERS="X-Access-Secret:client-secret,X-Id:client-id")
+        output = StringIO()
+        with patch("welcomepi.logs.LOCAL_SYSLOG", Mock(is_socket=lambda: False)), redirect_stderr(output), \
+                kiosk_logging(config):
+            logging.getLogger("welcomepi").warning("client-secret and client-id")
+        self.assertIn("[redacted] and [redacted]", output.getvalue())
+        self.assertNotIn("client-secret", output.getvalue())
+
     def test_false_insecure_values_reach_each_log_destination_once_at_startup(self):
         for destination in ("local syslog", "remote syslog", "stderr"):
             remote = {"WELCOMEPI_SYSLOG_HOST": "192.0.2.1", "WELCOMEPI_SYSLOG_PORT": "514"}
@@ -423,6 +432,21 @@ class MqttErrors(unittest.TestCase):
         self.emit.assert_not_called()
         self.client.on_subscribe(self.client, None, 8, [2] * len(self.topics))
         self.emit.assert_called_once_with("subscribed")
+
+    def test_mqtt_startup_backs_off_until_success_and_waits_are_interruptible(self):
+        stop = Mock()
+        stop.is_set.return_value = False
+        delays = [5, 10, 20, 40, 80, 160, 300, 300]
+        with patch("welcomepi.inputs.start_mqtt", side_effect=[OSError()] * len(delays) + [self.client]):
+            listen_mqtt(settings(), self.emit, stop)
+        self.assertEqual(stop.wait.call_args_list, [call(delay) for delay in delays] + [call()])
+        self.client.disconnect.assert_called_once()
+        self.client.loop_stop.assert_called_once()
+        stop = Event()
+        with patch("welcomepi.inputs.start_mqtt", side_effect=RuntimeError()) as start, \
+                patch.object(stop, "wait", side_effect=lambda delay: stop.set()):
+            listen_mqtt(settings(), self.emit, stop)
+        start.assert_called_once()
 
     def test_failed_submit_and_startup_report_driver_detail(self):
         self.client.subscribe.return_value = mqtt.MQTT_ERR_NO_CONN, None

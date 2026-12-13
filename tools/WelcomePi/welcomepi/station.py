@@ -9,20 +9,20 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, build_opener
+from urllib.request import build_opener
 
 from . import polling
 from .config import DEFAULT_RAILS_URI
-from .portal import MAX_RESPONSE, NoRedirect
+from .portal import MAX_RESPONSE, NoRedirect, rails_request
 
 LOG = logging.getLogger(__name__)
 EMPTY = {"shops": [], "tools": {}}
 
 
-def request(token, url, data=None):
-    req = Request(url, data=None if data is None else json.dumps(data).encode(),
-                  headers={"Accept": "application/json", "Content-Type": "application/json",
-                           "Cache-Control": "no-store", "Authorization": "Bearer " + token})
+def request(token, url, data=None, *, custom_headers=()):
+    req = rails_request(url, custom_headers, data=None if data is None else json.dumps(data).encode(),
+                        headers={"Accept": "application/json", "Content-Type": "application/json",
+                                 "Cache-Control": "no-store", "Authorization": "Bearer " + token})
     polling.check()
     with build_opener(NoRedirect()).open(req, timeout=5) as response:
         raw = response.read(MAX_RESPONSE + 1)
@@ -65,8 +65,9 @@ class Snapshot:
 
 
 class StationConnection:
-    def __init__(self, token, directory=None, *, rails_uri=DEFAULT_RAILS_URI):
+    def __init__(self, token, directory=None, *, rails_uri=DEFAULT_RAILS_URI, custom_headers=()):
         self.rails_uri = rails_uri
+        self.custom_headers = custom_headers
         self.token = token
         self.online = False
         self.metadata = None
@@ -83,7 +84,8 @@ class StationConnection:
 
     def fetch(self, hours):
         try:
-            data = request(self.token, self.rails_uri + "/api/welcomepi/station?" + urlencode({"hours": hours}))
+            data = request(self.token, self.rails_uri + "/api/welcomepi/station?" + urlencode({"hours": hours}),
+                           custom_headers=self.custom_headers)
         except HTTPError as error:
             if error.code in (401, 403):
                 return Snapshot("", 0, EMPTY, [])
@@ -107,4 +109,5 @@ class StationConnection:
         body = {"hours": hours}
         if member:
             body["cardUid"] = member.uid
-        return decode_rows(request(self.token, self.rails_uri + "/api/welcomepi/reservations/display", body))
+        return decode_rows(request(self.token, self.rails_uri + "/api/welcomepi/reservations/display", body,
+                                   custom_headers=self.custom_headers))

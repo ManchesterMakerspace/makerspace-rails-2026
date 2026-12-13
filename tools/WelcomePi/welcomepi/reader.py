@@ -7,10 +7,13 @@ import re
 from threading import Event
 import time
 
+from .logs import NDEF_LOG
 from .state import INFORMATION_TITLES
 
 
 LOG = logging.getLogger(__name__)
+UID_POLL_SECONDS = 0.160
+NDEF_COMMANDS = (*INFORMATION_TITLES, "wild")
 
 
 class I2cTransport:
@@ -60,27 +63,46 @@ class I2cTransport:
             time.sleep(0.005)
 
 
+def ndef_preview(value):
+    """Limit the decoded content by UTF-8 bytes, even for a UTF-16 Text record."""
+    return value[:80].encode("utf-8")[:80].decode("utf-8", errors="backslashreplace")
+
+
 def ndef_command(octets):
-    """Choose the first matching URI, or the first matching text on a text-only tag."""
+    """Prefer a matching URI suffix, then an exact Text command in record order."""
     import ndef
 
-    uris, texts = [], []
+    uri_match = text_match = None
+    saw_uri = saw_text = False
     types = {"urn:nfc:wkt:U": ndef.UriRecord, "urn:nfc:wkt:T": ndef.TextRecord}
     for record in ndef.message_decoder(octets, known_types=types):
+        if isinstance(record, ndef.TextRecord):
+            if not saw_text:
+                NDEF_LOG.info("NDEF TEXT record found, first 80 bytes %r", ndef_preview(record.text))
+                saw_text = True
+            if text_match is None:
+                folded = record.text.casefold()
+                if folded in NDEF_COMMANDS:
+                    text_match = folded
+            continue
         if isinstance(record, ndef.UriRecord):
-            uris.append(record.iri)
-        elif isinstance(record, ndef.TextRecord):
-            texts.append(record.text)
+            uri = record.iri
         elif (not record.type.startswith(("urn:nfc:wkt:", "urn:nfc:ext:"))
               and re.match(r"^[A-Za-z][A-Za-z0-9+.\-]*:", record.type)):
             # In an absolute-URI (TNF 3) record the URI is the type field.
-            uris.append(record.type)
-    for value in uris or texts:
-        folded = value.casefold()
-        for command in (*INFORMATION_TITLES, "wild"):
-            if folded.endswith(command):
-                return command
-    return None
+            uri = record.type
+        else:
+            continue
+        if uri_match is None:
+            folded = uri.casefold()
+            uri_match = next((name for name in NDEF_COMMANDS if folded.endswith(name)), None)
+            if not saw_uri and uri_match is None:
+                NDEF_LOG.info("NDEF URI/URL record found, no match for first URI, first 80 bytes %r", ndef_preview(uri))
+            saw_uri = True
+    command = uri_match or text_match
+    if command:
+        NDEF_LOG.info("NDEF %s matched command %r", "URI/URL" if uri_match else "TEXT", command)
+    return command
 
 
 def target_uid(target):
@@ -246,22 +268,24 @@ def read_nfc(settings, emit, stop):
                     emit("reader_connected", True)
                     request = None
                     while not stop.is_set():
+                        next_poll = time.monotonic() + UID_POLL_SECONDS
                         raw = reader.read_uid()
                         at = time.monotonic()
                         uid = raw.hex().upper() if raw else None
                         if presence.observe(uid, at):
                             request = Event()
                             emit("local_card", uid, at, reader.source, request)
+                        if presence.held is None and request is not None:
+                            emit("card_removed", request)
+                            request = None
                         if uid and request is not None:
-                            if request.wait(0.08):
+                            # Read authorized NDEF immediately, within the same polling period.
+                            if request.wait(max(0, next_poll - time.monotonic())):
                                 command = reader.read_command(raw)
-                                if command:
-                                    emit("card_command", uid, request, command)
+                                # A blank or unreadable tag is a completed, rejected tap.
+                                emit("card_command", uid, request, command)
                                 request = None
-                        else:
-                            if presence.held is None:
-                                request = None
-                            stop.wait(0.08)
+                        stop.wait(max(0, next_poll - time.monotonic()))
             except (OSError, Error, Chipset.Error) as error:
                 LOG.warning("%s disconnected (%s). Probing again.", reader.source, error)
                 previous = None

@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 import qrcode
 
 from .occupancy import raster
-from .portal import NoRedirect
+from .portal import NoRedirect, rails_request
 
 
 LOG = logging.getLogger(__name__)
@@ -36,28 +36,28 @@ class PublicPhoto(HTMLParser):
             self.path = attrs.get("src")
 
 
-def illustration(base, key):
+def illustration(base, key, custom_headers=()):
     # Rails owns the date-seeded gallery selection and private file references.
     prefix = "/api/tool/" + key + "/public"
     try:
         page = PublicPhoto()
-        page.feed(fetch(base + prefix + ".html").decode("utf-8"))
+        page.feed(fetch(rails_request(base + prefix + ".html", custom_headers)).decode("utf-8"))
         if page.path and re.fullmatch(re.escape(prefix) + "/photo/[0-9a-f-]{36}", page.path):
-            raw = fetch(base + page.path, 10 * 1024 * 1024)
+            raw = fetch(rails_request(base + page.path, custom_headers), 10 * 1024 * 1024)
             with Image.open(BytesIO(raw), formats=("JPEG",)) as photo:
                 if max(photo.size) <= 1920:
                     photo.thumbnail((800, 800))
                     return ImageOps.autocontrast(photo.convert("RGB")), False
     except Exception as error:
         LOG.warning("Public tool illustration unavailable (%s)", type(error).__name__)
-    return public_code(base, key)
+    return public_code(base, key, custom_headers)
 
 
-def public_code(base, key):
+def public_code(base, key, custom_headers=()):
     prefix = "/api/tool/" + key + "/public"
     try:
         # Rails allocates the canonical shortcode. Do not guess its domain or slug.
-        svg = ElementTree.fromstring(fetch(base + prefix + ".svg"))
+        svg = ElementTree.fromstring(fetch(rails_request(base + prefix + ".svg", custom_headers)))
         code = raster(svg, 640, 640)
         return code.convert("RGB"), True
     except Exception as error:
