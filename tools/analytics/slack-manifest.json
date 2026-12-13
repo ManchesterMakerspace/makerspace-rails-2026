@@ -1,0 +1,24 @@
+{
+  "_metadata": { "major_version": 2, "minor_version": 1 },
+  "display_information": {
+    "name": "Makerspace Analytics",
+    "description": "Private member metrics and financial reporting for Board members and Admins."
+  },
+  "features": {
+    "bot_user": { "display_name": "Makerspace Analytics", "always_online": false },
+    "slash_commands": [
+      {
+        "command": "/analytics",
+        "description": "Open the private analytics menu",
+        "should_escape": false
+      }
+    ]
+  },
+  "oauth_config": {
+    "scopes": { "bot": ["commands", "chat:write", "files:write", "im:write"] }
+  },
+  "settings": {
+    "interactivity": { "is_enabled": true },
+    "socket_mode_enabled": true
+  }
+}

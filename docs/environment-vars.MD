@@ -2,6 +2,10 @@
 
 <!-- markdownlint-disable MD013 -->
 
+The separate Docker analytics service maintains its [environment inventory](../tools/analytics/README.md#environment-inventory)
+and [Slack settings](../tools/analytics/SLACK.md) under tools. Only those containers receive
+the analytics database credentials and Slack settings. Rails has no new configuration.
+
 This inventory is derived from executable environment access in `app/`,
 `config/`, `lib/`, `bin/`, `Rakefile`, and the top-level container/process
 files. It describes behavior, not merely the entries in `sample.env`.

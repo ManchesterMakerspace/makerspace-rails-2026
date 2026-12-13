@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Manchester Makerspace · {{ title }}</title>
+<style>
+@page {
+  size: letter; margin: .52in .56in .64in;
+  @bottom-left {content:"MANCHESTER MAKERSPACE   /   CONFIDENTIAL"; color:#526974; font: bold 7pt sans-serif; letter-spacing:.07em}
+  @bottom-right {content:counter(page) "  /  " counter(pages); color:#526974; font: 8pt sans-serif}
+}
+* {box-sizing:border-box}
+body {margin:0; font:10pt/1.4 "DejaVu Sans", sans-serif; font-variant-numeric:tabular-nums; color:#173244}
+section {break-before:page}
+section:first-child {break-before:auto}
+header {border-top:4pt solid #0a796f; padding-top:8pt; margin-bottom:15pt}
+.brand, .label, th {font-weight:bold; text-transform:uppercase; letter-spacing:.075em; font-size:7.6pt}
+.brand {color:#09695f}
+.brand span {float:right; color:#86501d}
+h1, h2, h3, p {margin:0}
+h1,h2 {font-size:23pt; letter-spacing:-.045em; line-height:1.25; margin:10pt 0 3pt}
+h3 {font-size:12pt; margin:15pt 0 4pt; letter-spacing:-.015em; break-after:avoid}
+.note, small, .muted {font-size:8.4pt; color:#49606c}
+.note {margin:5pt 0; line-height:1.5}
+.warning {color:#864800; border-left:2pt solid #e29739; background:#fffaee; padding:6pt 9pt; margin-top:7pt}
+.label {color:#476372}
+table {width:100%; border-collapse:collapse; font-size:9pt; text-align:left}
+tr {break-inside:avoid}
+th, td {border-bottom:.65pt solid #cfdbdc; padding:5pt 4pt; overflow-wrap:anywhere}
+th {color:#355863; background:#edf4f4}
+td:first-child {font-weight:bold}
+td:not(:first-child), th:not(:first-child) {text-align:right}
+td small {display:block; font-weight:normal; font-size:7.4pt}
+.dashboard {table-layout:fixed; margin:8pt 0 0; background:#f1f6f5}
+.dashboard td {padding:9pt; border:2pt solid white; text-align:left}
+.dashboard strong {display:block; font-size:19pt; letter-spacing:-.035em; color:#00675f}
+.dashboard .attention strong {color:#954e0b}
+.unavailable {padding:9pt; margin:8pt 0; background:#f2f5f7; font-size:9pt}
+.total {font-weight:bold; color:#005e54}
+.stamp {border-top:1pt solid #cfdbdc; margin-top:13pt; padding-top:6pt; font-size:7.6pt; color:#49606c}
+@media print {
+  .finance {line-height:1.22}
+  .finance th,.finance td {padding:2.6pt 3pt}
+  .finance td {font-size:8.6pt}
+  .finance h3 {margin:10pt 0 4pt}
+  .finance .note {line-height:1.35; font-size:8pt}
+  .finance header, .finance .stamp {margin:0 0 6pt}
+  .finance .stamp {margin-top:9pt}
+}
+@media screen {
+  body {background:#e8edef; padding:20px}
+  section {max-width:850px; background:white; padding:5%; margin:0 auto 20px; box-shadow:0 1pt 6pt #15304419}
+  .scroll {overflow-x:auto}
+}
+@media screen and (max-width:600px) {
+  body {padding:0}
+  section {padding:14px}
+  .scroll table {min-width:540px}
+  .dashboard td {padding:4pt}
+  .label {font-size:7pt}
+  h1,h2 {font-size:18pt}
+  .brand span {float:none; display:block; margin-top:3pt}
+}
+</style>
+</head>
+<body>
+{% macro masthead() %}
+<header>
+  <div class="brand"><span>{% if sandbox %}Sandbox · {% endif %}Confidential</span>Manchester Makerspace</div>
+  {{ caller() }}
+  <p>{{ title }} <small> · Eastern time</small></p>
+</header>
+{% endmacro %}
+<section>
+{% call masthead() %}<h1>Membership &amp; participation</h1>{% endcall %}
+<h3>Portal snapshot</h3>
+{% if member %}
+<p class="note">Captured {{ member.capturedAt|stamp }}. New and lost use the portal’s rolling one-month window.</p>
+{% if not fresh %}<p class="note warning">The last available snapshot predates the closing day.</p>{% endif %}
+<table class="dashboard" aria-label="Analytics summary">
+  <tr>
+  {% for key, label in [('totalMembers','Active Members'),('newMembers','New This Month'),('lostMembers','Lost This Month'),
+                        ('subscribedMembers','Subscribed'),('pastDueInvoices','Past Due'),('refundsPending','Refunds Pending')] %}
+    {% if loop.index == 4 %}</tr><tr>{% endif %}
+    <td{% if loop.index > 4 and member[key] %} class="attention"{% endif %}><div class="label">{{ label }}</div><strong>{{ member[key] }}</strong></td>
+  {% endfor %}
+  </tr>
+</table>
+<p class="note">
+  {% if member.totalMembers %}{{ "%.1f"|format(100 * member.subscribedMembers / member.totalMembers) }}% of active members have a subscription. {% endif %}
+  {% if member.renewalsDue == 1 %}1 membership needs{% else %}{{ member.renewalsDue }} memberships need{% endif %} renewal within 14 days.
+</p>
+{% else %}
+<p class="unavailable">No membership snapshot was recorded by the end of this period.</p>
+{% endif %}
+
+<h3>During the selected period</h3>
+<table aria-label="Participation">
+  <thead><tr><th>Starts</th><th>Expirations</th><th>Active change</th><th>Visitors</th><th>Tasks done</th><th>Credits</th></tr></thead>
+  <tbody><tr>
+    <td>{{ activity.joins }}</td><td>{{ activity.expirations }}</td>
+    <td>{{ "%+d"|format(movement) if movement is not none else "—" }}</td>
+    <td>{{ activity.visitors }}</td><td>{{ activity.tasks }}</td><td>{{ activity.credits }}</td>
+  </tr></tbody>
+</table>
+<p class="note">Starts and expirations reflect dates on current records. Active change compares recorded opening and closing counts. Visitors count distinct members with door check-ins. Credits count approved volunteer records.</p>
+{% if member %}
+<h3>Outstanding invoices</h3>
+<table aria-label="Past due aging">
+  <thead><tr><th>Time past due</th><th>Invoices</th><th>Invoice value</th></tr></thead>
+  <tbody>
+  {% for key, label in [('under30','Under 30 days'),('30to59','30–59 days'),('60plus','60 days or longer')] %}
+    <tr><td>{{ label }}</td><td>{{ member.aging[key].count }}</td><td>{{ member.aging[key].amount|money }}</td></tr>
+  {% endfor %}
+  <tr class="total"><td>Past due</td><td>{{ member.pastDueInvoices }}</td><td>{{ member.pastDueAmount|money }}</td></tr>
+  </tbody>
+</table>
+<p class="note">Invoices with pending refund requests total {{ member.refundRequestedInvoiceAmount|money }}. Final refunds may differ.</p>
+{% endif %}
+<p class="stamp">Generated {{ created|stamp }} · A dash means a value was unavailable or did not apply.</p>
+</section>
+
+<section class="finance">
+{% call masthead() %}<h2>Financial activity</h2>{% endcall %}
+<p class="note">Prior period · {{ prior }}. Each line uses its own currency. Balances use the latest observation available at close.</p>
+{% if finance.rows %}
+<h3>Account balances</h3>
+<div class="scroll">
+<table aria-label="Balances and coverage">
+  <thead><tr><th>Account</th><th>Balance</th><th>Observed</th><th>Transaction coverage</th></tr></thead>
+  <tbody>
+  {% for r in finance.rows %}
+    <tr><td>{{ r.name }}<small>{{ labels[r.source] }} · {{ r.currency }}</small></td>
+      <td>{{ r.balance|money(r.currency) }}{% if r.basis %}<small>{{ r.basis|capitalize }}</small>{% endif %}</td>
+      <td>{{ r.observed|stamp if r.balance is not none else "—" }}</td>
+      <td>{{ r.coverage }}{% for first,last in r.intervals %}<small>{{ first }} – {{ last }}</small>{% endfor %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h3>Operating cash flow</h3>
+<div class="scroll">
+<table aria-label="Operating activity">
+  <thead><tr><th>Account</th><th>Income</th><th>Outgo</th><th>Net</th><th>Prior net</th><th>Fees included</th></tr></thead>
+  <tbody>
+  {% for r in finance.rows if r.source in cash %}
+    <tr><td>{{ r.name }}</td>
+      <td>{{ r.income|money(r.currency) if r.known else "—" }}</td>
+      <td>{{ r.outgo|money(r.currency) if r.known else "—" }}</td>
+      <td class="total">{{ (r.income-r.outgo)|money(r.currency) if r.known else "—" }}</td>
+      <td>{{ r.prior|money(r.currency) }}</td>
+      <td>{{ r.fees|money(r.currency) if r.feesKnown else "—" }}</td>
+    </tr>
+  {% else %}<tr><td colspan="6">No linked checking or PayPal accounts.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="note">Posted cash activity excludes internal transfers and flagged entries. Outgo is shown as a positive amount.</p>
+
+<h3>Sales before fees</h3>
+<div class="scroll">
+<table aria-label="Processor sales">
+  <thead><tr><th>Account</th><th>Gross</th><th>Refunds</th><th>Fees, signed</th><th>Prior gross</th></tr></thead>
+  <tbody>
+  {% for r in finance.rows if r.source in processors %}
+    <tr><td>{{ r.name }}</td><td class="total">{{ r.gross|money(r.currency) if r.known else "—" }}</td>
+      <td>{{ r.refunds|money(r.currency) if r.known and not r.undatedRefund else "—" }}</td>
+      <td>{{ r.fees|money(r.currency) if r.feesKnown else "—" }}</td><td>{{ r.prior|money(r.currency) }}</td>
+    </tr>
+  {% else %}<tr><td colspan="5">No linked sales processors.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="note">Braintree uses settlement dates. Eventbrite uses original order dates, including later refunded sales. Processor payouts can appear in bank deposits. Adding sales to cash flow would double-count them.</p>
+
+{% if finance.disbursements %}
+<h3>Braintree disbursements</h3>
+<p class="note">These are reported disbursements on imported payments, grouped by payout date. Held funds and incomplete records are omitted. Check deposits against the bank statement.</p>
+<table aria-label="Reported Braintree disbursements">
+  <thead><tr><th>Account</th><th>Disbursement date</th><th>Currency</th><th>Signed amount</th></tr></thead>
+  <tbody>
+  {% for r in finance.disbursements %}
+    <tr><td>{{ r.name }}</td><td>{{ r.day }}</td><td>{{ r.currency }}</td><td>{{ r.amount|money(r.currency) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h3>Reconciliation</h3>
+<div class="scroll">
+<table aria-label="Reconciliation">
+  <thead><tr><th>Account</th><th>Entries</th><th>Matched</th><th>Transfers</th><th>Other exclusions</th><th>Last sync</th></tr></thead>
+  <tbody>
+  {% for r in finance.rows %}
+    <tr><td>{{ r.name }} · {{ r.currency }}</td>
+      {% for key in ('count','matched','transfers','excluded') %}<td>{{ r[key] if r.known else "—" }}</td>{% endfor %}
+      <td>{{ r.synced|stamp }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% if finance.warnings %}<div class="warning">
+{% for warning in finance.warnings %}<p class="note">{{ warning }}</p>{% endfor %}
+</div>{% endif %}
+<p class="stamp">Generated {{ created|stamp }} · Partial coverage shows only known activity. A dash means unavailable or inapplicable.</p>
+</section>
+</body>
+</html>

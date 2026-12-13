@@ -1,0 +1,68 @@
+name: makerspace-analytics
+x-app: &app
+  build: .
+  image: makerspace-analytics:local
+  init: true
+  restart: unless-stopped
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  tmpfs:
+    - /tmp:mode=1777
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+x-shared: &shared
+  SLACK_TEAM_ID: ${SLACK_TEAM_ID:-}
+  SLACK_ENABLED: ${SLACK_ENABLED:-false}
+  SYSLOG_ADDRESS: ${SYSLOG_ADDRESS:-host.docker.internal:514}
+  XDG_CACHE_HOME: /tmp/cache
+
+services:
+  backend:
+    <<: *app
+    command: [analytics, backend]
+    environment:
+      <<: *shared
+      ANALYTICS_ENV: ${ANALYTICS_ENV:-sandbox}
+      ANALYTICS_MONGODB_URI_FILE: /run/secrets/analytics_uri
+      MEMBERSHIP_MONGODB_URI_FILE: /run/secrets/membership_uri
+      ANALYTICS_MASTER_KEY_FILE: /run/secrets/master_key
+      PLAID_REALTIME_BALANCE: ${PLAID_REALTIME_BALANCE:-false}
+      SLACK_BOT_TOKEN_FILE: /run/secrets/slack_bot
+      SLACK_CHANNEL_ID: ${SLACK_CHANNEL_ID:-}
+      SLACK_ERROR_CHANNEL_ID: ${SLACK_ERROR_CHANNEL_ID:-}
+    secrets: [analytics_uri, membership_uri, master_key, slack_bot]
+    volumes:
+      - reports:/data
+      - ipc:/run/analytics
+
+  slack-listener:
+    <<: *app
+    command: [analytics, listener]
+    depends_on: [backend]
+    environment:
+      <<: *shared
+      ANALYTICS_READONLY_URI_FILE: /run/secrets/directory_uri
+      SLACK_APP_TOKEN_FILE: /run/secrets/slack_app
+    secrets: [directory_uri, slack_app]
+    volumes:
+      - ipc:/run/analytics:ro
+
+volumes:
+  reports: {}
+  ipc: {}
+
+secrets:
+  analytics_uri:
+    file: ${ANALYTICS_SECRETS_DIR:?Set ANALYTICS_SECRETS_DIR outside the checkout}/analytics_uri
+  membership_uri:
+    file: ${ANALYTICS_SECRETS_DIR}/membership_uri
+  directory_uri:
+    file: ${ANALYTICS_SECRETS_DIR}/directory_uri
+  master_key:
+    file: ${ANALYTICS_SECRETS_DIR}/master_key
+  slack_app:
+    file: ${ANALYTICS_SECRETS_DIR}/slack_app
+  slack_bot:
+    file: ${ANALYTICS_SECRETS_DIR}/slack_bot
