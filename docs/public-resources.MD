@@ -64,6 +64,8 @@ document that follows the structure below.
 
 | Route pattern | HTTP method | Intended audience/device | Authentication or token behavior | Supported formats | Required parameters | Optional parameters | Owning controller | Feature document |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/tour` | `GET` | Visitors and signed-in members | Optional member session, pending TOTP returns 401 | JSON | None | None | `TourController#index` | [Virtual makerspace tour](public-catalog.md#virtual-makerspace-tour) |
+| `/api/tour/tools/:id` | `GET` | Visitors and signed-in members | Optional member session, pending TOTP returns 401. No board token accepted | JSON | `id` (path, tool MongoDB ID) | None | `TourController#tool` | [Tool details and bounty links](public-catalog.md#virtual-makerspace-tour) |
 | `/api/public/shop_colors` | `GET` | WelcomePi and public catalog consumers | No member session or token | JSON | None | None | `PublicCatalogController#shop_colors` | [Shop colors](public-catalog.md#shop-colors) |
 | `/api/config` | `GET` | Portal browser/PWA/native clients before login | No member session | JSON | None | None | `ClientConfigController#index` | [Runtime configuration](#public-runtime-configuration), [environment variables](environment-vars.MD) |
 | `/api/members/sign_in` | `POST` | Portal browser/PWA/native clients | Password authentication or existing session/remember cookie; CSRF protected; TOTP may be required | JSON | `member.email`, `member.password` for credential login; empty body for restoration | `member.rememberMe` (default false, phones only) | `SessionsController#create` | [Authentication](authentication.md) |
@@ -137,6 +139,14 @@ and arrival times normally visible on the public board. See the
 [WelcomePi operator guide](../tools/WelcomePi/README.md#view-the-board-and-daemon-statistics-on-the-lan).
 
 ### Rails and the Member Portal
+
+The portal serves the public **Virtual makerspace tour** at `/tour` through
+the React app shell. Both tour APIs return `private, no-store` on success.
+Guest tool details contain available bounty titles even when the volunteer
+board requires a token. Only unlocked boards receive guest links. Signed-in
+viewers get direct links to tasks they can claim. The tour does not grant
+access to ticket details, board tokens or management endpoints. See the
+[executable tour contracts](../spec/api/tour_spec.rb).
 
 Checkout Required sheet generation uses authenticated POST endpoints at
 `/api/shops/:id/checkout_required_sheet` and

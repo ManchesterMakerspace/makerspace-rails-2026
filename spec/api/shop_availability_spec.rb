@@ -26,10 +26,15 @@ RSpec.describe 'Shop availability', type: :request do
       response '200', 'Workshops with availability and member capabilities' do
         schema type: :object, properties: {
           canAddShop: { type: :boolean }, workshops: { type: :array, items: {
-            type: :object, required: %w[id outOfService outOfServiceNote reservationsAvailable tools], properties: {
+            type: :object, required: %w[id outOfService outOfServiceNote reservationsAvailable tools volunteerTasks], properties: {
               id: { type: :string }, outOfService: { type: :boolean },
               canGenerateCheckoutRequiredSheet: { type: :boolean },
               outOfServiceNote: { type: :string, nullable: true }, reservationsAvailable: { type: :boolean },
+              volunteerTasks: { type: :array, items: { type: :object, required: %w[id affectedToolIds affectedToolNames prerequisiteToolNames], properties: {
+                id: { type: :string }, affectedToolIds: { type: :array, items: { type: :string } },
+                affectedToolNames: { type: :array, items: { type: :string } },
+                prerequisiteToolNames: { type: :array, items: { type: :string } }
+              } } },
               tools: { type: :array, items: { type: :object, required: %w[id name outOfService], properties: {
                 id: { type: :string }, name: { type: :string }, outOfService: { type: :boolean },
                 canGenerateCheckoutRequiredSheet: { type: :boolean },
@@ -43,11 +48,18 @@ RSpec.describe 'Shop availability', type: :request do
         let!(:unavailable_tool) { create(:tool, shop: shop, out_of_service: true) }
         let!(:location) { create(:location, shop: shop, name: 'Top Shelf') }
         let!(:placed_tool) { create(:tool, shop: shop, location_id: location.id) }
+        let!(:bounty) do
+          VolunteerTask.create!(title: 'Inspect machine', description: 'Report wear', shop_id: shop.id,
+            affected_tool_ids: [unavailable_tool.id], prerequisite_tool_ids: [placed_tool.id.to_s])
+        end
         before { shop.update!(out_of_service: true, out_of_service_note: 'Leak') }
         run_test! do |response|
           data = response.parsed_body['workshops'].find { |item| item['id'] == shop.id.to_s }
           expect(data['tools']).to include(hash_including('id' => unavailable_tool.id.to_s, 'outOfService' => true))
           expect(data['tools']).to include(hash_including('id' => placed_tool.id.to_s, 'locationName' => 'Top Shelf'))
+          expect(data['volunteerTasks']).to include(hash_including('id' => bounty.id.to_s,
+            'affectedToolIds' => [unavailable_tool.id.to_s], 'affectedToolNames' => [unavailable_tool.name],
+            'prerequisiteToolNames' => [placed_tool.name]))
           expect(data).to include('outOfService' => true, 'outOfServiceNote' => 'Leak', 'reservationsAvailable' => false)
           expect(data['canGenerateCheckoutRequiredSheet']).to be(true)
           expect(data['tools']).to all(include('canGenerateCheckoutRequiredSheet' => true))

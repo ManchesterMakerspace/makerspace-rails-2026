@@ -51,6 +51,8 @@ Rails.application.routes.draw do
   get '/eventbrite/events', to: 'public_eventbrite_events#index'
 
   scope :api, defaults: { format: :json } do
+    get '/tour', to: 'tour#index'
+    get '/tour/tools/:id', to: 'tour#tool'
     get "/shortcodes/:code", to: "shortcode_resolutions#show"
     post "/shortcodes", to: "shortcodes#create"
     devise_for :members, skip: [:registrations], controllers: { sessions: "sessions" }

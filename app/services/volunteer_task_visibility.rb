@@ -7,12 +7,22 @@ class VolunteerTaskVisibility
   end
 
   def shop
+    return @shop if defined?(@shop)
+
     candidate = @task.shop
-    candidate if @policy.catalog_shop_visible?(candidate)
+    @shop = candidate if @policy.catalog_shop_visible?(candidate)
   end
 
   def prerequisite_tools
     @prerequisite_tools ||= @task.prerequisite_tools.select { |tool| @policy.catalog_tool_visible?(tool, tool.shop) }
+  end
+
+  def affected_tools
+    @affected_tools ||= if @task.affected_tool_ids.present? && shop
+      @task.affected_tools.order_by(name: :asc).to_a
+    else
+      []
+    end
   end
 
   def creator_id

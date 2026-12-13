@@ -3544,6 +3544,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "affected_tool_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Non-hidden tools in the selected shop that this bounty affects. Independent of prerequisites. Pass [] to clear on edit."
           }
         }
       },
@@ -4965,6 +4972,9 @@
                 "shopId": {
                   "type": "string"
                 },
+                "disabled": {
+                  "type": "boolean"
+                },
                 "outOfService": {
                   "type": "boolean"
                 }
@@ -4973,6 +4983,7 @@
                 "id",
                 "name",
                 "shopId",
+                "disabled",
                 "outOfService"
               ]
             }
@@ -5158,6 +5169,19 @@
               "type": "string"
             }
           },
+          "affectedToolIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Visible affected tools still in this shop. These associations do not require checkouts."
+          },
+          "affectedToolNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "claimedById": {
             "type": "string",
             "nullable": true
@@ -5234,7 +5258,8 @@
             "type": "object",
             "properties": {
               "canClaim": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Eligible to claim this one-time or multi-use parent now, including weekday, cooldown, prior reusable claim and linked ticket restrictions."
               },
               "canSubmitCompletion": {
                 "type": "boolean"
@@ -5253,6 +5278,8 @@
           "status",
           "creditValue",
           "ticketId",
+          "affectedToolIds",
+          "affectedToolNames",
           "capabilities"
         ]
       },
@@ -5299,6 +5326,19 @@
             "description": "Only catalog-visible prerequisite IDs and matching names are returned; all stored prerequisites still gate claims."
           },
           "prerequisiteToolNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "affectedToolIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Visible affected tools still in this shop. These associations do not require checkouts."
+          },
+          "affectedToolNames": {
             "type": "array",
             "items": {
               "type": "string"
@@ -5393,6 +5433,8 @@
           "taskNumber",
           "prerequisiteToolIds",
           "prerequisiteToolNames",
+          "affectedToolIds",
+          "affectedToolNames",
           "claimedById",
           "claimedByName",
           "createdById",
@@ -12953,6 +12995,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation, cap, revision, or lifecycle conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FixError"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -12975,6 +13027,13 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "affected_tool_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Non-hidden tools in the ticket shop. Affected tools are independent of prerequisites."
                   }
                 },
                 "required": []
@@ -18283,7 +18342,8 @@
                           "outOfService",
                           "outOfServiceNote",
                           "reservationsAvailable",
-                          "tools"
+                          "tools",
+                          "volunteerTasks"
                         ],
                         "properties": {
                           "id": {
@@ -18301,6 +18361,41 @@
                           },
                           "reservationsAvailable": {
                             "type": "boolean"
+                          },
+                          "volunteerTasks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "id",
+                                "affectedToolIds",
+                                "affectedToolNames",
+                                "prerequisiteToolNames"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "affectedToolIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "affectedToolNames": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "prerequisiteToolNames": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
                           },
                           "tools": {
                             "type": "array",
@@ -21417,6 +21512,375 @@
                   "imageBase64": {
                     "type": "string",
                     "format": "byte"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tour": {
+      "get": {
+        "summary": "List visible shops, floor geometry and tools on floors 1 and 2",
+        "tags": [
+          "Public catalog"
+        ],
+        "operationId": "getTour",
+        "security": [
+          {},
+          {
+            "sessionAuth": []
+          }
+        ],
+        "description": "Open to guests. All viewers receive the same visible map, including unplaced tools. Location names are omitted. Coordinates are percentages of the indicated floor.",
+        "responses": {
+          "200": {
+            "description": "Tour map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "shops",
+                    "locations",
+                    "tools"
+                  ],
+                  "properties": {
+                    "shops": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "name",
+                          "floorName",
+                          "color"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "floorName": {
+                            "type": "string",
+                            "enum": [
+                              "1",
+                              "2"
+                            ]
+                          },
+                          "color": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        }
+                      }
+                    },
+                    "locations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "shopId",
+                          "parentId",
+                          "floorName",
+                          "kind",
+                          "xPct",
+                          "yPct",
+                          "shapePoints",
+                          "icon",
+                          "toolIds",
+                          "toolNames"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "shopId": {
+                            "type": "string"
+                          },
+                          "parentId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "floorName": {
+                            "type": "string",
+                            "enum": [
+                              "1",
+                              "2"
+                            ]
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "xPct": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "yPct": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "shapePoints": {
+                            "type": "array",
+                            "nullable": true,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "properties": {
+                                "x": {
+                                  "type": "number"
+                                },
+                                "y": {
+                                  "type": "number"
+                                }
+                              }
+                            }
+                          },
+                          "toolIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "toolNames": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "name",
+                          "shopId",
+                          "locationId",
+                          "floorName"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "shopId": {
+                            "type": "string"
+                          },
+                          "locationId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "floorName": {
+                            "type": "string",
+                            "enum": [
+                              "1",
+                              "2"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The current session is awaiting TOTP verification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tour/tools/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Get tour details for a visible tool",
+        "tags": [
+          "Public catalog"
+        ],
+        "operationId": "getTourTool",
+        "security": [
+          {},
+          {
+            "sessionAuth": []
+          }
+        ],
+        "description": "Guests see available bounty titles and a board link only for unprotected boards. Members see only claimable bounty links, their current checkout status and a request link when needed. Only members with completed Drive provisioning may receive the Drive folder ID. Responses are private and not stored.",
+        "responses": {
+          "200": {
+            "description": "Tool details for the current viewer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "name",
+                    "shopName",
+                    "description",
+                    "requestorAnnotation",
+                    "photoUrl",
+                    "open",
+                    "outOfService",
+                    "shopOutOfService",
+                    "reservable",
+                    "prerequisiteNames",
+                    "reservationPrerequisiteNames",
+                    "checkoutTrainingPlanUrl",
+                    "wikiUrl",
+                    "bounties"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "shopName": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "requestorAnnotation": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "photoUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "open": {
+                      "type": "boolean"
+                    },
+                    "outOfService": {
+                      "type": "boolean"
+                    },
+                    "shopOutOfService": {
+                      "type": "boolean"
+                    },
+                    "reservable": {
+                      "type": "boolean"
+                    },
+                    "prerequisiteNames": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "reservationPrerequisiteNames": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "checkoutTrainingPlanUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "wikiUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "checkedOut": {
+                      "type": "boolean"
+                    },
+                    "requestCheckoutUrl": {
+                      "type": "string"
+                    },
+                    "gdriveId": {
+                      "type": "string"
+                    },
+                    "bounties": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "title",
+                          "url"
+                        ],
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown tool or unavailable on the tour"
+          },
+          "401": {
+            "description": "The current session is awaiting TOTP verification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
                   }
                 }
               }

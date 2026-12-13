@@ -1,5 +1,28 @@
 # Safety checkouts
 
+## Tour checkout details
+
+The [Virtual makerspace tour](public-catalog.md#virtual-makerspace-tour)
+shows a tool's checkout prerequisites separately from its reservation
+prerequisites. Reservable tools generally require their own checkout. Open
+tools display **No checkout required** and retain any explicit reservation
+requirements. A shop outage and a tool outage are reported separately.
+Reservability describes the tool setting, independent of the viewer's
+current eligibility or available times.
+
+Tool descriptions, the **Annotation for requestors** (with the shop default
+when blank) and the tool's **Checkout Training Plan** link are public here.
+Keep private instructions in **Notes**. The tour omits Notes even for
+approvers, managers and members who hold a checkout.
+
+Signed-in members see whether they hold a current, unexpired checkout.
+Revoked, superseded and expired records do not count. For tools requiring a
+checkout, a member without one can follow **Request checkout** to
+`/tools/:id/request-checkout`. Opening the form creates no request. The
+existing [eligibility checks](#request-eligibility) still apply, including
+pending requests and revoked checkouts. The tour never grants a checkout
+or makes a tool an automatic requirement for a bounty that affects it.
+
 ## Tool galleries
 
 Use **Workshops** > **Tools** > **Find tool** for mapped or unmapped

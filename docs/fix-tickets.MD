@@ -67,6 +67,23 @@ are not rewritten. The wiki addition is held in
 
 The Bounty Tasks section of `/admin/system-settings` includes `ticket_bounty_max_credit` (default 2), separate from the ordinary task-creation maximum. It limits ticket-to-bounty conversions and is returned as `bountyMaxCredit` in the ticket catalog. Setting edits use the portal audit log. Admin/board edits of existing bounty tasks may set any positive finite credit value without an upper cap; credit changes record actor, task ID/title, and before/after credits in the portal audit log. Existing awarded volunteer credits are not rewritten.
 
+**Make this a bounty** preselects the ticket's catalog tool under **Tool
+affected** when it is a non-hidden tool in the ticket shop. The editor can
+remove it or select other tools in that shop. The ticket catalog includes a
+`disabled` flag so staff who can see hidden tools can still distinguish them.
+Out-of-service tools remain eligible. `POST /api/fix_tickets/:id/bounty`
+stores the supplied `affected_tool_ids` array in the same transaction as the
+linked task. Omitting the array or sending `[]` creates no associations.
+Invalid selections reject the conversion without publishing the ticket.
+
+Authorized editors can change the associations later under **Volunteer →
+Bounty Tasks**. The ticket shop and lifecycle remain locked during those
+edits. Affected tools do not change checkout prerequisites or assignment to
+the ticket. The [virtual tour](volunteer-public-resources.MD#affected-tools-and-the-virtual-tour)
+can display the bounty title publicly while the ticket is active and the task
+is available, including when the bounty board requires a token. Keep the title
+free of private details. The tour does not publish the ticket or its notes.
+
 Acknowledged admin reporter reveals also create a general audit record containing the ticket ObjectID, title, and acting admin. No reporter identity, subject, or ticket snapshot containing reporter data is included. The separate restricted reveal record is retained; the reveal response is withheld if the general audit record cannot be saved.
 
 `FixTicketService` requires MongoDB transactions on a replica set. Its reporter write lock participates in the transaction, serializing cap checks, current-role checks, priority insertion, ticket changes, and bounty linkage. Do not run this feature on standalone MongoDB. Use `data:ensure_unique_indexes` before accepting submissions. The admin security settings page exposes `ticket_open_limit` (default 10).

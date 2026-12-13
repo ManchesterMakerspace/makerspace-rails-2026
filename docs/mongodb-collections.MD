@@ -262,10 +262,18 @@ conditions are included where they are part of the index contract.
 | `tools` | `Tool` | Tool catalog, shop ownership, Safety Checkout prerequisites, and reservation rules. | Unique case-insensitive `{ shop_id: 1, name: 1 }` with `en` strength-2 collation, partial when `name` is a string; `{ shop_id: 1, name: 1, _id: 1, disabled: 1 }` with the same collation |
 | `volunteer_credits` | `VolunteerCredit` | Volunteer credit awards, approvals, discounts, and reversals. | `{ member_id: 1 }` (also enforced as non-unique by the deployment task); `{ status: 1 }`; `{ created_at: 1 }`; unique `{ tool_checkout_id: 1 }`, partial when `tool_checkout_id` is an object ID |
 | `volunteer_events` | `VolunteerEvent` | Volunteer events, attendees, eligibility prerequisites, and open/closed state. | `{ status: 1 }`; `{ status: 1, event_date: 1 }` (deployment task); unique `{ event_number: 1 }`; `{ shop_id: 1 }` |
-| `volunteer_tasks` | `VolunteerTask` | Volunteer bounties/tasks, claims, verification, recurrence, credit values, and optional parent-task weekday restrictions (`day_of_week`). | `{ status: 1 }`; `{ status: 1, completed_at: 1 }` and `{ status: 1, claimed_at: 1 }` (deployment task); `{ claimed_by_id: 1 }`; `{ parent_task_id: 1 }`; `{ shop_id: 1 }`; unique `{ task_number: 1 }` |
+| `volunteer_tasks` | `VolunteerTask` | Volunteer bounties/tasks, affected tools, claims, verification, recurrence, credit values, and optional parent-task weekday restrictions (`day_of_week`). | `{ status: 1 }`; `{ status: 1, completed_at: 1 }` and `{ status: 1, claimed_at: 1 }` (deployment task); `{ claimed_by_id: 1 }`; `{ parent_task_id: 1 }`; `{ shop_id: 1 }`; unique `{ task_number: 1 }` |
 
 `EarnedMembership::ReportRequirement` is not listed as a collection because it
 is embedded inside `earned_membership__report` documents.
+
+`volunteer_tasks.affected_tool_ids` stores distinct tool IDs as strings.
+The default and the interpretation of a missing field are both `[]`.
+Each tool must be non-hidden and belong to the selected shop on assignment.
+These references are independent of `prerequisite_tool_ids`. Reads and new
+child claims omit hidden, removed and relocated tools. Existing children
+retain their own selections when the parent is edited. No backfill,
+additional collection or index rollout is required.
 
 `volunteer_tasks.day_of_week` is an optional integer, `0` (Sunday) through `6`
 (Saturday), or `7` for Sunday or Monday on recurring tasks, defaulting to null. Missing legacy values also mean any day. It
