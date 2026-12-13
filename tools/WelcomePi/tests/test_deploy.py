@@ -1,3 +1,4 @@
+from contextlib import redirect_stdout
 import io
 import json
 import os
@@ -219,6 +220,10 @@ class StartupCheck(unittest.TestCase):
         deploy = PUBLISHER.parent
         kiosk = (deploy.parent / "welcomepi.service").read_text()
         enrolled = (deploy / "current.conf").read_text().splitlines()
+        timer_service = (deploy / "welcomepi-update.service").read_text()
+        self.assertIn("StandardOutput=journal", timer_service)
+        self.assertIn("StandardError=journal", timer_service)
+        self.assertIn("-u /usr/local/lib/welcomepi-update/update.py poll", timer_service)
         boot = (deploy / "welcomepi-update-boot.service").read_text().splitlines()
         verifier = (deploy / update.VERIFY_UNIT).read_text().splitlines()
         self.assertNotIn("welcomepi-update", kiosk)
@@ -258,6 +263,7 @@ class StartupCheck(unittest.TestCase):
 
 class PiUpdates(unittest.TestCase):
     def setUp(self):
+        self.journal = self.enterContext(redirect_stdout(io.StringIO()))
         root = installation_root(self)
         self.app = root / "app"
         ram = root / "run"
@@ -273,6 +279,48 @@ class PiUpdates(unittest.TestCase):
         write_tree(self.app, {**BASE, ".venv/bin/python": b"installed interpreter"})
         self.pi.enroll()
         self.baseline = self.pi.active_release(self.pi.current)
+        self.read_journal()
+
+    def read_journal(self):
+        messages = self.journal.getvalue()
+        self.journal.seek(0)
+        self.journal.truncate()
+        return messages
+
+    def assert_versions(self, messages, installed):
+        self.assertIn(f"Installed WelcomePi sha256={installed}", messages)
+        self.assertIn(f"Latest WelcomePi sha256={self.feed.checksum} source={'0' * 40} "
+                      f"deployment={self.feed.revision}", messages)
+
+    def test_versions_and_skip_reason_on_fresh_cached_and_same_revision_checks(self):
+        for response in ("fresh", "HTTP 304", "unchanged deployment"):
+            with self.subTest(response=response):
+                if response == "unchanged deployment":
+                    self.feed.etag = '"different-tag"'
+                self.pi.poll()
+                messages = self.read_journal()
+                self.assert_versions(messages, self.baseline.name)
+                self.assertIn("Installed release is already current", messages)
+                if response != "fresh":
+                    self.assertIn(response, messages)
+        self.assertEqual(self.feed.reads, [release.MANIFEST])
+        self.host.restart.assert_not_called()
+
+    def test_older_cache_and_hold_records_preserve_skip_decisions(self):
+        update.save(self.pi.cache, {"active": self.baseline.name, "revision": self.feed.revision,
+                                    "rejected": None, "etag": self.feed.etag})
+        self.pi.poll()
+        self.assertIn(f"Latest WelcomePi sha256={self.baseline.name} source=unknown", self.read_journal())
+        self.feed.put({**BASE, "welcomepi/change.py": b"# previously rejected"})
+        update.save(self.pi.rejected, {"revision": self.feed.revision})
+        for _ in range(2):
+            self.pi.poll()
+            messages = self.read_journal()
+            self.assertIn(f"Latest WelcomePi sha256=unknown source=unknown deployment={self.feed.revision}", messages)
+            self.assertIn("Previously rejected deployment is held", messages)
+            self.assertNotIn("already current", messages)
+        self.assertEqual(self.feed.reads, [])
+        self.host.restart.assert_not_called()
 
     def test_enroll_twice_and_unchanged_polls_only_read_the_ref(self):
         self.pi.enroll()
@@ -296,9 +344,11 @@ class PiUpdates(unittest.TestCase):
         self.host.active.assert_not_called()
         self.host.restart.assert_not_called()
         self.pi.poll()  # The kiosk has not started yet.
+        self.assertIn("Waiting for welcomepi.service to start", self.read_journal())
         self.host.queue_verification.assert_not_called()
         self.host.active.return_value = True
         self.pi.poll()  # The kiosk has started and the verifier owns this switch.
+        self.assertIn("First launch verification queued", self.read_journal())
         self.host.queue_verification.assert_called_once_with()
         self.assertEqual(len(self.feed.tags), 1)
         self.pi.verify_boot()
@@ -337,10 +387,16 @@ class PiUpdates(unittest.TestCase):
         self.host.check_running.side_effect = RuntimeError("crashed")
         with self.assertRaisesRegex(RuntimeError, "crashed"):
             self.pi.verify_boot()
+        messages = self.read_journal()
+        self.assertIn("First launch verification failed", messages)
+        self.assertIn(f"Restored the last working WelcomePi release sha256={self.baseline.name}", messages)
         self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
         self.assertFalse(self.pi.pending.exists())
         self.host.queue_restored_start.assert_called_once_with()
         self.pi.poll()
+        messages = self.read_journal()
+        self.assert_versions(messages, self.baseline.name)
+        self.assertIn("First launch verification failed", messages)
         self.assertEqual(update.load(self.pi.rejected)["revision"], self.feed.revision)
         self.host.check_imports.assert_called_once()
         self.host.restart.assert_not_called()
@@ -403,10 +459,14 @@ class PiUpdates(unittest.TestCase):
         first = {**BASE, "welcomepi/temporary.py": b"# extra"}
         self.feed.put(first)
         self.pi.poll()
+        messages = self.read_journal()
+        self.assert_versions(messages, self.baseline.name)
+        self.assertIn(f"Activated WelcomePi {self.feed.checksum}", messages)
         intermediate = self.pi.active_release(self.pi.current)
         self.assertEqual((intermediate / ".venv").resolve(), self.app / ".venv")
         self.assertTrue(os.path.samefile(intermediate / "pi0/check.py", self.baseline / "pi0/check.py"))
         self.pi.poll()
+        self.assert_versions(self.read_journal(), intermediate.name)
         self.host.restart.assert_called_once_with()
         self.feed.put({**BASE, "welcomepi/__main__.py": b"# new"})
         self.pi.poll()
@@ -436,13 +496,25 @@ class PiUpdates(unittest.TestCase):
         self.feed.put({**BASE, "welcomepi/change.py": b"x"})
         with patch.object(self.feed, "head", side_effect=URLError("offline")), self.assertRaises(URLError):
             self.pi.poll()
+        messages = self.read_journal()
+        self.assertIn(f"Installed WelcomePi sha256={self.baseline.name}", messages)
+        self.assertIn("Latest WelcomePi unavailable", messages)
+        self.assertIn("offline", messages)
+        with patch.object(self.feed, "manifest", b"{}"), self.assertRaisesRegex(ValueError, "manifest"):
+            self.pi.poll()
+        self.assertIn(f"Cannot read manifest for deployment={self.feed.revision}", self.read_journal())
         archive = self.feed.archive
         self.feed.archive = archive[:-1]
         with self.assertRaisesRegex(ValueError, "checksum"):
             self.pi.poll()
+        messages = self.read_journal()
+        self.assert_versions(messages, self.baseline.name)
+        self.assertIn("checksum or size mismatch", messages)
+        self.assertFalse(self.pi.rejected.exists())
         self.host.active.return_value = False
         self.feed.archive = archive
         self.pi.poll()
+        self.assertIn("welcomepi.service is inactive", self.read_journal())
         self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
         self.assertEqual(list(self.pi.releases.iterdir()), [self.baseline])
         self.host.restart.assert_not_called()
@@ -455,19 +527,31 @@ class PiUpdates(unittest.TestCase):
         self.host.check_imports.side_effect = subprocess.CalledProcessError(1, "python")
         with self.assertRaisesRegex(RuntimeError, "imports"):
             self.pi.poll()
+        self.assertIn("Candidate imports failed", self.read_journal())
         self.pi.poll()
+        messages = self.read_journal()
+        self.assert_versions(messages, self.baseline.name)
+        self.assertIn("Previously rejected deployment is held. Candidate imports failed", messages)
         self.host.restart.assert_not_called()
         self.feed.put({**BASE, "welcomepi/change.py": b"bad startup"})
         self.host.check_imports.side_effect = None
         self.host.restart.side_effect = [RuntimeError("crash loop"), None]
         with self.assertRaisesRegex(RuntimeError, "crash loop"):
             self.pi.poll()
+        self.assertIn("Kiosk restart or startup verification failed", self.read_journal())
         self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
         self.assertEqual(self.host.restart.call_count, 2)
         self.host.restart.assert_called_with(restoring=True)
         self.assertFalse(self.pi.pending.exists())
-        self.pi.poll()
-        self.pi.poll()
+        before = self.feed.reads.copy()
+        for _ in range(2):
+            self.pi.poll()
+            messages = self.read_journal()
+            self.assert_versions(messages, self.baseline.name)
+            self.assertIn("Previously rejected deployment is held. Kiosk restart or startup verification failed",
+                          messages)
+            self.assertNotIn("already current", messages)
+        self.assertEqual(self.feed.reads, before)
         self.assertEqual(self.host.restart.call_count, 2)
         self.assertEqual(list(self.pi.releases.iterdir()), [self.baseline])
         self.pi.rejected.unlink()  # Operator has repaired the cause and requests a retry.
@@ -492,6 +576,7 @@ class PiUpdates(unittest.TestCase):
         self.feed.put({**BASE, "welcomepi/change.py": b"updated"})
         self.host.active.side_effect = [True, False]
         self.pi.poll()
+        self.assertIn("welcomepi.service stopped during preparation", self.read_journal())
         self.host.restart.assert_not_called()
         self.assertEqual(self.pi.active_release(self.pi.current), self.baseline)
         self.host.active.side_effect = None
@@ -504,7 +589,13 @@ class PiUpdates(unittest.TestCase):
         with patch.object(update.time, "monotonic", return_value=100):
             with self.assertRaises(update.DependencyBuildError):
                 self.pi.poll()
+        self.assertIn("Deferring this deployment for 3600 seconds", self.read_journal())
+        with patch.object(update.time, "monotonic", return_value=400.5):
             self.pi.poll()
+        messages = self.read_journal()
+        self.assert_versions(messages, self.baseline.name)
+        self.assertIn("Dependency installation failed. Retry in 3300 seconds", messages)
+        self.assertEqual(self.feed.reads, [release.MANIFEST, release.ARCHIVE])
         self.host.build_venv.assert_called_once()
         self.assertEqual(list(self.pi.venvs.iterdir()), [])
         self.host.build_venv.side_effect = None

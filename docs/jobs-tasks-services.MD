@@ -375,7 +375,14 @@ checksums skip activation. A changed release reuses the venv or builds new
 dependencies as `welcomepi-build`. After a successful import check it switches
 the active release and restarts the kiosk. Startup failures roll back and hold
 the failed revision. Wi-Fi failures retry and interrupted activation recovers
-locally. Use `journalctl -b -u welcomepi-update.service` and the
+locally. Each poll logs the installed and published runtime checksums, the
+source and deployment commits when available, and the reason for a skip,
+rejection or retry. Conditional GitHub responses reuse cached metadata. Holds
+retain the failure stage across polls. The updater and unit are host files.
+Refresh them on an enrolled Pi by transferring the updated scripts and running
+`sudo bash setup.sh enable-updates` again. Inspect `journalctl -b -u welcomepi-update.service`.
+See the
+[update journal guide](../tools/WelcomePi/setup-pi0.MD#reading-the-update-journal) and the
 [maintenance procedure](../tools/WelcomePi/setup-pi0.MD#recovery-and-maintenance).
 
 ## Daily reservation channel announcements

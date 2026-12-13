@@ -201,6 +201,8 @@ sudo journalctl -b -u welcomepi-update.service --no-pager
 
 Enrollment saves the installed code as the first rollback copy, adopts the existing virtual environment and enables a timer. The timer polls about two minutes after boot, then about five minutes after each check finishes. Enrolled kiosks with an active root overlay also check before their first launch. Starting the update service checks immediately. An unchanged release should leave both the `readlink` result and the kiosk's `InvocationID` unchanged, including on repeated checks. Diagnostics in steps 6 and 7 follow the active release.
 
+**Updating the updater on an enrolled Pi** requires a one-time transfer of the current scripts using step 3. Run `sudo bash setup.sh enable-updates` again from `~/WelcomePi` on the Pi. This refreshes the updater and its units, preserves the selected release and enables the timer. The runtime ZIP excludes these host files. For a persistent change on a read-only root overlay, disable the overlay and reboot before maintenance.
+
 | Change reaching master | Expected result |
 | --- | --- |
 | Rails-only edit | The push skips the WelcomePi workflow. |
@@ -209,6 +211,21 @@ Enrollment saves the installed code as the first rollback copy, adopts the exist
 | `requirements.txt` | The Pi builds a separate native venv as the unprivileged `welcomepi-build` account. The working venv stays available during the build. After activation, repeat the local tap and door check. |
 
 GitHub publishes only the runtime ZIP and manifest, together in one commit. A daily comparison at 05:17 UTC also picks up changes from very large merges that can exceed GitHub's path-filter limits. The Pi fetches both files by that immutable commit. Normal polls keep their HTTP cache in `/run`. The archive is verified in memory, unchanged files are hard-linked, and the Pi retains the current and previous managed releases. The original installer venv remains at its commissioning path. The updater holds a lock shared with the installer and leaves a deliberately stopped display in maintenance.
+
+### Reading the update journal
+
+Run `sudo journalctl -b -u welcomepi-update.service --no-pager` on the Pi. Compare the entries for a single check.
+
+| Journal entry | What it means |
+| --- | --- |
+| `Installed WelcomePi` | The `sha256` is the directory name at the end of `readlink /opt/welcomepi/current`. |
+| `Latest WelcomePi` | The published runtime has this `sha256`. Compare `source` to the merge commit on `master`. The `deployment` commit belongs to `welcomepi-deploy` and identifies the release in retry and rejection records. |
+| `HTTP 304, cached` or `unchanged deployment` | The published revision is unchanged. Check the following line for an up-to-date kiosk or an outstanding hold. |
+| `Update skipped` | The message explains why. An inactive kiosk stays in maintenance. A failed dependency build shows the remaining wait in seconds. A pending first launch is handled by `welcomepi-update-verify.service`. |
+| `Update rejected` | Imports, startup or first launch verification failed. Check the error from that attempt and the `welcomepi.service` logs. Later checks repeat the failure stage while that deployment is held. |
+| `Activated WelcomePi` or `Restored the last working WelcomePi release` | The checksum identifies the selected runtime after activation or rollback. |
+
+If the channel or manifest cannot be read, the journal reports the latest release as unavailable. A failed archive check is retried. Older cached or held records can show `unknown` for metadata that was never saved.
 
 ### Recovery and maintenance
 

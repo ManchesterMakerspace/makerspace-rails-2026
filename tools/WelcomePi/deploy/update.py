@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from functools import partial
+from math import ceil
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -27,6 +28,12 @@ APP = Path("/opt/welcomepi")
 RAM = Path("/run/welcomepi-update")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 VERIFY_UNIT = "welcomepi-update-verify.service"
+
+
+def report_latest(version, note=""):
+    # Older holds and retry records contain only the deployment commit.
+    print(f"Latest WelcomePi sha256={version.get('sha256', 'unknown')} "
+          f"source={version.get('source', 'unknown')} deployment={version['revision']}{note}")
 
 
 def sync_dir(directory):
@@ -264,7 +271,7 @@ class Installation:
         self.pending.unlink()
         sync_dir(self.root)
         self.prune()
-        print("Restored the last working WelcomePi release.")
+        print(f"Restored the last working WelcomePi release sha256={pending['previous']}.")
 
     def confirm(self, previous):
         self.select(self.previous, previous)
@@ -272,19 +279,28 @@ class Installation:
         sync_dir(self.root)
         print(f"Activated WelcomePi {self.active_release(self.current).name}.")
 
+    def reject(self, version, reason):
+        # Persist the failure stage for later checks, without saving subprocess output.
+        record = {key: version[key] for key in ("revision", "sha256", "source") if key in version}
+        save(self.rejected, {**record, "reason": reason})
+        print(f"Update rejected for deployment={version['revision']}. {reason}. Holding this revision.")
+
     def verify_boot(self):
         pending = load(self.pending)
         if not pending.get("boot_id") or pending["boot_id"] != BOOT_ID.read_text().strip():
             return
-        if self.active_release(self.current).name == pending["previous"]:
+        selected = self.active_release(self.current).name
+        if selected == pending["previous"]:
             # The pre-launch worker was interrupted before switching the link.
+            print("First launch selection was interrupted. Restoring the previous release.")
             self.recover(pending)
             return
+        print(f"Verifying first launch of WelcomePi sha256={selected} deployment={pending['revision']}")
         try:
             self.host.check_running(first_launch=True)
         except (OSError, subprocess.CalledProcessError, RuntimeError):
             try:
-                save(self.rejected, {"revision": pending["revision"]})
+                self.reject(pending, "First launch verification failed")
             finally:
                 # If the rollback is interrupted (including while requesting the restart),
                 # the next normal poll must finish restoring the kiosk, even offline.
@@ -295,23 +311,25 @@ class Installation:
         self.confirm(pending["previous"])
         self.prune()
 
-    def activate(self, files, checksum, revision, active, boot):
+    def activate(self, files, version, active, boot):
         # systemd disposes of the boot unit's PrivateTmp even if the builder times out.
         scratch = Path(tempfile.gettempdir()) if boot else self.ram
+        checksum = version["sha256"]
         try:
             candidate = self.prepare(files, checksum, active, scratch)
             try:
                 self.host.check_imports(candidate, scratch)
             except (OSError, subprocess.CalledProcessError) as exc:
-                save(self.rejected, {"revision": revision})
+                self.reject(version, "Candidate imports failed")
                 raise RuntimeError("Candidate imports failed; this revision is held") from exc
             if not boot and not self.host.active():  # Maintenance may start during a build.
+                print(f"Update skipped because {UNIT} stopped during preparation.")
                 return False
 
             rollback = self.active_release(self.previous).name if self.previous.is_symlink() else None
             pending = {"previous": active.name, "rollback": rollback}
             if boot:
-                pending.update(boot_id=BOOT_ID.read_text().strip(), revision=revision)
+                pending.update(boot_id=BOOT_ID.read_text().strip(), **version)
             save(self.pending, pending)
             self.select(self.current, checksum)
             if boot:
@@ -321,7 +339,7 @@ class Installation:
                 self.host.restart()
             except (OSError, subprocess.CalledProcessError, RuntimeError):
                 try:
-                    save(self.rejected, {"revision": revision})
+                    self.reject(version, "Kiosk restart or startup verification failed")
                 finally:
                     self.recover(pending, partial(self.host.restart, restoring=True))
                 raise
@@ -331,48 +349,100 @@ class Installation:
             if not self.pending.exists():
                 self.prune()
 
+    def download_and_activate(self, version, active, boot):
+        if not boot and not self.host.active():  # Leave stopped kiosks in maintenance.
+            print(f"Update skipped because {UNIT} is inactive. Leaving the kiosk in maintenance.")
+            return False
+        print("Downloading and verifying the new WelcomePi release.")
+        try:
+            data = self.channel.file(version["revision"], release.ARCHIVE, release.MAX_BYTES)
+            files = release.unpack(data, version["sha256"])
+        except (OSError, ValueError, BadZipFile) as exc:
+            print(f"Update failed during download or archive verification ({exc}). Will retry next check.")
+            raise
+        try:
+            return self.activate(files, version, active, boot)
+        except DependencyBuildError:
+            if boot:
+                print("Dependency installation failed before launch. The timer can retry.")
+            else:
+                save(self.retry, {**version, "after": time.monotonic() + 3600})
+                print("Dependency installation failed. Deferring this deployment for 3600 seconds.")
+            raise
+
     def poll(self, boot=False):
         pending = load(self.pending)
         if not boot and pending.get("boot_id") and pending["boot_id"] == BOOT_ID.read_text().strip():
             # The first launch owns this switch. A timer can also retry an interrupted verifier.
+            print(f"Installed WelcomePi sha256={self.active_release(self.current).name} (pending verification)")
+            print(f"Latest WelcomePi not checked while verifying deployment={pending['revision']}.")
             if self.host.active() or self.host.failed():
                 self.host.queue_verification()
+                print(f"Update skipped. First launch verification queued with {VERIFY_UNIT}.")
+            else:
+                print(f"Update skipped. Waiting for {UNIT} to start for first launch verification.")
             return
         if pending:
+            print("Recovering an interrupted update before checking GitHub.")
             restart = None if boot else partial(self.host.restart, restoring=True)
             self.recover(pending, restart)  # Restore the working link even when GitHub is offline.
-        self.prune()  # Reclaim incomplete staging after a timeout, including while offline.
         active = self.active_release(self.current)
-        rejected = load(self.rejected).get("revision")
+        print(f"Installed WelcomePi sha256={active.name}")
+        self.prune()  # Reclaim incomplete staging after a timeout, including while offline.
+        held = load(self.rejected)
+        rejected = held.get("revision")
         cached = load(self.cache)
         if cached.get("active") != active.name or cached.get("rejected") != rejected:
             cached = {}
-        revision, etag = self.channel.head(cached.get("etag"))
-        if revision is None or revision == cached.get("revision"):
-            return
-        if revision != rejected:
-            retry = load(self.retry)
-            if retry.get("revision") == revision and time.monotonic() < retry["after"]:
+        try:
+            revision, etag = self.channel.head(cached.get("etag"))
+        except (OSError, ValueError) as exc:
+            print(f"Latest WelcomePi unavailable. Could not check welcomepi-deploy ({exc}).")
+            raise
+
+        unchanged = revision is None or revision == cached.get("revision")
+        note = ""
+        if unchanged:
+            note = " (HTTP 304, cached)" if revision is None else " (unchanged deployment)"
+            revision = cached["revision"]
+        if revision == rejected:
+            report_latest(held, note)
+            reason = held.get("reason", "Earlier updater did not record the reason")
+            print(f"Update skipped. Previously rejected deployment is held. {reason}.")
+            if unchanged:
                 return
-            manifest = release.read_manifest(self.channel.file(revision, release.MANIFEST, 4096))
-            checksum = manifest["sha256"]
-            if checksum != active.name:
-                if not boot and not self.host.active():  # Leave stopped kiosks in maintenance.
+            version = {"revision": revision}
+        elif unchanged:
+            # Only successfully handled or held revisions reach the cache.
+            report_latest({**cached, "sha256": active.name}, note)
+            print("Update skipped. Installed release is already current.")
+            return
+        else:
+            retry = load(self.retry)
+            if retry.get("revision") == revision:
+                remaining = ceil(retry["after"] - time.monotonic())
+                if remaining > 0:
+                    report_latest(retry)
+                    print(f"Update skipped. Dependency installation failed. Retry in {remaining} seconds.")
                     return
-                data = self.channel.file(revision, release.ARCHIVE, release.MAX_BYTES)
-                files = release.unpack(data, checksum)
-                try:
-                    if not self.activate(files, checksum, revision, active, boot):
-                        return
-                except DependencyBuildError:
-                    if not boot:
-                        save(self.retry, {"revision": revision, "after": time.monotonic() + 3600})
-                    raise
+            try:
+                manifest = release.read_manifest(self.channel.file(revision, release.MANIFEST, 4096))
+            except (OSError, ValueError) as exc:
+                print(f"Latest WelcomePi unavailable. Cannot read manifest for deployment={revision} ({exc}).")
+                raise
+            checksum = manifest["sha256"]
+            version = {"revision": revision, "sha256": checksum, "source": manifest["source"]}
+            report_latest(version)
+            if checksum == active.name:
+                print("Update skipped. Installed release is already current.")
+            else:
+                if not self.download_and_activate(version, active, boot):
+                    return
                 if boot:
                     return  # The verifier will commit the selection after the kiosk launches.
                 active = self.active_release(self.current)
         # Remember only a handled revision. A failed fetch or build is retried, even with ETags.
-        save(self.cache, {"active": active.name, "rejected": rejected, "revision": revision, "etag": etag})
+        save(self.cache, {**version, "active": active.name, "rejected": rejected, "etag": etag})
 
     def boot_check(self):
         # systemd limits the entire oneshot, including flock and all builder subprocesses.
