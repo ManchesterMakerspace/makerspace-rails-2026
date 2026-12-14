@@ -17,9 +17,9 @@ SHORTEN = re.compile(r"\b(?:station|electric|metal|wood|machine)\b", re.I)
 
 
 def ranked_skills(skills):
-    ordered = sorted(skills, key=lambda s: (-s.count, s.shop.casefold(), s.name.casefold(), s.name))
+    ordered = sorted(skills, key=lambda s: (-s.score, s.shop.casefold(), s.name.casefold(), s.name))
     represented = Counter()
-    for _, group in groupby(ordered, key=lambda s: s.count):
+    for _, group in groupby(ordered, key=lambda s: s.score):
         shops = defaultdict(deque)
         for skill in group:
             shops[skill.shop].append(skill)
@@ -173,8 +173,11 @@ def cloud_layout(skills, floor, width, height, stroke, cancel=None):
     ranked = tuple(ranked_skills(skills))
     if not ranked:
         return (), 0
-    low, high = log(ranked[-1].count), log(ranked[0].count)
-    weights = [(log(s.count) - low) / (high - low) if high > low else 0 for s in ranked]
+    low, high = log(ranked[-1].score), log(ranked[0].score)
+    weights = [(log(s.score) - low) / (high - low) if high > low else 0 for s in ranked]
+    promoted = ranked[0].promoted_by is not None
+    if promoted:
+        weights[0] = 1  # A live approval can also be the only tool in the cloud.
     # Reuse glyph measurements across fit attempts for this frame only.
     measure = lru_cache(maxsize=2048)(measure_word)
     aspect = max(0.6, min(3.2, width / max(1, height)))
@@ -187,12 +190,14 @@ def cloud_layout(skills, floor, width, height, stroke, cancel=None):
             return None
         groups = defaultdict(list)
         area = 0
+        # A one-point lead can round away. Reserve the top 10% for a live approval when it fits.
+        ordinary_cap = max(floor, cap - round(cap / 10)) if promoted else cap
         for i in candidates:
             if cancel is not None and cancel.is_set():
                 raise CancelledError()
             s = ranked[i]
-            word = measure(labels[i], floor + round(weights[i] * (cap - floor)), weights[i] >= 0.6,
-                           target, width, stroke)
+            size = cap if promoted and i == 0 else floor + round(weights[i] * (ordinary_cap - floor))
+            word = measure(labels[i], size, weights[i] >= 0.6, target, width, stroke)
             if word is None:
                 return None
             area += word.width * word.height
@@ -212,7 +217,8 @@ def cloud_layout(skills, floor, width, height, stroke, cancel=None):
                 return spread_clusters(composition, width, available_height)
         return None
 
-    caps = (3 * floor, floor * 5 // 2, 2 * floor, floor * 3 // 2, floor)
+    caps = (3 * floor, floor * 5 // 2, 2 * floor, floor * 3 // 2)
+    caps += (floor + 1, floor) if promoted else (floor,)
     for shorten in (False, True):
         labels = cloud_labels(ranked, shorten)
         for cap in caps:

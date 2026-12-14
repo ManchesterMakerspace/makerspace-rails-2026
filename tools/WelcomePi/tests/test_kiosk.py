@@ -1,4 +1,4 @@
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 from contextlib import redirect_stderr
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -11,13 +11,14 @@ from urllib.error import HTTPError
 
 from bson import ObjectId, json_util
 from bson.timestamp import Timestamp
+import mongomock
 
 from PIL import Image
 
 from welcomepi.app import Kiosk
 from welcomepi.discovery import Place, Tool
 from welcomepi.config import Settings
-from welcomepi.data import Skill
+from welcomepi.data import RailsData, Skill
 from welcomepi.directory import DirectoryRead, TOPIC
 from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
@@ -145,6 +146,18 @@ class Transitions(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    def test_skills_notices_only_forward_fresh_checkout_metadata(self):
+        feed = DoorFeed()
+        checkout = ObjectId()
+        for op in ("insert", "update", "replace", "delete"):
+            topic = f"tool_checkouts/{op}"
+            body = json_util.dumps({"document": {"_id": checkout, "member_id": ObjectId(), "request_note": "private"}})
+            for retained, age in ((False, 0), (True, 0), (False, 120), (False, -11)):
+                message = f"{op} {int(NOW.timestamp()) - age} {body}".encode()
+                event = feed.message(topic, message, retained, NOW, 8)
+                expected = None if retained or age else ("information_change", "tool_checkouts", 8, op, checkout)
+                self.assertEqual(event, expected)
+
     def test_held_tag_requires_removal_and_preserves_uid(self):
         presence = CardPresence()
         uid = bytes.fromhex("0004B103").hex().upper()
@@ -952,7 +965,7 @@ class Controller(unittest.TestCase):
                     self.k.rails.skills.return_value = rows
                     self.at += 1
                     self.finish("information", self.k.jobs[key].run())
-                    self.k.rails.skills.assert_called_with(days, end)
+                    self.k.rails.skills.assert_called_with(days, end, ())
                 self.assertNotIn(key, self.k.jobs)
                 self.assertEqual(self.k.screen.skills_days, days)
                 self.assertEqual(self.frames[-1].data["information"], rows)
@@ -960,6 +973,97 @@ class Controller(unittest.TestCase):
                 self.assertEqual(self.k.screen.skills_days, next_days)
                 self.finish("information", ())
                 self.assertEqual(self.k.data["information"], ())
+
+    def test_skills_live_grants_follow_receipt_order_across_retaps_refresh_and_revocation(self):
+        self.preload()
+        db = mongomock.MongoClient(tz_aware=True).skills
+        self.k.rails.skills = RailsData(lambda: db).skills
+        shop = db.shops.insert_one({"name": "Wood"}).inserted_id
+
+        def grant(name, **fields):
+            tool = db.tools.insert_one({"name": name, "shop_id": shop}).inserted_id
+            return db.tool_checkouts.insert_one({"tool_id": tool, "checked_out_at": self.k.wall(), **fields}).inserted_id
+
+        def complete():
+            self.finish("information", self.k.jobs["information", self.k.screen_tag()].run())
+            return {row.name: row.score for row in self.k.data["information"]}
+
+        feed = DoorFeed()
+
+        def notice(operation, checkout):
+            self.at += 1
+            now = self.k.wall()
+            body = json_util.dumps({"document": {"_id": checkout}})
+            packet = f"{operation} {int(now.timestamp())} {body}".encode()
+            self.k.handle(feed.message(f"tool_checkouts/{operation}", packet, False, now, self.at))
+            self.k.tick()
+
+        grant("Press")
+        self.information_card("CC", "skills")
+        deadline = self.k.screen.entered + INFORMATION_SECONDS
+        for _ in range(2):
+            self.finish("information", self.k.jobs["information", self.k.screen_tag()].run())
+        self.assertEqual(complete(), {"Press": 10})
+        first, last = grant("Mill", approval_batch_id="group"), grant("Lathe", approval_batch_id="group")
+        notice("insert", first)
+        pending = self.k.jobs["information", self.k.screen_tag()]
+        notice("insert", last)
+        notice("insert", grant("Plane", renewed_from_id=ObjectId()))
+        self.finish("information", pending.run())
+        self.assertEqual([s.name for s in self.k.data["information"]], ["Press"])
+        promoted = {"Press": 10, "Mill": 10, "Lathe": 11}
+        self.assertEqual(complete(), promoted)
+        notice("insert", first)
+        self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
+        self.information_card("CC", "skills")
+        self.assertEqual(self.k.screen.skills_days, 60)
+        self.assertEqual(complete(), promoted)
+        self.at = self.k.next_refresh
+        self.k.tick()
+        self.assertEqual(complete(), promoted)
+
+        db.tool_checkouts.update_one({"_id": last}, {"$set": {"revoked_at": self.k.wall()}})
+        notice("update", last)
+        self.assertEqual(complete(), {"Press": 10, "Mill": 10})
+        newest = grant("Saw")
+        notice("insert", newest)
+        self.assertEqual(complete()["Saw"], 11)
+        replacement = grant("Router")
+        notice("insert", replacement)
+        self.assertEqual(complete(), {"Press": 10, "Mill": 10, "Saw": 10, "Router": 11})
+        db.tool_checkouts.delete_one({"_id": replacement})
+        notice("delete", replacement)
+        self.assertEqual(complete(), {"Press": 10, "Mill": 10, "Saw": 10})
+        self.assertEqual(self.k.screen.skills_days, 60)
+        self.at = deadline
+        self.k.tick()
+        self.assertIsNone(self.k.screen.skills)
+        self.assertEqual(self.k.screen.page, "board")
+
+    def test_skills_checkout_change_discards_late_render_and_does_not_restart_the_window_search(self):
+        self.preload()
+        self.information_card("CC", "skills")
+        rows = tuple(Skill(str(i), "Wood", "1", 1) for i in range(4))
+        self.finish("information", rows)
+        layout = (rows, 20, 700, 300, 0, "#ffffff", "#222222", tuple(self.k.shop_colors.items()))
+        self.k.cloud_image(*layout)
+        old_tag, token = self.k.data["cloud_tag"], self.k.cloud_cancel
+        self.k.handle(("information_change", "tool_checkouts", self.at, "update", ObjectId()))
+        self.k.tick()
+        self.assertTrue(token.is_set())
+        self.finish("cloud_image", Mock(), tag=old_tag)
+        self.assertNotIn("cloud_image", self.k.data)
+        self.finish("information", rows)
+        self.k.cloud_image(*layout)
+        new_tag = self.k.data["cloud_tag"]
+        self.assertNotEqual(new_tag, old_tag)
+        self.k.handle(("information_change", "tool_checkouts", self.at, "replace", ObjectId()))
+        self.k.tick()
+        self.finish("cloud_image", error=CancelledError(), tag=new_tag)
+        self.finish("information", ())
+        self.assertEqual(self.k.screen.skills_days, 1)
+        self.assertEqual(self.k.data["information"], ())
+        self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
 
     def test_skills_read_failure_retries_and_refresh_keeps_the_selected_period(self):
         self.preload()

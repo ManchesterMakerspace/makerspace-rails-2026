@@ -3,6 +3,8 @@ from itertools import combinations
 from unittest import TestCase
 from unittest.mock import patch
 
+from bson import ObjectId
+
 from welcomepi.cloud import cloud_labels, cloud_layout, ranked_skills
 from welcomepi.data import Skill
 from welcomepi.render import Canvas, render
@@ -24,7 +26,7 @@ class Charts(TestCase):
                 hints = [label for label in text if label.startswith("Tap again")]
                 self.assertEqual(hints, [f"Tap again for {following} days"] if following else [])
 
-    def test_cloud_prioritizes_count_then_underrepresented_shop(self):
+    def test_cloud_prioritizes_score_then_underrepresented_shop(self):
         rows = [Skill("Saw", "Wood", "1", 5000), Skill("Lathe", "Wood", "1", 1),
                 Skill("Mill", "Metal", "2", 1), Skill("Drill", "Metal", "2", 1)]
         self.assertEqual([s.name for s in ranked_skills(rows)], ["Saw", "Drill", "Mill", "Lathe"])
@@ -33,6 +35,27 @@ class Charts(TestCase):
         self.assertEqual(sorted(word.size for _, _, cluster in layout for _, _, word in cluster.words),
                          [20, 20, 20, 60])
         self.assertEqual({cluster.shop: len(cluster.words) for _, _, cluster in layout}, {"Wood": 2, "Metal": 2})
+
+    def test_skills_font_size_bold_and_overflow_follow_score_in_both_orientations(self):
+        recent = Skill("Lathe", "Wood", "1", 1, 10)
+        old = Skill("Saw", "Wood", "1", 5, 5)
+        live = Skill("Mill", "Metal", "2", 1, 1001, ObjectId())
+        rival = Skill("Press", "Metal", "2", 1000, 1000)
+        for width, height in ((1150, 500), (620, 950)):
+            def words(rows):
+                layout, missing = cloud_layout(rows, 20, width, height, 1)
+                return {word.name: word for _, _, cluster in layout for _, _, word in cluster.words}, missing
+
+            pair, _ = words((old, recent))
+            self.assertGreater(pair["Lathe"].size, pair["Saw"].size)
+            self.assertTrue(pair["Lathe"].bold)
+            self.assertFalse(pair["Saw"].bold)
+            sparse, _ = words((old, rival, live))
+            self.assertGreaterEqual(sparse["Mill"].size - sparse["Press"].size, round(sparse["Mill"].size / 10))
+            dense, missing = words([Skill(f"Tool {i}", "Wood", "1", 50, 50) for i in range(400)] + [rival, live])
+            self.assertGreater(missing, 0)
+            self.assertEqual(dense["Mill"].size, max(w.size for w in dense.values()))
+            self.assertTrue(dense["Mill"].bold)
 
     def test_shortening_and_wrapping_preserve_identifiable_tool_labels(self):
         rows = [Skill(name, "Studio", "1", 1) for name in
