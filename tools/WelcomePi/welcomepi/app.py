@@ -37,7 +37,7 @@ from .data import PersonalSchedule
 from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, SLEEP_SECONDS, Screen, UTC, uid_key
 from .tool_tour import Tour
 from .web import WebState, serve, system_statistics
-from .web_board import FULL_HD, DisplayedBoard, WebBoard
+from .web_board import DisplayedBoard, WebBoard
 
 
 LOG = logging.getLogger(__name__)
@@ -1319,6 +1319,8 @@ class Kiosk:
             if recovered:
                 self.dirty = True
             output = self.display.output
+            if output:
+                self.web_board.observe_rotation(getattr(output, "angle", None))
             if not output or idle or self.screen.page == "tool":
                 self.visible_date = None
             if output and self.screen.page == "tool" and self.tour:
@@ -1383,7 +1385,7 @@ class Kiosk:
                     qr_visible = (x >= qr_x + side or x + prompt.width <= qr_x or
                                   y >= qr_y + side or y + prompt.height <= qr_y)
                 photo = self.composite_photo(image, bounds[0]) if qr_visible else None
-                if board and not self.dimmed and output.size == FULL_HD and (photo or not self.public_photo_token):
+                if board and not self.dimmed and output.size == self.web_board.size and (photo or not self.public_photo_token):
                     reusable_board = image
                 if panel:
                     if reusable_board is not None:
