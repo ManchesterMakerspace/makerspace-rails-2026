@@ -1,0 +1,30 @@
+diff --git a/digital-makerspace/admin/portal-settings.md b/digital-makerspace/admin/portal-settings.md
+index 3e0f2f8..3a67214 100644
+--- a/digital-makerspace/admin/portal-settings.md
++++ b/digital-makerspace/admin/portal-settings.md
+@@ -20,5 +20,5 @@ To change a text value, choose the pencil beside it, type the new value and choo
+
+ - **Slack Channels:** the channel names, without the `#`, that the portal posts to.
+-  - **Treasurer Channel:** billing alerts and discount notices.
++  - **Treasurer Channel:** billing alerts, discount notices and the Sunday **Weekly Invoice Review**.
+   - **RM Channel:** Resource Manager notices, such as checkout requests and reminders. The default is `resource_managers`.
+   - **Members Relations Channel:** membership and volunteer approval alerts, and payment announcements. The default is `members_relations`.
+@@ -54,5 +54,17 @@ Heroku Scheduler cannot run monthly, so a few jobs run every day and only do the
+ Each has a **days** setting, a whole number from 1 to 14 (**Days after first payment**, **Days after signup**). The first email goes out that many days plus one after the payment or signup, so 7 sends it on day 8. A second reminder follows 14 days later. Nothing is sent more than 30 days after the payment or signup, and nobody with a fob is emailed. The **Member Reminder Emails** job below sends them every day, and **Run Now** runs it straight away. The wording of each email is a Google document on the **Templates** tab.
+
+-Below that, each background job shows what it does, when it last ran and whether it **Succeeded** or **Failed**. **Run Now** runs it straight away, whatever the schedule says. Examples are the database backup, the member and invoice reviews, the card expiration check, the reservation canvas rebuild, and the checkout request reminders and digest. A message under the button confirms that the job was queued.
++Below that, each background job shows what it does, when it last ran and whether it **Succeeded** or **Failed**. Examples are the database backup, the member and invoice reviews, the card expiration check, the reservation canvas rebuild, and the checkout request reminders and digest. **Run Now** queues the job immediately. A message under the button confirms that the job was queued. Some jobs still check the day of the week before doing any work.
++
++### Weekly Invoice Review
++
++On Sundays the portal posts the **Weekly Invoice Review** to the **Treasurer Channel**. If you select **Run Now** on another day, the job can show **Succeeded** without posting a report.
++
++- **Created** and **Settled** show invoice counts and totals for the last seven days.
++- **Past due** includes older unpaid invoices for current members in good standing. These three totals appear even when zero.
++- **Paid, awaiting settlement** and **Refund requests awaiting response** appear only when there are invoices to review, regardless of age.
++
++Each issue lists members by subtotal, largest first, with ties in alphabetical order. Select a name to open that member's profile. An invoice can appear in more than one section, so avoid adding section totals together.
++
++The last line combines any deleted accounts and shows the number of deleted members, invoice count and subtotal. **No member ID** groups invoices that have no account reference. If an older invoice has no recorded amount, the report counts it and adds $0.00 to the total.
+
+ ## Security
