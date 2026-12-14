@@ -11,12 +11,12 @@ gem "rails", "~> 8.0.5.2"
 
 gem 'rack', '>= 3.2.9'
 gem 'rack-cors', '~> 3.0'
-gem 'puma', '~> 8.1', '>= 8.1.3'
+gem 'puma', '~> 8.2'
 gem 'active_model_serializers', '~> 0.10.15'
 gem 'dotenv-rails'
 gem 'concurrent-ruby', '~> 1.3'
 # Redis
-gem 'redis', '~> 6.0'
+gem 'redis', '~> 6.1'
 gem 'connection_pool', '~> 2.4'
 gem 'redis-actionpack'
 # Authentication
@@ -27,7 +27,7 @@ gem 'rqrcode', '~> 3.2'
 gem 'bcrypt', '~> 3.1'
 # MongoDB
 gem 'mongoid', '~> 8.1'
-gem 'mongoid_search', '~> 0.4'
+gem 'mongoid_search', '~> 0.6'
 # Payments
 gem 'paypal-sdk-rest', '~> 1.7'
 gem 'braintree', '~> 4.42'
@@ -40,7 +40,7 @@ gem 'slack-ruby-client', '~> 2.0'
 gem 'json', '~> 2.21'
 # Google Drive
 gem 'multi_json', '~> 1.21'
-gem 'faraday', '~> 2.15'
+gem 'faraday', '~> 2.16'
 gem 'google-apis-drive_v3'
 gem 'google-apis-sheets_v4'
 gem 'google-apis-admin_directory_v1'
