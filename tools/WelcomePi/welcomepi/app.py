@@ -533,8 +533,8 @@ class Kiosk:
             if self.screen.visit != tap.retap_visit or self.screen.info_uid != uid:
                 return
             if not wild:
-                if command == self.screen.page == "skills" and self.screen.skills_days < 30:
-                    self.screen.skills_days = 7 if self.screen.skills_days == 1 else 30
+                if command == self.screen.page == "skills" and (days := self.screen.next_skills_days):
+                    self.screen.skills_days = days
                     self.screen.generation += 1
                 elif command == self.screen.page == "tool" and self.tour:
                     self.tour.advance(at)
@@ -761,11 +761,17 @@ class Kiosk:
                 return
             if name == "information" and self.screen.page == "skills":
                 self.data["skills_error"] = bool(error)
+                self.dirty = True
                 if not error:
+                    # Each row is one visible tool. Only widen the opening read, never a refresh.
+                    fallback = {1: 7, 7: 30}.get(self.screen.skills_days)
+                    if fallback and "information" not in self.data and len(value) < 4:
+                        self.screen.skills_days = fallback
+                        self.submit("information", tag, self.rails.skills, fallback, self.data["skills_end"])
+                        return
                     self.data["information"] = value
                     if self.data.pop("cloud_error", False):
                         self.data.pop("cloud_tag", None)
-                self.dirty = True
                 return
             if name == "cloud_image":
                 if tag == self.data.get("cloud_tag"):
@@ -1196,6 +1202,7 @@ class Kiosk:
             end = self.data["busy_end"] - timedelta(days=self.data["busy_days"])
             self.submit("information", tag, self.rails.busy_slice, end)
         elif self.screen.page == "skills":
+            self.data["skills_end"] = now
             self.submit("information", tag, self.rails.skills, self.screen.skills_days, now)
             self.submit("palette", tag, portal.shop_colors, self.settings.rails_uri, self.settings.rails_http_headers)
         elif self.screen.page == "workshopactivity":

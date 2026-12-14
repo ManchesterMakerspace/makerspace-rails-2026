@@ -17,6 +17,7 @@ from PIL import Image
 from welcomepi.app import Kiosk
 from welcomepi.discovery import Place, Tool
 from welcomepi.config import Settings
+from welcomepi.data import Skill
 from welcomepi.directory import DirectoryRead, TOPIC
 from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
@@ -936,13 +937,55 @@ class Controller(unittest.TestCase):
         self.information_card("DD", "tasks")
         self.assertIsNone(self.k.tour)
 
+    def test_skills_opening_counts_distinct_visible_tools_and_retaps_only_widen(self):
+        self.preload()
+        tools = tuple(Skill(name, "Studio", "1", 12) for name in ("Saw", "Mill", "Lathe", "Press"))
+        for uid, windows, next_days in (("CC", [(1, tools)], 3),
+                                       ("DD", [(1, tools[:3]), (7, tools)], 30),
+                                       ("EE", [(1, ()), (7, tools[:3]), (30, tools[:3])], 60)):
+            with self.subTest(uid=uid):
+                self.information_card(uid, "skills")
+                end = self.k.wall()
+                key = ("information", self.k.screen_tag())
+                for days, rows in windows:
+                    self.assertNotIn("information", self.k.data)
+                    self.k.rails.skills.return_value = rows
+                    self.at += 1
+                    self.finish("information", self.k.jobs[key].run())
+                    self.k.rails.skills.assert_called_with(days, end)
+                self.assertNotIn(key, self.k.jobs)
+                self.assertEqual(self.k.screen.skills_days, days)
+                self.assertEqual(self.frames[-1].data["information"], rows)
+                self.information_card(uid, "skills")
+                self.assertEqual(self.k.screen.skills_days, next_days)
+                self.finish("information", ())
+                self.assertEqual(self.k.data["information"], ())
+
+    def test_skills_read_failure_retries_and_refresh_keeps_the_selected_period(self):
+        self.preload()
+        self.information_card("CC", "skills")
+        self.finish("information", error=OSError("offline"))
+        self.assertTrue(self.k.data["skills_error"])
+        self.assertEqual(self.k.screen.skills_days, 1)
+        self.at = self.k.next_refresh
+        self.k.tick()
+        self.finish("information", ())
+        self.finish("information", tuple(Skill(str(i), "Wood", "1", 1) for i in range(4)))
+        self.assertFalse(self.k.data["skills_error"])
+        self.at = self.k.next_refresh
+        self.k.tick()
+        self.finish("information", ())
+        self.assertEqual(self.k.screen.skills_days, 7)
+        self.assertEqual(self.k.data["information"], ())
+        self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
+
     def test_skills_retaps_change_window_and_discard_late_results_without_extending_visit(self):
         self.preload()
         self.information_card("CC", "skills")
         first = self.k.screen_tag()
         self.k.jobs["information", first].set_running_or_notify_cancel()
         deadline = self.k.screen.entered + INFORMATION_SECONDS
-        for days in (7, 30, 30):
+        for days in (3, 30, 60, 90, 90):
             self.at += 3
             self.information_card("CC", "skills")
             self.assertEqual(self.k.screen.skills_days, days)
@@ -974,7 +1017,6 @@ class Controller(unittest.TestCase):
         self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
 
     def test_cloud_worker_cannot_replace_a_greeting_and_palette_survives_a_failed_fetch(self):
-        from welcomepi.data import Skill
         self.preload()
         self.information_card("CC", "skills")
         self.finish("palette", {"4": "#123456"})
