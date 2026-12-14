@@ -122,6 +122,10 @@ When the kiosk is awake and outside a retry delay, a fresh change on one of the 
 | Busy Times | `checkins` |
 | Impact | `tool_checkouts`, `volunteer_credits`, `volunteer_tasks`, `volunteer_events`, `eventbrite_events`, `members` |
 
+While **Skills** is open, fresh `tool_checkouts` notices bypass the usual 15-second delay. WelcomePi queues the operation, checkout ID and receipt time. It rechecks the selected period in MongoDB and redraws the cloud. If notices arrive during a read, one follow-up read replaces the stale result. Shop and tool edits keep the ordinary refresh schedule.
+
+Only an `insert` can move a tool into first place. The last eligible checkout received wins, even in a group approval. The kiosk ignores retained or stale messages and deduplicates insert IDs for the visit. An `update`, `replace` or `delete` can remove a revoked or deleted sign-off without promoting an older approval. No new topic grants are needed. [Skills scoring and display](README.md#activity-cards)
+
 For the three shared Rails feeds, insert, update, replace and delete deliveries invalidate the matching RAM entry on every screen. The kiosk reads current JSON over HTTPS and ignores document fields. Delayed deliveries can also invalidate a feed. Each feed combines notifications into a single pending refresh. Changes that arrive during a read invalidate its rows. The next change-driven read waits until at least 15 seconds after the previous start. A failure of both Rails and MongoDB starts a separate retry delay of 5, 10, 20, 40, 80, 160 and finally 300 seconds. New messages preserve that deadline. During dim or sleep the Pi discards the entry and waits for wake. These subscriptions already exist on ChangeStream2MQTT. [Feed lifetimes and fallback](README.md#volunteer-board-and-eventbrite-agenda)
 
 Workshop Activity uses the existing floorplan subscriptions. Each workshop keeps the strongest valid live reading per ten-minute interval in memory. Retained deliveries still update the lamps. History excludes retained deliveries and synthetic decay. See the [card displays](README.md#activity-cards).

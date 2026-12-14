@@ -559,6 +559,8 @@ class Kiosk:
             return
         error = future.exception()
         if isinstance(error, CancelledError):
+            if name == "cloud_image":
+                return  # A superseded layout needs no database retry.
             if name != "snapshot" or tag == self.epoch:
                 self.deferred(name)
             return
@@ -760,6 +762,9 @@ class Kiosk:
                 self.dirty = True
                 return
             if name == "information" and self.screen.page == "skills":
+                session = self.screen.skills
+                if session.reading != session.revision:
+                    return  # A newer MQTT notice already requires another read.
                 self.data["skills_error"] = bool(error)
                 self.dirty = True
                 if not error:
@@ -767,8 +772,9 @@ class Kiosk:
                     fallback = {1: 7, 7: 30}.get(self.screen.skills_days)
                     if fallback and "information" not in self.data and len(value) < 4:
                         self.screen.skills_days = fallback
-                        self.submit("information", tag, self.rails.skills, fallback, self.data["skills_end"])
+                        self.load_skills(self.data["skills_end"])
                         return
+                    session.accept(value)
                     self.data["information"] = value
                     if self.data.pop("cloud_error", False):
                         self.data.pop("cloud_tag", None)
@@ -854,8 +860,14 @@ class Kiosk:
         self.rails.attendance_enabled = self.attendance.online = enabled
         self.set_board_rows("attendance_enabled", enabled)
 
-    def information_changed(self, collection, received):
+    def information_changed(self, collection, received, operation=None, checkout=None):
         self.feed_changed(collection)
+        if self.screen.skills and collection == "tool_checkouts":
+            if received >= self.screen.entered and self.screen.skills.change(operation, checkout):
+                if self.cloud_cancel is not None:
+                    self.cloud_cancel.set()
+                self.data.pop("cloud_tag", None)
+            return
         if self.screen.page in ("agenda", "welcome") and self.screen.member:
             if collection in ("reservations", "shops", "tools"):
                 self.agenda_changes.add("reservations")
@@ -1175,6 +1187,13 @@ class Kiosk:
         if self.screen.scope and self.screen.local and self.presented_agenda == self.screen_tag():
             self.submit("request_queue", self.screen_tag(), self.rails.approvable_requests, self.screen.scope, self.wall())
 
+    def load_skills(self, now):
+        session = self.screen.skills
+        session.reading = session.revision
+        self.data["skills_end"] = now
+        self.submit("information", self.screen_tag(), self.rails.skills, self.screen.skills_days, now,
+                    tuple(session.candidates))
+
     def refresh(self, now):
         tag, member = self.screen_tag(), self.screen.member
         if self.screen.local and member.reads_approver_assignment:
@@ -1202,8 +1221,7 @@ class Kiosk:
             end = self.data["busy_end"] - timedelta(days=self.data["busy_days"])
             self.submit("information", tag, self.rails.busy_slice, end)
         elif self.screen.page == "skills":
-            self.data["skills_end"] = now
-            self.submit("information", tag, self.rails.skills, self.screen.skills_days, now)
+            self.load_skills(now)
             self.submit("palette", tag, portal.shop_colors, self.settings.rails_uri, self.settings.rails_http_headers)
         elif self.screen.page == "workshopactivity":
             rows = self.occupancy.activity(self.clock())
@@ -1261,7 +1279,10 @@ class Kiosk:
         return self.data.get("layout_pages")
 
     def cloud_image(self, *layout):
-        tag = (*self.screen_tag(), *layout)
+        session = self.screen.skills
+        if session.loaded != session.revision:
+            return None
+        tag = (*self.screen_tag(), session.loaded, *layout)
         if self.data.get("cloud_tag") != tag:
             if self.cloud_cancel is not None:
                 self.cloud_cancel.set()
@@ -1562,6 +1583,10 @@ class Kiosk:
                 interval = float("inf") if self.screen.page in ("agenda", "welcome") else 15
             self.refresh(now)
             self.next_refresh = at + interval
+        elif (self.screen.skills and self.screen.skills.reading != self.screen.skills.revision
+              and ("information", self.screen_tag()) not in self.jobs):
+            # Coalesce a burst behind one active read without delaying the scheduled palette refresh.
+            self.load_skills(now)
         self.refresh_feeds(at, now)
 
     def wait_seconds(self):

@@ -238,6 +238,8 @@ The [Tool Discovery card](../tools/WelcomePi/README.md#tool-discovery) runs insi
 
 The `skills` card groups new sign-offs by public tool. Its opening read checks 24 hours, expanding to seven days and then 30 days while fewer than four distinct tools qualify. Each retap selects the next longer period among 3, 30, 60 and 90 days. Refreshes keep that period. A read failure shows **Sign-off data temporarily unavailable** and the kiosk retries on refresh. The single-screen cloud groups tools by workshop. The kiosk reads the palette over public HTTPS and uses its last successful colors or the bundled palette offline.
 
+For Skills, MongoDB sums 10 points per sign-off through 15 minutes, 4 through two hours, 2 through 24 hours and 1 thereafter. These display scores leave weekly impact totals unchanged. Fresh `tool_checkouts` MQTT events trigger an immediate background read while Skills is open. The last eligible insert received takes first place by one point through retaps and refreshes. A newer qualifying approval replaces it. Revoking or deleting the winning checkout clears its lead, and a new visit starts without a winner. The kiosk discards superseded reads and renders. [Live checkout updates](../tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
+
 The `busytimes` card reads only door timestamps, one 24-hour window at a time. It preserves completed slices on read failure and retries the missing slice on refresh. The `workshopactivity` card collects twelve ten-minute peaks per workshop from live MQTT and refreshes its view once a minute. All three run inside the existing kiosk daemon. [Activity card operation](../tools/WelcomePi/README.md#activity-cards)
 
 The `impact` card combines makerauth sign-offs, net volunteer points, hosted events,
