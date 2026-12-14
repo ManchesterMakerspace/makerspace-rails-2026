@@ -295,7 +295,7 @@ For **MIFARE Classic 1K or 4K**, use an NDEF writer that supports Classic. The k
 | `checkins` | Recorded door check-ins in the past 24 hours, newest first, including repeat visits. Each row shows the first name, last initial when known, and Manchester-local date and time. |
 | `rates` | The signup page’s **Membership Options**, with active promotions first, then regular plans. Includes prices, descriptions, household coverage and promotion end dates when available. |
 | `reservations` | Ongoing bookings across shops and starts within `RESERVATIONS_TIMEFRAME` hours (default 8). Shows title, short member name, shop/tools, time range and status. Current bookings are marked **In progress**. |
-| `skills` | **What Makers Are Learning**. Shop-colored tool names, sized by sign-off count. Lift and retap to expand from 24 hours to seven days and then 30 days. |
+| `skills` | **What Makers Are Learning**. The word cloud starts with 24 hours and expands automatically to seven or 30 days when few tools have new sign-offs. Lift and retap to look back up to 90 days. |
 | `busytimes` | **Busy Times**. A weekday-by-hour heatmap of recorded check-ins that fills from one to seven days. |
 | `workshopactivity` | **Workshop Activity**. Two hours of sensor readings by workshop. |
 | `impact` | **This Week at the Makerspace** shows community totals for the past seven days. The spotlight at the top cycles through the positive totals and their explanations once a minute. |
@@ -342,7 +342,9 @@ Target 10 fps, require at least 8 fps per animation measurement and at most 500 
 
 #### Activity cards
 
-**Skills** counts new tool sign-offs for visible tools and workshops. The kiosk reads the selected period when opened or refreshed. It excludes revoked sign-offs, renewals and reinstatements. Lift and retap the same card for seven days and again for 30 days. Further taps keep the 30-day view until the session ends. Larger type means more checkouts. Each tool uses its shop color from `GET /api/public/shop_colors`, with the last successful palette or built-in colors available offline.
+**Skills** counts new sign-offs for visible tools and workshops. The first tap checks the past 24 hours. If fewer than four different tools have new sign-offs, the kiosk checks seven days, then 30 days if the count is still below four. The automatic search stops at 30 days even if the cloud is empty. Multiple sign-offs for the same tool affect its font size but count as one tool. The kiosk excludes revoked sign-offs, renewals and reinstatements.
+
+The heading shows the selected period. Lift and retap the same Skills card to move to the next longer period among 3, 30, 60 and 90 days. A seven-day cloud advances to 30 days and a 30-day cloud advances to 60 days. Refreshes keep the selected period. Further taps at 90 days leave the cloud in place. Each tool uses its shop color from `GET /api/public/shop_colors`, with the last successful palette or built-in colors available offline.
 
 The cloud stays on one screen. Tools from the same workshop appear together in the shop’s color. When space permits, the most frequently checked-out tool has letters three times as tall as the least frequent one. The logarithmic scale gives tools with intermediate counts distinct sizes, and ties receive the same font size. The layout spreads names across the available width and height, keeping more space between workshops than within each group. A color key identifies the workshops.
 
@@ -352,7 +354,7 @@ Long names wrap at spaces. When space is tight, the screen compresses the font-s
 
 **Workshop Activity** shows the peak sensor signal reported for each workshop in twelve ten-minute intervals ending with the current interval. It refreshes once a minute. A slashed interval means no valid live message was received. A pale interval records an explicit zero. History starts at kiosk startup and uses live MQTT receipts, independent of the current lamp colors and their fade timer.
 
-On a commissioning Pi Zero W at 720p, test both orientations and the configured insets. Watch Busy Times fill, interrupt a history read, and retap Skills rapidly during slow reads. With a dense 30-day cloud open, sample the daemon with `top -p "$(systemctl show -p MainPID --value welcomepi.service)"` over the 15-minute visit. Check CPU and resident memory against the board, and verify a warm fob submits its greeting within 500 ms during a chart read and a LAN image encode.
+On a commissioning Pi Zero W at 720p, test both orientations and the configured insets. Watch Busy Times fill, interrupt a history read, and retap Skills rapidly during slow reads. With a dense 90-day cloud open, sample the daemon with `top -p "$(systemctl show -p MainPID --value welcomepi.service)"` over the 15-minute visit. Check CPU and resident memory against the board, and verify a warm fob submits its greeting within 500 ms during a chart read and a LAN image encode.
 
 #### Weekly impact
 
@@ -406,4 +408,4 @@ On each target model, verify the following using test accounts and fobs.
 
 11. On a commissioning Pi Zero, start without HDMI and open the LAN viewer. Reconnect the monitor and reload the viewer during a local greeting, a card session, and after dimming. Confirm the web image always shows the full-brightness public board. During a board page change, repeat the warm-cache fob test in step 3 and check the 500 ms greeting target while the Pi encodes the full-HD image. After a real door scan, compare the two scan times and the MQTT receipt times on `/stats.html`.
 
-The [wiki release patch](wiki-release.patch) updates **Check-In Activity**, **Troubleshooting** and **WelcomePi updates**. Release these pages once the entrance display runs all ten information screens and the wildcard, the NDEF diagnostics, the board updates and the LAN viewer, the matching setup script and updater are deployed, and the cached Rails feeds are running on the pilot kiosk. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.
+The [wiki release patch](wiki-release.patch) updates **Check-In Activity**, **Troubleshooting** and **WelcomePi updates**. Release these pages once the entrance display runs all ten information screens with the updated Skills ranges, the wildcard, the NDEF diagnostics, the board updates and the LAN viewer, the matching setup script and updater are deployed, and the cached Rails feeds are running on the pilot kiosk. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.

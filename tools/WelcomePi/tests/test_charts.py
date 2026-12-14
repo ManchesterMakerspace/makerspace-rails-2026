@@ -1,14 +1,29 @@
 from datetime import datetime
 from itertools import combinations
 from unittest import TestCase
+from unittest.mock import patch
 
 from welcomepi.cloud import cloud_labels, cloud_layout, ranked_skills
 from welcomepi.data import Skill
-from welcomepi.render import render
+from welcomepi.render import Canvas, render
 from welcomepi.state import Screen, UTC
 
 
 class Charts(TestCase):
+    def test_skills_header_and_retap_hint_follow_the_displayed_window(self):
+        screen = Screen(0)
+        screen.show_information("skills", "AB", 0)
+        for days, following in ((1, 3), (3, 30), (7, 30), (30, 60), (60, 90), (90, None)):
+            with self.subTest(days=days):
+                screen.skills_days = days
+                with patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as labels:
+                    render((800, 480), screen, datetime.now(UTC), {"information": ()})
+                text = [c.args[3] for c in labels.call_args_list]
+                period = "24 hours" if days == 1 else f"{days} days"
+                self.assertIn(f"New tool checkouts  ·  Past {period}", text)
+                hints = [label for label in text if label.startswith("Tap again")]
+                self.assertEqual(hints, [f"Tap again for {following} days"] if following else [])
+
     def test_cloud_prioritizes_count_then_underrepresented_shop(self):
         rows = [Skill("Saw", "Wood", "1", 5000), Skill("Lathe", "Wood", "1", 1),
                 Skill("Mill", "Metal", "2", 1), Skill("Drill", "Metal", "2", 1)]

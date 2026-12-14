@@ -295,12 +295,12 @@ def draw_cloud(skills, size, width, height, stroke, paper, ink, palette, cancel=
 
 
 def skills_chart(canvas, screen, data, bounds):
-    cue = {1: "Tap again for 7 days", 7: "Tap again for 30 days", 30: ""}[screen.skills_days]
+    skills = data.get("information")
     top, bottom = bounds
-    if cue:
+    if skills is not None and not screen.wild and (days := screen.next_skills_days):
+        cue = f"Tap again for {days} days"
         top, bottom, footer = canvas.reserve_footer(bounds, canvas.line, canvas.pad // 2)
         canvas.text(canvas.w // 2, footer, fit(cue, canvas.bold, canvas.width), canvas.bold, anchor="mt")
-    skills = data.get("information")
     if data.get("skills_error"):
         message = "Sign-off data temporarily unavailable"
     elif skills is None:

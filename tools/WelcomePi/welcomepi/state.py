@@ -204,6 +204,10 @@ class Screen:
         self.skills_days = 1
         self.last_activity = max(self.last_activity, at)
 
+    @property
+    def next_skills_days(self):
+        return next((days for days in (3, 30, 60, 90) if days > self.skills_days), None)
+
     def greet_record(self, name, at):
         first = name.split()[0]
         if self.page in ("checkouts", "details"):
