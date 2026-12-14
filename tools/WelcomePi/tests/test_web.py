@@ -23,7 +23,7 @@ from welcomepi.render import DARK, LIGHT, lamp_strip, render
 from welcomepi.snapshot import Snapshot
 from welcomepi.state import Screen, UTC
 from welcomepi.web import BoardServer, WebState, serve, system_statistics
-from welcomepi.web_board import FULL_HD, WebBoard, encode_board
+from welcomepi.web_board import FULL_HD, PORTRAIT_HD, WebBoard, encode_board
 
 
 NOW = datetime(2026, 12, 2, 17, tzinfo=UTC)
@@ -386,7 +386,7 @@ class PublicFrames(unittest.TestCase):
         self.addCleanup(self.k.close)
         self.k.submit = Mock()  # No database or broker is needed to render these frames.
 
-    def frame(self):
+    def frame(self, size=FULL_HD):
         self.k.tick()
         future = self.k.web_board.future
         if future is not None:
@@ -394,8 +394,35 @@ class PublicFrames(unittest.TestCase):
             self.k.tick()
         png = self.k.stats.image()
         with Image.open(BytesIO(png)) as image:
-            self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+            self.assertEqual((image.format, image.size), ("PNG", size))
             return image.convert("RGB")
+
+    def test_explicit_rotation_sets_upright_lan_layout_even_when_headless(self):
+        for rotation, size in (("left", (1080, 1920)), ("right", (1080, 1920)), ("normal", (1920, 1080))):
+            with self.subTest(rotation=rotation):
+                self.k.web_board.close()
+                self.k.web_board = WebBoard(self.k.stats, replace(SETTINGS, rotation=rotation))
+                actual = self.frame(size)
+                strip = lamp_strip(size, Screen(0), self.k.variant, False, SETTINGS.insets, self.k.lamps)
+                expected, _ = render(size, Screen(0), NOW, self.k.board_data, variant=self.k.variant,
+                                     insets=SETTINGS.insets, strip=strip)
+                self.assertIsNone(ImageChops.difference(actual, expected).getbbox())
+
+    def test_auto_rotation_reuses_upright_portrait_frame_then_reencodes_on_change(self):
+        self.display.output = Mock(size=PORTRAIT_HD, angle=270)
+        with patch("welcomepi.web_board.render", side_effect=AssertionError("Repeated portrait render")):
+            portrait = self.frame(PORTRAIT_HD)
+        self.assertIsNone(ImageChops.difference(portrait, self.display.output.present.call_args.args[0]).getbbox())
+        self.display.output = Mock(size=(1280, 720), angle=180)
+        self.frame()
+
+    def test_rotation_change_discards_in_flight_png(self):
+        self.k.tick()
+        self.k.web_board.future.result(timeout=10)
+        self.display.output = Mock(size=(720, 1280), angle=90)
+        self.k.tick()
+        self.assertIsNone(self.k.stats.image())
+        self.frame(PORTRAIT_HD)
 
     def offer_photo(self, color, caption="Camera at noon"):
         self.assertTrue(self.k.snapshot_slot.acquire(False))
@@ -722,18 +749,18 @@ class PublicFrames(unittest.TestCase):
         second = self.frame()
         self.assertIsNotNone(ImageChops.difference(first, second).getbbox())
         self.at = 9
-        self.display.output = Mock(size=(480, 800))
-        portrait = self.frame()
+        self.display.output = Mock(size=(480, 800), angle=90)
+        portrait = self.frame(PORTRAIT_HD)
         physical, = self.display.output.present.call_args.args
         self.assertEqual(physical.size, (480, 800))
-        self.assertEqual(portrait.size, FULL_HD)
+        self.assertEqual(portrait.size, (1080, 1920))
         self.k.set_board_rows("recent", [("New", "10 AM")])
         self.display.output.present.side_effect = OSError("HDMI unplugged")
         with self.assertLogs("welcomepi.app", "WARNING"):
-            self.frame()
+            self.frame(PORTRAIT_HD)
         self.display.output = None
         self.at = 4 * 3600
-        self.frame()
+        self.frame(PORTRAIT_HD)
         self.assertEqual(self.k.screen.page, "sleep")
         self.assertEqual(self.k.web_board.variant, 1)
         reads = [call.args for call in self.k.submit.call_args_list if call.args[0] == "bounties"]

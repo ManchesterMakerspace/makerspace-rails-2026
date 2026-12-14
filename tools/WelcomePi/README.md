@@ -16,7 +16,7 @@ For a **Pi Zero W at 720p**, follow the [step-by-step setup guide](setup-pi0.MD)
    ssh makeradmin@welcomepi.local
    ```
 
-4. On the Pi, run the installer and edit the service environment. Supply the [site credentials](#configuration-and-access) and set `WELCOMEPI_HDMI_PORT` using the table below. Then run `sudo reboot`. The Pi 4/5 installer leaves the HDMI resolution to KMS and preserves any existing per-connector `video=` mode.
+4. On the Pi, run the installer and edit the service environment. Supply the [site credentials](#configuration-and-access) and set `WELCOMEPI_HDMI_PORT` using the table below. Then run `sudo reboot`. Installation restores automatic KMS resolution on the selected socket by removing a simple resolution override. On first install, connect only the intended monitor if you need to protect the other socket's settings. [Check and change HDMI resolution](#check-and-change-hdmi-resolution)
 
    ```sh
    cd ~/WelcomePi
@@ -36,6 +36,41 @@ For a **Pi Zero W at 720p**, follow the [step-by-step setup guide](setup-pi0.MD)
 
 To switch sockets later, change `WELCOMEPI_HDMI_PORT` in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi.service`.
 
+### Check and change HDMI resolution
+
+Run `welcomepi-resolution` over SSH while the kiosk is running. Without a mode option it only inspects the display. Use `sudo` to read the root-only service file and access KMS if needed.
+
+```sh
+sudo welcomepi-resolution
+sudo welcomepi-resolution --hdmi-port 1
+```
+
+A 1080p panel operating at 720p produces this report.
+
+```text
+HDMI0 (HDMI-A-1)
+Native resolution: 1920x1080
+Current resolution: 1280x720
+```
+
+The command reads the monitor's EDID and compares it with the active KMS dimensions before rotation. The current resolution appears only when different. If there is no unique native mode, a usable preferred timing is labelled **EDID preferred**. An incomplete inspection exits with an error. Wake the monitor, check its input and cable, and run `kmsprint`.
+
+The command reads `WELCOMEPI_HDMI_PORT` from `/etc/welcomepi.env`. With `auto` or no setting it selects the first connected HDMI output. A fixed port stays selected even when unplugged. If the file is unreadable the command warns and needs exactly one connected display. Add `--hdmi-port 0` or `--hdmi-port 1` to any command to select a socket for one run without changing the service setting.
+
+| Command | At the next boot |
+| --- | --- |
+| `sudo welcomepi-resolution --use-welcomepi-preferred` | Apply the installer setting. Zero W uses 1280 × 720 at 60 Hz. Pi 4B and Pi 5 use automatic KMS selection. |
+| `sudo welcomepi-resolution --reset-to-native` | Remove the selected resolution override on any board. KMS follows a replacement monitor and chooses a supported mode, which may be below the panel's native resolution. |
+| `sudo welcomepi-resolution --hdmi-port 1 --reset-to-native` | Restore automatic selection on HDMI1 only. |
+
+Choose one mode option at a time. The command edits the selected port's `video=` argument in `/boot/firmware/cmdline.txt` and retains the first `cmdline.txt.welcomepi-backup`. If the target differs from the active mode, it warns that a reboot is required, even on a repeat run. Run `sudo reboot` when ready, then inspect again. The command never reboots or restarts the kiosk.
+
+If automatic selection would discard rotation or other settings, the command leaves the entry intact. For a rotated mount, set `WELCOMEPI_ROTATION=left` or `right` in `/etc/welcomepi.env`, review and remove the corresponding rotation option from the selected entry in the single-line `cmdline.txt`, then retry. Standalone requests that cannot apply their setting exit with an error.
+
+Each `sudo bash setup.sh install` reapplies the board policy. If KMS or EDID is unavailable, installation warns and continues, applying the policy only to a known socket. With no monitor, the Zero W's sole output or a configured fixed port is sufficient. If selection is ambiguous or an entry is protected, the installer leaves its mode alone. Boot file write failures stop setup.
+
+The installer requires `edid-decode` and DejaVu Sans. It also tries to install `fonts-roboto-unhinted`. WelcomePi prefers Roboto when available and can continue with DejaVu Sans if installation fails. On an existing Pi, repeat the workstation transfer and host installation to get the command and packages. Automatic runtime updates alone do not install them.
+
 ### Adjust overscan and text weight
 
 If the monitor cuts off the top and right edges, try these values in `/etc/welcomepi.env`. Restart with `sudo systemctl restart welcomepi.service` and adjust the pixel counts to fit your monitor.
@@ -48,7 +83,7 @@ WELCOMEPI_FONT_STROKE=1
 
 Set `WELCOMEPI_INSET` for a margin on all four sides (default 0). Each of `WELCOMEPI_INSET_TOP`, `WELCOMEPI_INSET_RIGHT`, `WELCOMEPI_INSET_BOTTOM` and `WELCOMEPI_INSET_LEFT` replaces that side's value, including when set to 0. Edges follow the upright picture on a rotated monitor. The kiosk lays out every page inside the remaining space and fills the margins with black.
 
-The occupancy strip fits between the left and right insets, against the top or bottom inset opposite the title bar. The LAN board uses the same pixel margins on its 1920 × 1080 image, even when the monitor is disconnected or displaying a member page.
+The occupancy strip fits between the left and right insets, against the top or bottom inset opposite the title bar. The LAN board uses the same pixel margins in either orientation, even when the monitor is disconnected or displaying a member page.
 
 `WELCOMEPI_FONT_STROKE` thickens text on every screen. Start with 1 pixel for small labels. The supported range is 0 (default) through 3 pixels.
 
@@ -72,9 +107,10 @@ Select **Raspberry Pi OS Lite (32-bit)** for Trixie or **Legacy Lite (32-bit)** 
 
 ```sh
 sudo apt update
-sudo apt install python3-venv python3-kms++ kms++-utils python3-pil python3-pymongo \
+sudo apt install python3-venv python3-kms++ kms++-utils edid-decode python3-pil python3-pymongo \
   python3-dnspython python3-paho-mqtt python3-qrcode python3-serial python3-usb1 \
   libusb-1.0-0 i2c-tools iproute2 ca-certificates fonts-dejavu-core librsvg2-bin tzdata
+sudo apt install fonts-roboto-unhinted || echo 'Roboto unavailable. Using DejaVu Sans.'
 sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin welcomepi
 sudo install -d /opt/welcomepi
 sudo cp -R welcomepi requirements.txt /opt/welcomepi/
@@ -178,8 +214,10 @@ Open `http://welcomepi.local:8080/index.html` from a signage browser on the kios
 | GET path | What the Pi serves |
 | --- | --- |
 | `/index.html` | A viewer that fits the entire image to the browser window and reloads every three minutes. |
-| `/index.image` | The latest complete 1920 × 1080 PNG of the public board at normal brightness. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
+| `/index.image` | The latest complete public board PNG at normal brightness, 1920 × 1080 landscape or 1080 × 1920 portrait. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
 | `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current values. |
+
+The LAN board stays upright. `WELCOMEPI_ROTATION=left` or `right` selects portrait even without a monitor. `normal` selects landscape. With `auto`, a detected 90° or 270° rotation selects portrait. The Pi remembers the last detected orientation through standby and disconnection and starts in landscape until the first detection. The HDMI pixel resolution does not limit the LAN image.
 
 The Pi caches the normal public PNG and any current public snapshot PNG in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders, volunteer opportunities and, on a scoped station, current and upcoming reservations. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
 

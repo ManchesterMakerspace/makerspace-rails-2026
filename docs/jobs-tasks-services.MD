@@ -120,10 +120,27 @@ reservation polls resolve display names from its cached members. Dimmed and slee
 kiosks continue LAN rendering from RAM.
 A background worker encodes the current public page
 at full brightness after HDMI presentation when a monitor is showing the board.
+The board is upright at 1080 × 1920 for either quarter-turn and 1920 × 1080
+otherwise. Automatic rotation retains the last detected orientation through
+standby and cable loss. A matching full-brightness public frame can be reused.
 An encoding failure keeps the last complete image available and retries after
 five seconds. If the port is occupied, the display continues operating and the
 listener retries after 30 seconds. Restarting the service clears the image and
 receipt statistics. [LAN viewer and statistics](../tools/WelcomePi/README.md#view-the-board-and-daemon-statistics-on-the-lan)
+
+[WelcomePi HDMI setup](../tools/WelcomePi/README.md#check-and-change-hdmi-resolution)
+installs `edid-decode`, attempts Roboto with DejaVu Sans as fallback, and installs
+`welcomepi-resolution` separately from runtime updates. Run it on the Pi to compare
+the selected monitor's EDID with active KMS dimensions. `--hdmi-port 0` or
+`--hdmi-port 1` overrides the configured selection for one run. With sudo,
+`--use-welcomepi-preferred` reapplies the installer policy of 720p60 on Zero W
+and automatic KMS selection on Pi 4B/5. `--reset-to-native` removes a simple
+resolution override on any board. Both use the installer lock, back up the original
+`cmdline.txt`, and warn when reboot is needed. A missing display reading does
+not block a known socket's boot setting. Ambiguous selection or conflicting
+options leave the mode intact and fail a standalone change. Installation warns
+and continues in those cases. A boot write failure stops either operation.
+The command reports directly to the terminal and never restarts the service.
 
 The standalone [WelcomePi systemd service](../tools/WelcomePi/welcomepi.service)
 runs `python -m welcomepi` on the entrance Pi. Install, start, stop, and inspect
