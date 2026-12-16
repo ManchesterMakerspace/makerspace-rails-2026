@@ -1656,7 +1656,7 @@ def run(settings, display, stop, art_revision=lambda: 0):
     broker = Thread(target=listen_mqtt, args=(settings, kiosk.emit, stop, kiosk.stats), daemon=True, name="MQTT")
     web = Thread(target=serve, args=(kiosk.stats, stop), daemon=True, name="HTTP")
     try:
-        kiosk.reporter = iotplotter.start(settings)
+        kiosk.reporter = iotplotter.start(settings, kiosk.stats)
         broker.start()
         web.start()
         kiosk.tick()

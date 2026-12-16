@@ -21,6 +21,7 @@ LOG = logging.getLogger(__name__)
 GRAPHS = ("cards_read", "cards_member", "cards_invalid", "cards_unregistered", *NDEF_COMMANDS)
 HOUR = 3600
 RETENTION = 24 * HOUR
+DETAIL_BYTES = 1024
 
 
 def hour_start(seconds):
@@ -88,10 +89,31 @@ def publish(feed, key, rows):
         return response.status
 
 
+def preview(raw, key):
+    # The LAN stats page is public. Redact a reflected key even if it straddles
+    # the preview boundary, and never copy the response into logs or the cache.
+    secret = key.encode()
+    boundary = raw.find(secret, max(0, DETAIL_BYTES - len(secret) + 1))
+    end = boundary if 0 <= boundary < DETAIL_BYTES else DETAIL_BYTES
+    safe = raw[:end].replace(secret, b"[redacted]")
+    detail = safe[:DETAIL_BYTES].decode("utf-8", errors="replace").strip()
+    return detail + ("…" if len(raw) > end or len(safe) > DETAIL_BYTES else "")
+
+
+def rejection_detail(error, key):
+    try:
+        body = error.read(DETAIL_BYTES + len(key))
+    except (OSError, HTTPException, ValueError):
+        body = b""
+    raw = body if body.strip() else str(error.reason or "").encode("utf-8")
+    return preview(raw, key)
+
+
 class History:
     """Single-owner counters. A missing interval means no verified reader coverage."""
-    def __init__(self, feed, key, path, now):
+    def __init__(self, feed, key, path, now, stats=None):
         self.feed, self.key, self.path = feed, key, path
+        self.stats = stats
         self.rows = restore(path, feed, now)
         self.dirty = False
         self.full_hour = None
@@ -147,13 +169,25 @@ class History:
                  if stamp + HOUR + PERSONAL_SECONDS <= now}
         if not ready:
             return
+        if self.stats:
+            self.stats.set_iotplotter(self.feed, now, "Uploading")
         try:
             status = publish(self.feed, self.key, ready)
+            detail = "" if status == 200 else f"HTTP {status}"
         except HTTPError as error:
             status = error.code
-            error.close()
-        except (OSError, HTTPException, ValueError):
+            with error:
+                detail = f"HTTP {status} {rejection_detail(error, self.key)}".rstrip()
+        except (OSError, HTTPException, ValueError) as error:
             status = None
+            reason = getattr(error, "reason", error)
+            if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+                detail = "Upload timed out"
+            else:
+                message = preview(str(reason).encode("utf-8", errors="replace"), self.key)
+                detail = f"Upload failed ({message or type(reason).__name__})"
+        if self.stats:
+            self.stats.set_iotplotter(self.feed, now, detail)
         if status == 200:
             for stamp in ready:
                 del self.rows[stamp]
@@ -171,8 +205,8 @@ class History:
 
 
 class Reporter:
-    def __init__(self, feed, key):
-        self.feed, self.key = feed, key
+    def __init__(self, feed, key, stats=None):
+        self.feed, self.key, self.stats = feed, key, stats
         self.events = Queue()
         self.thread = Thread(target=self.run, name="IoTPlotter", daemon=True)
 
@@ -187,7 +221,7 @@ class Reporter:
         self.thread.join(timeout=7)
 
     def run(self):
-        history = History(self.feed, self.key, cache_path(self.feed, os.environ), time.time())
+        history = History(self.feed, self.key, cache_path(self.feed, os.environ), time.time(), self.stats)
         while True:
             try:
                 event = self.events.get(timeout=10)
@@ -210,13 +244,15 @@ class Reporter:
             history.flush(time.time(), time.monotonic())
 
 
-def start(settings):
+def start(settings, stats=None):
     feed, key = settings.iotplotter_feed_id, settings.iotplotter_api_key
     if not feed and not key:
         return None
     if not re.fullmatch("[0-9]+", feed) or not re.fullmatch("[!-~]+", key):
         LOG.warning("IoTPlotter disabled, check IOTPLOTTER_FEED_ID and IOTPLOTTER_API_KEY")
         return None
-    reporter = Reporter(feed, key)
+    if stats:
+        stats.set_iotplotter(feed)
+    reporter = Reporter(feed, key, stats)
     reporter.thread.start()
     return reporter

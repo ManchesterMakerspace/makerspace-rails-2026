@@ -12,9 +12,11 @@ from threading import Event, Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from PIL import Image, ImageChops
 
+from welcomepi import iotplotter
 from welcomepi.app import Kiosk, run
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt
@@ -93,6 +95,57 @@ class HttpViews(unittest.TestCase):
         with Image.open(BytesIO(body)) as image:
             image.load()
             self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+
+    def test_iotplotter_status_links_to_feed_only_when_configured(self):
+        with patch("welcomepi.iotplotter.Reporter") as worker:
+            for feed, key in (("", ""), ("123", ""), ("bad/path", "secret")):
+                config = replace(SETTINGS, iotplotter_feed_id=feed, iotplotter_api_key=key)
+                self.assertIsNone(iotplotter.start(config, self.state))
+                html = self.get("/stats.html")[2]
+                self.assertIn(b"IOTPlotter</th><td>unconfigured</td>", html)
+                self.assertNotIn(b"iotplotter.com", html)
+            worker.assert_not_called()
+            config = replace(SETTINGS, iotplotter_feed_id="123", iotplotter_api_key="secret")
+            iotplotter.start(config, self.state)
+            worker.assert_called_once_with("123", "secret", self.state)
+            html = self.get("/stats.html")[2]
+            self.assertIn(b'href="https://iotplotter.com/user/feed/123"', html)
+            self.assertIn(b">Awaiting first upload</a>", html)
+            self.assertNotIn(b"secret", html)
+
+    def test_iotplotter_upload_reports_attempt_time_rejection_timeout_and_recovery(self):
+        now = NOW.timestamp()
+        history = iotplotter.History("123456789012345678", "private-key", None, now, self.state)
+        history.record("cards_read", int(now) - 7200)
+        link = 'IOTPlotter</th><td><a href="https://iotplotter.com/user/feed/123456789012345678"'
+
+        def reject(*args):
+            html = self.get("/stats.html")[2].decode()
+            self.assertIn(link, html)
+            self.assertIn(">2026-12-02 12:00:00 EST</a> — Uploading", html)
+            body = BytesIO(b"invalid <script> & private-key")
+            raise HTTPError("url", 429, "Too many requests", {}, body)
+
+        with patch.object(iotplotter, "publish", side_effect=reject), self.assertLogs(iotplotter.LOG) as logs:
+            history.flush(now, 0)
+        html = self.get("/stats.html")[2].decode()
+        self.assertIn(link, html)
+        self.assertIn(">2026-12-02 12:00:00 EST</a> — HTTP 429 invalid &lt;script&gt; &amp; [redacted]", html)
+        self.assertNotIn("private-key", html + str(logs.output))
+        self.assertNotIn("invalid", str(logs.output))
+        with patch.object(iotplotter, "publish", side_effect=[URLError(TimeoutError()), 200]) as post:
+            history.flush(now + 59, 59)
+            post.assert_not_called()
+            self.assertIn(b"HTTP 429", self.get("/stats.html")[2])
+            history.flush(now + 60, 60)
+            html = self.get("/stats.html")[2].decode()
+            self.assertIn(">2026-12-02 12:01:00 EST</a> — Upload timed out", html)
+            self.assertNotIn("HTTP 429", html)
+            history.flush(now + 180, 180)
+            html = self.get("/stats.html")[2].decode()
+            self.assertIn(link, html)
+            self.assertIn(">2026-12-02 12:03:00 EST</a></td>", html)
+            self.assertNotIn("timed out", html)
 
     def test_stats_show_installed_main_script_modification_time(self):
         with TemporaryDirectory() as folder, patch("welcomepi.web.__file__", str(Path(folder) / "web.py")):

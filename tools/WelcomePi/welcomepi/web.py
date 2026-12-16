@@ -87,6 +87,7 @@ class WebState:
         self.mongo_topics = {}
         self.unparsed_messages = {}
         self.subscription = "Awaiting subscriptions"
+        self.iotplotter = (None, None, "")
         self.failed_filters = ()
         self.checkins = {}
         self.history_status = "Loading startup history"
@@ -101,6 +102,10 @@ class WebState:
             self.last_message = receipt
             if topic in MONGO_TOPICS:
                 self.mongo_topics[topic] = receipt
+
+    def set_iotplotter(self, feed, attempted=None, detail=""):
+        with self.lock:
+            self.iotplotter = (feed, attempted, detail)
 
     def set_subscription(self, connected, refused=None):
         with self.lock:
@@ -174,6 +179,7 @@ class WebState:
             topics = dict(self.mongo_topics)
             checkins = dict(self.checkins)
             mqtt, subscription = self.last_message, self.subscription
+            feed, attempted, upload_detail = self.iotplotter
             if self.failed_filters:
                 subscription += " — Failed or unconfirmed filters: " + ", ".join(self.failed_filters)
             floorplan, lamps = self.floorplan
@@ -204,6 +210,13 @@ class WebState:
             return f'<tr><th scope="row">{escape(label)}</th><td>{escape(value)}</td></tr>'
 
         details = "".join(row(label, value) for label, value in rows)
+        if feed:
+            label = timestamp(datetime.fromtimestamp(attempted, UTC)) if attempted is not None else "Awaiting first upload"
+            link = f'<a href="https://iotplotter.com/user/feed/{escape(feed)}" rel="noreferrer">{label}</a>'
+            suffix = " — " + escape(upload_detail) if upload_detail else ""
+            details += f'<tr><th scope="row">IOTPlotter</th><td>{link}{suffix}</td></tr>'
+        else:
+            details += row("IOTPlotter", "unconfigured")
         lamps = sorted(lamps, key=lambda row: row[3].order if row[3] else 0, reverse=True)
         workshops = "".join(
             f'<tr><th scope="row">{escape(name)}</th><td>{escape(color or "None")}</td>'
