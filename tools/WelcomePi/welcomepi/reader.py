@@ -15,6 +15,9 @@ from .state import INFORMATION_TITLES
 LOG = logging.getLogger(__name__)
 UID_POLL_SECONDS = 0.160
 NDEF_COMMANDS = (*INFORMATION_TITLES, "wild")
+# None means a completed inspection with no command. A failed read cannot
+# establish that the original tag was blank or unrelated.
+NDEF_INCOMPLETE = object()
 NDEF_RECORD_LOG_LIMIT = 16
 
 
@@ -179,19 +182,20 @@ class NdefReader:
             if selected != uid:
                 NDEF_LOG.info("NDEF skipped at %s (%s)", self.source,
                               "different card" if selected else "card no longer present or incomplete response")
-                return None
+                return NDEF_INCOMPLETE
             # nfcpy would classify Classic cards as Type2Tag, which looks for
             # the NDEF message in a different memory layout.
             if target.sel_res in (b"\x08", b"\x18") and len(uid) in (4, 7):
                 octets = read_classic_ndef(self.frontend.device.chipset, uid, target.sel_res[0])
-                return ndef_command(octets) if octets is not None else None
+                return ndef_command(octets) if octets is not None else NDEF_INCOMPLETE
             tag = nfc.tag.activate(self.frontend, target)
             if tag is None:
                 NDEF_LOG.info("NDEF unavailable at %s (tag activation failed)", self.source)
-                return None
+                return NDEF_INCOMPLETE
             message = tag.ndef
             if message is None:
                 NDEF_LOG.info("Found no NDEF data on %s", type(tag).__name__)
+                return None
             elif not message.is_readable:
                 NDEF_LOG.info("NDEF data on %s is not readable", type(tag).__name__)
             else:
@@ -199,7 +203,7 @@ class NdefReader:
         except (ndef.DecodeError, nfc.tag.TagCommandError, nfc.clf.CommunicationError,
                 ValueError, IndexError, StructError) as error:
             NDEF_LOG.info("Unreadable NDEF at %s (%s)", self.source, type(error).__name__)
-        return None
+        return NDEF_INCOMPLETE
 
 
 class I2cReader(NdefReader):

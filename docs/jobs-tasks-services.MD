@@ -330,6 +330,10 @@ than 60 seconds yields HTTP 503. A missing revision or replaced generation yield
 410. Both workers can restart independently of legacy forwarding. See the
 [rollout and rollback procedure](../tools/WelcomePi/MQTT.MD#directory-rollout).
 
+The optional [IoTPlotter worker](../tools/WelcomePi/README.md#hourly-reader-counts) starts with the kiosk when both feed settings are valid. It reports local PN532 taps, eligible and ineligible member cards, unmatched tags and each display command to the station's feed via HTTPS. It sends only counts and hour-start timestamps, even during display sleep. Full quiet hours produce zeros. Incomplete hours with no taps leave gaps. After a two-minute verification allowance, the worker batches completed hours with any backlog. A five-second request timeout, network error, HTTP 408, 429 or server error triggers exponential retries from one minute to one hour. Other rejections retry hourly. HTTP 200 clears the submitted rows. Delivery failures, recovery, expiry and cache failures go to the kiosk log.
+
+The worker atomically saves current counts and up to 24 hours of pending history per feed in the first existing runtime directory (`XDG_RUNTIME_DIR`, then `RUNTIME_DIRECTORY`). Without one or on write failure the worker runs in memory. The installed systemd service preserves its private `/run/welcomepi` directory across restarts until a full stop or reboot. Existing stations need the updated host unit for this default. No Rails job or database write is involved.
+
 Reader discovery probes the enabled I²C adapter for PN532
 firmware, then tries UART. If neither responds it logs a warning and retries
 while the display handles door check-ins. The reader targets 160 ms between

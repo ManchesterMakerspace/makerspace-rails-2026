@@ -1,5 +1,5 @@
 diff --git a/digital-makerspace/admin/welcomepi-updates.md b/digital-makerspace/admin/welcomepi-updates.md
-index b5235b9..711a04f 100644
+index b5235b9..a6c1f08 100644
 --- a/digital-makerspace/admin/welcomepi-updates.md
 +++ b/digital-makerspace/admin/welcomepi-updates.md
 @@ -17,9 +17,11 @@ In **Member Portal Settings → WelcomePi Stations**, choose **Add station**, en
@@ -55,7 +55,7 @@ index b5235b9..711a04f 100644
 +On a test kiosk, keep **Skills** open and approve a new checkout for a visible tool. Verify that it takes first place without another tap and stays there when you extend the period. Revoke the test checkout and confirm that the cloud updates. If the display waits for its regular refresh, check **MQTT subscriptions** on `/stats.html` and the broker grants for `tool_checkouts` inserts, updates, replacements and deletions.
 
  For **Tool Discovery**, give the kiosk database role read-only `find` on the Rails `locations` collection. Run the setup check for map artwork and permissions. Allow public portal HTTPS for photos and QR codes. To send a card, the configured Slack bot needs `im:write` and `files:write`. Verify an unassigned `tool` tag, a `wild` tag, both screen orientations and a test member's DM. The map and collectible appear only on HDMI. The 90-second timer starts once the collectible is visible. [Commissioning instructions](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#tool-discovery-commissioning)
-@@ -81,7 +99,15 @@ Run `systemctl list-timers welcomepi-update.timer` to see the next check. To che
+@@ -81,7 +99,23 @@ Run `systemctl list-timers welcomepi-update.timer` to see the next check. To che
  On a Raspberry Pi OS read-only root overlay, an enrolled kiosk checks for up to 60 seconds before its first launch each boot. If GitHub is unavailable, it launches the working release on the SD card. Updates downloaded into the overlay disappear on reboot. For an existing Pi, disable the overlay, reboot, refresh the host installer and verify the offline baseline before enabling the overlay again. Inspect boot ordering with `sudo journalctl -b -o short-monotonic -u welcomepi-update-boot -u welcomepi -u welcomepi-update-verify`. [Overlay setup and boot checks](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/setup-pi0.MD#raspberry-pi-os-read-only-root-overlay)
 
 -For an update problem, inspect `sudo journalctl -b -u welcomepi-update.service`. The setup guide covers held releases and pausing updates for host maintenance. After a successful update, confirm one welcome at the kiosk reader and another from a real door check-in.
@@ -72,6 +72,14 @@ index b5235b9..711a04f 100644
 +If a scan is skipped during a directory hold, run `sudo bash setup.sh check` in `~/WelcomePi`. Each directory HTTP 4xx pauses reads and card lookups for ten minutes. The kiosk retries automatically while awake, or on the next tap after the deadline. Another 4xx starts a fresh ten minutes. If the directory falls behind MQTT, a network request fails or the MQTT client cannot start, retries slow from five seconds to five minutes. For HTTP 401, verify the station token and portal address. For HTTP 403, check the portal proxy rules for the reported directory endpoint and time.
 +
 +The kiosk identifies its Rails requests with a browser-compatible `WelcomePi/1.0` user agent. If the portal needs extra headers, set `WELCOMEPI_RAILS_HTTP_HEADERS="X-Site: Manchester, X-Kiosk: Lobby"` in `/etc/welcomepi.env` and restart `welcomepi.service`. This setting applies to every Rails request, including the commissioning check. Use a JSON list of `Name: value` strings for values containing commas. [Header format and reserved names](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#rails-request-headers)
++
++## Hourly reader counts
++
++To track taps at one station, give that Pi its own IoTPlotter feed. Set `IOTPLOTTER_FEED_ID` and `IOTPLOTTER_API_KEY` in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi.service`. Keep the key private. Leave either setting blank to disable reporting.
++
++The feed shows `cards_read` for local taps, `cards_member` for eligible member fobs, `cards_invalid` for registered cards without an eligible member, and `cards_unregistered` for unregistered tags with no matching command. Each information card has its own graph. Wildcards count under `wild`. Interrupted checks may count only toward the total. Door arrivals do not contribute.
++
++Allow two minutes after the hour for late lookups. A quiet hour shows zeros if the reader stayed connected. Check the reader connection and the configured syslog if points are missing. Refresh the host service on existing Pis to preserve unsent counts across restarts. [Setup, recovery and test taps](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/WelcomePi/README.md#hourly-reader-counts)
 diff --git a/digital-makerspace/members/check-in-activity.md b/digital-makerspace/members/check-in-activity.md
 index b45c68d..2062bd2 100644
 --- a/digital-makerspace/members/check-in-activity.md

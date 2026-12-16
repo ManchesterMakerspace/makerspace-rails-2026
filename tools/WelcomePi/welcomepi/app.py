@@ -17,7 +17,7 @@ from pymongo.errors import PyMongoError
 
 from urllib.error import HTTPError
 
-from . import feeds, polling
+from . import feeds, iotplotter, polling
 from .directory import DirectoryReader, directory_http_error
 from .attendance import Attendance
 from .data import RailsData, database_provider
@@ -53,6 +53,7 @@ class LocalTap:
     at: float
     read_ndef: Event
     retap_visit: int | None = None
+    hour: int | None = None
 
 
 class Kiosk:
@@ -114,6 +115,7 @@ class Kiosk:
         self.last_local_scan = float("-inf")
         self.last_reminder_activity = float("-inf")
         self.reader_connected = False
+        self.reporter = None
         self.reminder_requested = False
         self.visible_reminder = None
         self.drawn_generation = -1
@@ -413,9 +415,15 @@ class Kiosk:
         for uid in uids:
             self.accept(None, self.waiting.pop(uid_key(uid), ()), reason)
 
-    def accept(self, member, scans, reason="card or membership is ineligible", *, unidentified=False, ndef_pending=False):
-        for seq, local, at, source, record in scans:
+    def accept(self, member, scans, reason="card or membership is ineligible", *, unidentified=False,
+               ndef_pending=False, registered=False):
+        for seq, local, at, source, record, hour in scans:
             now = self.wall()
+            if hour is not None and self.clock() - at < PERSONAL_SECONDS:
+                if member and member.valid(now):
+                    self.reporter.count("cards_member", hour)
+                elif registered or member:
+                    self.reporter.count("cards_invalid", hour)
             if (local and self.screen.page == "tool" and self.tour and self.tour.claim == seq
                     and self.screen.visit == self.tour.visit and seq >= self.last_accepted):
                 self.clear_attendance()
@@ -507,6 +515,10 @@ class Kiosk:
         if not tap or tap.read_ndef is not request or uid != tap.uid or not request.is_set():
             return
         if (command != "wild" and command not in INFORMATION_TITLES) or self.directory_hold_until:
+            # Only the original authorized reader request can report a completed miss.
+            if (command is None and tap.hour is not None and not self.directory_hold_until
+                    and self.clock() - tap.at < PERSONAL_SECONDS):
+                self.reporter.count("cards_unregistered", tap.hour)
             self.cancel_ndef()
             return
         if not verified and (not self.trusted or self.legacy_barriers or self.clock() >= self.next_snapshot):
@@ -519,6 +531,8 @@ class Kiosk:
             return
         self.local_tap = None
         self.date_scan = None
+        if tap.hour is not None:
+            self.reporter.count(command, tap.hour)
         matched = command
         wild = command == "wild"
         if wild:
@@ -741,6 +755,7 @@ class Kiosk:
                           CardMatch.ABSENT: "No matching member card"}[match]
                 self.accept(member, self.waiting.pop(uid), reason,
                             unidentified=match is not CardMatch.LINKED,
+                            registered=match is not CardMatch.ABSENT,
                             ndef_pending=pending)
         elif tag[:2] == self.screen_tag():
             if name == "palette":
@@ -973,6 +988,11 @@ class Kiosk:
 
     def scan(self, uid, local, at, source, record=None, *, after_paint=False, ndef_request=None):
         uid = uid_key(uid)
+        hour = None
+        if ndef_request is not None and self.reporter:
+            # PN532 timestamps are monotonic. Freeze the original hour before asynchronous work.
+            hour = iotplotter.hour_start(self.wall().timestamp() - (self.clock() - at))
+            self.reporter.count("cards_read", hour)
         self.local_tap = None
         self.date_scan = None
         if local:
@@ -995,9 +1015,11 @@ class Kiosk:
                         return
                     if not self.screen.wild and self.screen.page not in ("skills", "tool"):
                         if self.screen.page == "reservations":
-                            self.local_tap = LocalTap(uid, at, ndef_request)
+                            self.local_tap = LocalTap(uid, at, ndef_request, hour=hour)
                             self.resolve_retapped_information(uid)
                         else:
+                            if hour is not None:
+                                self.reporter.count(self.screen.page, hour)
                             NDEF_LOG.info("NDEF skipped, same information card retained current screen %r", self.screen.page)
                         return
                     retap_visit = self.screen.visit
@@ -1006,7 +1028,7 @@ class Kiosk:
                         and self.tour.collect(self.sequence + 1, at)):
                     self.screen.show("board", at)
             if ndef_request is not None:
-                self.local_tap = LocalTap(uid, at, ndef_request, retap_visit)
+                self.local_tap = LocalTap(uid, at, ndef_request, retap_visit, hour)
         self.sequence += 1
         # A new card supersedes older lookups, even if it supplies no display name.
         # Consecutive local taps on the same card still run in their original order.
@@ -1014,7 +1036,7 @@ class Kiosk:
             self.last_accepted = self.sequence
         self.latest_uid = uid
         self.preview_sequence = self.sequence if after_paint else None
-        self.waiting[uid].append((self.sequence, local, at, source, record))
+        self.waiting[uid].append((self.sequence, local, at, source, record, hour))
         if after_paint:
             self.uids_after_paint.add(uid)
         else:
@@ -1095,6 +1117,8 @@ class Kiosk:
                 self.cancel_ndef()
         elif kind == "reader_connected":
             self.reader_connected, = args
+            if self.reporter:
+                self.reporter.reader(self.reader_connected, self.wall().timestamp())
             if not self.reader_connected:
                 if self.local_tap and self.local_tap.read_ndef.is_set():
                     NDEF_LOG.info("NDEF read interrupted by reader disconnect")
@@ -1602,6 +1626,8 @@ class Kiosk:
         if self.cloud_cancel is not None:
             self.cloud_cancel.set()
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")
+        if self.reporter:
+            self.reporter.close()
         self.work.shutdown(wait=False, cancel_futures=True)
         self.identity_work.shutdown(wait=False, cancel_futures=True)
         self.snapshot_work.shutdown(wait=True, cancel_futures=True)
@@ -1630,6 +1656,7 @@ def run(settings, display, stop, art_revision=lambda: 0):
     broker = Thread(target=listen_mqtt, args=(settings, kiosk.emit, stop, kiosk.stats), daemon=True, name="MQTT")
     web = Thread(target=serve, args=(kiosk.stats, stop), daemon=True, name="HTTP")
     try:
+        kiosk.reporter = iotplotter.start(settings)
         broker.start()
         web.start()
         kiosk.tick()
