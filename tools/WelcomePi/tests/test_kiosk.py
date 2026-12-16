@@ -6,7 +6,7 @@ from io import StringIO
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
 from bson import ObjectId, json_util
@@ -26,7 +26,7 @@ from welcomepi.inputs import DoorFeed, start_mqtt, subscriptions
 from welcomepi.ledger import Avatar, Details, Suggestion
 from welcomepi.logs import kiosk_logging
 from welcomepi.mqtt_receipt import MessagePreview
-from welcomepi.reader import CardPresence
+from welcomepi.reader import CardPresence, NDEF_COMMANDS, NDEF_INCOMPLETE
 from welcomepi.recent import Checkin
 from welcomepi.state import ApprovalScope, CardMatch, Directory, INFORMATION_SECONDS, Screen, UTC
 
@@ -902,11 +902,14 @@ class Controller(unittest.TestCase):
 
     def test_claim_only_on_displayed_card_success_celebrates_then_advances(self):
         tour = self.tool_visit(2)
+        self.k.reporter = Mock()
         first = tour.tool
         with patch("welcomepi.tool_tour.deliver", return_value=True) as sent:
             self.local_card("AA")
             self.k.tick()
             self.assertEqual(tour.mode, "sending")
+            self.assertEqual([c.args[0] for c in self.k.reporter.count.call_args_list],
+                             ["cards_read", "cards_member"])
             tour.job.set_result(tour.job.run())
             self.assertEqual(sent.call_args.args[4:6], (first, tour.attachment))
         self.k.tick()
@@ -1247,6 +1250,60 @@ class Controller(unittest.TestCase):
         self.assertNotIn("information", self.k.data)
         self.assertFalse(self.local_card("AA").is_set())
         self.assertEqual(self.k.screen.page, "agenda")
+
+    def test_reader_counts_only_local_taps_and_distinguishes_registered_and_missing_cards(self):
+        self.k.reporter = Mock()
+        hour = int(NOW.timestamp())
+        self.k.handle(("reader_connected", True))
+        self.k.reporter.reader.assert_called_once_with(True, hour)
+        self.local_card("AA")
+        self.finish("lookup", self.cache.lookup("AA", NOW))
+        self.local_card("BB")
+        self.finish("lookup", known=True)
+        self.local_card("CC")
+        future = self.k.jobs["lookup", next(tag for name, tag in self.k.jobs if name == "lookup")]
+        future.set_result((None, CardMatch.UNLINKED))
+        self.k.handle(self.k.events.get_nowait())
+        self.local_card("DD")
+        self.finish("lookup", error=TimeoutError())
+        self.preload()
+        self.named_checkin("Mara", "AA")
+        for uid, result in (("EE", None), ("FF", NDEF_INCOMPLETE)):
+            permission = self.local_card(uid)
+            self.assertTrue(permission.is_set())
+            self.k.card_command(uid, permission, result)
+            self.k.card_command(uid, permission, result)
+        self.assertEqual(self.k.reporter.count.call_args_list, [call(graph, hour) for graph in (
+            "cards_read", "cards_member", "cards_read", "cards_invalid", "cards_read", "cards_invalid",
+            "cards_read", "cards_read", "cards_unregistered", "cards_read")])
+
+    def test_count_original_commands_including_retaps_and_wild_before_selection(self):
+        self.preload()
+        self.k.reporter = Mock()
+        expected = []
+        with patch("welcomepi.app.random.choice", return_value="rates"):
+            for i, command in enumerate(NDEF_COMMANDS):
+                uid = f"FF{i:02X}"
+                for _ in range(2):
+                    request = self.local_card(uid)
+                    if request.is_set():
+                        self.k.card_command(uid, request, command)
+                    expected.extend(["cards_read", command])
+        self.assertEqual(self.k.reporter.count.call_args_list,
+                         [call(graph, int(NOW.timestamp())) for graph in expected])
+
+    def test_count_once_after_late_verification_in_original_hour(self):
+        self.k.reporter = Mock()
+        self.at = 3599
+        request = self.local_card("CC")
+        self.finish("lookup")
+        self.k.card_command("CC", request, "rates")
+        self.k.reporter.count.assert_called_once_with("cards_read", int(NOW.timestamp()))
+        self.at += 2
+        self.finish("verify_command", (None, CardMatch.ABSENT))
+        self.k.card_command("CC", request, "rates")
+        self.assertEqual(self.k.reporter.count.call_args_list,
+                         [call("cards_read", int(NOW.timestamp())), call("rates", int(NOW.timestamp()))])
 
     def test_only_a_confirmed_missing_uid_can_read_ndef(self):
         request = self.local_card("DD")
@@ -1860,12 +1917,14 @@ class Controller(unittest.TestCase):
             self.assertFalse(grant.is_set())
 
     def test_live_assignment_between_ndef_read_and_acceptance(self):
+        self.k.reporter = Mock()
         permission = self.local_card("DD")
         self.finish("lookup", None)
         self.assertTrue(permission.is_set())
         self.k.handle(("card_command", "DD", permission, "reservations"))
         self.assertEqual(self.k.screen.page, "board")
         self.finish("verify_command", (None, CardMatch.UNLINKED))
+        self.k.reporter.count.assert_called_once_with("cards_read", int(NOW.timestamp()))
         self.assertEqual(self.k.screen.page, "board")
 
     def test_rejected_head_disables_an_inflight_absent_fob_result(self):

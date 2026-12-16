@@ -63,7 +63,8 @@ class KioskFormatter(logging.Formatter):
     def __init__(self, settings):
         prefix = "%(asctime)s " + socket.gethostname() + " " if settings.syslog_server else ""
         super().__init__(prefix + "welcomepi[%(process)d]: %(levelname)s %(message)s", "%b %d %H:%M:%S")
-        secrets = {settings.mqtt_password, settings.slack_token, settings.reservation_token}
+        secrets = {settings.mqtt_password, settings.slack_token, settings.reservation_token,
+                   settings.iotplotter_api_key}
         secrets.update(value for _, value in settings.rails_http_headers)
         for uri in (settings.mlab_uri, settings.ledger_uri):
             authority = uri.partition("://")[2].split("/", 1)[0]

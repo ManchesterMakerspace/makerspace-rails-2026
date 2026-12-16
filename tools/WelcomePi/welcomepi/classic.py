@@ -72,7 +72,7 @@ def _nfc_bytes(chip, uid, four_k):
         if not four_k:
             break
     if not started:
-        raise ClassicReadError("no NFC application in the directory")
+        NDEF_LOG.info("MIFARE Classic has no NFC application in the directory")
 
 
 def _message(data):
@@ -96,7 +96,7 @@ def _message(data):
         if kind == 0x03:
             return value
         # Skip the entire proprietary TLV, including any embedded NDEF-like bytes.
-    raise ClassicReadError("no NDEF TLV in NFC application")
+    return b""  # A completed inspection with no message, distinct from a read error.
 
 
 def read_classic_ndef(chip, uid, sak):

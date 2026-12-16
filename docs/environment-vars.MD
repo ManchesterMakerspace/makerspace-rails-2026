@@ -42,6 +42,9 @@ job to check the release bytes a second time. Both are workflow-local.
 | `MQTT_INSECURE` | No | With `MQTT_TLS=true`, `1`, `yes`, or `true` skips broker certificate and hostname verification, including in `check` and `watch-door`. Matching ignores case and surrounding whitespace. All other values and unset resolve to false. Startup logs the supplied false value (or `<unset>`) and its interpretation to stderr and configured syslog. |
 | `MQTT_USERNAME`, `MQTT_PASSWORD` | Password | Optional credentials for the broker's subscribe-only kiosk account. |
 | `MQTT_CLIENT_ID` | No | Defaults to `welcomepi-<hostname>`. Use a unique ID for each running kiosk. |
+| `IOTPLOTTER_FEED_ID` | No | Optional numeric IoTPlotter feed ID, unique per station. Both ID and key must be nonblank after trimming to enable [hourly PN532 counts](../tools/WelcomePi/README.md#hourly-reader-counts). Invalid settings disable reporting. |
+| `IOTPLOTTER_API_KEY` | Yes | Optional secret for the matching feed. Used only in the IoTPlotter HTTPS request header. |
+| `XDG_RUNTIME_DIR`, `RUNTIME_DIRECTORY` | No | For the IoTPlotter aggregate cache, prefer an existing directory in `XDG_RUNTIME_DIR`. If missing, empty or not a directory, use an existing `RUNTIME_DIRECTORY` (systemd sets `/run/welcomepi`). If neither qualifies or the selected directory cannot be written, use memory only. |
 | `SNAPSHOT_TOPIC` | No | WelcomePi snapshot MQTT root or subtree filter. Blank or unset disables it. Uses floorplan filter expansion, both leading-slash spellings, and QoS 2. |
 | `SNAPSHOT_MAX_BYTES` | No | Positive whole-number HTTP image size limit in bytes. Defaults to 1,048,576. The independent decoded-image limit is fixed at 2,073,600 pixels. |
 | `SNAPSHOT_INSECURE` | No | `1`, `yes`, or `true` skips certificate and hostname verification for snapshot HTTPS requests and redirects. Uses the same case, whitespace, default-false and startup logging rules as `MQTT_INSECURE`. |

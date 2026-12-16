@@ -141,6 +141,7 @@ Set values in `/etc/welcomepi.env`. Restart the service after edits.
 | `MQTT_CAFILE` | Optional PEM CA bundle for verifying the broker. Leave unset to use the OS trust store. [MQTT configuration](MQTT.MD#configure-the-pi) |
 | `MQTT_INSECURE` | Set to `1`, `yes`, or `true` to skip broker certificate and hostname verification on MQTT TLS connections. Matching ignores case and surrounding whitespace. All other values and unset mean false. The kiosk and commissioning commands use the same setting. |
 | `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_CLIENT_ID` | Broker credentials if required. The default client ID is `welcomepi-<hostname>`. Give each kiosk a unique ID. |
+| `IOTPLOTTER_FEED_ID`, `IOTPLOTTER_API_KEY` | Optional numeric feed ID and matching secret API key. Give each station a separate feed. Leave either blank to disable [hourly reader counts](#hourly-reader-counts). |
 | `WELCOMEPI_LOCATION_PATTERNS` | JSON array of case-insensitive regexes for door welcomes. For example, `WELCOMEPI_LOCATION_PATTERNS='["^Main Entrance$","^Lobby Reader-"]'` matches the entire first location or any location with the second prefix. Unanchored expressions match anywhere. Unset allows all locations. `[]` disables door welcomes. A fresh check-in from any door still dismisses an information card. |
 | `WELCOMEPI_I2C_BUS`, `WELCOMEPI_I2C_ADDRESSES` | Default `/dev/i2c-1` and `0x24`. For an address translator, list the mapped 7-bit addresses in probe order, separated by commas. |
 | `WELCOMEPI_NFC_PORT` | UART fallback after the I²C probe. Defaults to `/dev/serial0`. The Pi 5 installer sets `/dev/ttyAMA0` for the 40-pin header on first install. |
@@ -167,6 +168,26 @@ Grant MongoDB **find** access on these collections only. Aggregations use the sa
 | Rails | `members`, `cards`, `checkins`, `reservations`, `shops`, `tools`, `locations`, `tool_checkouts`, `tool_checkout_requests`, `tool_groups`, `checkout_approvers`, `volunteer_tasks`, `volunteer_events`, `volunteer_credits`, `fix_tickets`, `eventbrite_events`, `slack_users` |
 | Rails, tokenless Pi only | `welcomepi_directory_head`, `welcomepi_directory_changes` |
 | Ledger | `ledger_participants`, `ledger_catalog`, `ledger_awards`, `ledger_evidence`, `ledger_avatars`, `ledger_checkout_suggestions` |
+
+### Hourly reader counts
+
+Create a separate [IoTPlotter](https://iotplotter.com/) feed for each Pi. Check who can view the feed. Run `sudoedit /etc/welcomepi.env` and enter its numeric `IOTPLOTTER_FEED_ID` and secret `IOTPLOTTER_API_KEY`. Allow outbound HTTPS to `iotplotter.com` and run `sudo systemctl restart welcomepi.service`. The kiosk sends hourly counts and hour-start timestamps only. No card identifiers, member details, tag contents or station names go to the feed.
+
+| Graph | What it counts |
+| --- | --- |
+| `cards_read` | Every distinct tap on the attached PN532, including failed lookups. A held card counts once. Lift and retap to count again. MQTT door arrivals never count. |
+| `cards_member` | Valid member fobs, including repeat taps for personal screens and Tool Discovery claims. |
+| `cards_invalid` | Registered cards without a valid eligible member, including expired, unlinked or ambiguous assignments. |
+| `cards_unregistered` | An absent UID with a completed inspection that found no recognized command, including blank tags. |
+| [Information card commands](#information-cards) | One graph per command, named exactly as listed. A Wildcard tap counts as `wild` even if it opens Rates. A fixed card retap counts again even if the screen stays open. |
+
+An interrupted read or a failed verification can leave a tap in `cards_read` alone. Allow two minutes after the hour for late results. Each point belongs to the hour of the tap. A fully connected quiet hour shows zeros. An hour with incomplete reader coverage appears only if the reader saw taps. Reporting continues while dimmed, asleep or headless.
+
+**Restart recovery.** The installed service supplies `RUNTIME_DIRECTORY=/run/welcomepi`. The kiosk prefers `XDG_RUNTIME_DIR` if it names an existing directory. Otherwise it checks `RUNTIME_DIRECTORY`. The file `welcomepi-iotplotter-<feed-id>.json` holds the current hour and up to 24 completed unsent hours. Without a runtime directory or if writes fail, retries continue in memory. On the default service a restart preserves the cache. A full stop or reboot clears it. An upload interrupted after the server accepted it may be retried.
+
+**Existing installations.** Automatic Python updates leave the host unit in place. Refresh the host [installation](setup-pi0.MD#4-install-on-the-pi) to get the updated service file. Check `systemctl show welcomepi.service -p RuntimeDirectory -p RuntimeDirectoryPreserve` for `welcomepi` and `restart`.
+
+**Commissioning.** On a test feed, tap a test member fob, a blank tag and a Rates card, then generate a door check-in. Expect three reads and one each under `cards_member`, `cards_unregistered` and `rates`. Repeat with the destination unreachable, check that a warm greeting still appears within 500 ms, restart the service and restore connectivity. Confirm that the original hours arrive. Look for IoTPlotter delivery, recovery and cache warnings in the configured syslog. For HTTP 401 or 403 check the feed ID and key together. For 429 allow the automatic backoff to expire.
 
 ### Directory retries
 
