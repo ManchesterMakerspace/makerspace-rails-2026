@@ -1,4 +1,5 @@
 from datetime import datetime
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -6,7 +7,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from welcomepi import iotplotter as iot
@@ -39,7 +40,7 @@ class Reporting(unittest.TestCase):
                 self.assertIsNone(iot.start(settings(feed, key)))
             worker.assert_not_called()
             iot.start(settings())
-            worker.assert_called_once_with("123", "private-key")
+            worker.assert_called_once_with("123", "private-key", None)
             worker.return_value.thread.start.assert_called_once()
 
     def test_runtime_directory_precedence_and_service_settings(self):
@@ -113,6 +114,28 @@ class Reporting(unittest.TestCase):
             restored.flush(NOW + HOUR + 130, 40)
             post.assert_called_once_with("123", "new-key", {NOW: {"cards_read": 1}})
         self.assertEqual(iot.restore(self.path, "123", NOW + HOUR + 140), {NOW + HOUR: {"cards_read": 2}})
+
+    def test_error_preview_bounds_reflected_keys_and_falls_back_to_http_reason(self):
+        key = "private-key"
+        body = BytesIO(b"x" * (iot.DETAIL_BYTES - 3) + key.encode() + b"y" * 4096)
+        with HTTPError("url", 400, "bad request", {}, body) as error:
+            preview = iot.rejection_detail(error, key)
+            self.assertTrue(preview.endswith("…"))
+            self.assertNotIn("pri", preview)
+            self.assertLessEqual(body.tell(), iot.DETAIL_BYTES + len(key))
+        with HTTPError("url", 401, "rejected private-key", {}, BytesIO()) as error:
+            self.assertEqual(iot.rejection_detail(error, key), "rejected [redacted]")
+        with HTTPError("url", 503, "Unavailable", {}, BytesIO()) as error, \
+                patch.object(error, "read", side_effect=TimeoutError):
+            self.assertEqual(iot.rejection_detail(error, key), "Unavailable")
+
+    def test_network_failure_reports_reason_without_reflecting_credentials(self):
+        stats = Mock()
+        history = iot.History("123", "private-key", None, NOW, stats)
+        history.record("cards_read", NOW)
+        with patch.object(iot, "publish", side_effect=OSError("offline private-key")), self.assertLogs(iot.LOG):
+            history.flush(NOW + HOUR + 120, 0)
+        stats.set_iotplotter.assert_called_with("123", NOW + HOUR + 120, "Upload failed (offline [redacted])")
 
     def test_transient_backoff_and_hourly_configuration_retry(self):
         self.history.record("cards_read", NOW)

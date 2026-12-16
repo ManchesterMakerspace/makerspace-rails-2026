@@ -334,6 +334,8 @@ The optional [IoTPlotter worker](../tools/WelcomePi/README.md#hourly-reader-coun
 
 The worker atomically saves current counts and up to 24 hours of pending history per feed in the first existing runtime directory (`XDG_RUNTIME_DIR`, then `RUNTIME_DIRECTORY`). Without one or on write failure the worker runs in memory. The installed systemd service preserves its private `/run/welcomepi` directory across restarts until a full stop or reboot. Existing stations need the updated host unit for this default. No Rails job or database write is involved.
 
+The worker updates **IOTPlotter** on `/stats.html` in memory. When configured, the latest attempt time links to the feed. Failures show a timeout or network reason, or the HTTP status and up to 1 KiB of response text with the API key redacted. An empty or unavailable body falls back to the HTTP reason. The next attempt clears the prior error. The LAN handler reads this state without contacting IoTPlotter. Restarting resets the displayed result and leaves the retry cache subject to the retention rules above.
+
 Reader discovery probes the enabled I²C adapter for PN532
 firmware, then tries UART. If neither responds it logs a warning and retries
 while the display handles door check-ins. The reader targets 160 ms between

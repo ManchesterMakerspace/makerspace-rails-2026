@@ -236,7 +236,9 @@ Open `http://welcomepi.local:8080/index.html` from a signage browser on the kios
 | --- | --- |
 | `/index.html` | A viewer that fits the entire image to the browser window and reloads every three minutes. |
 | `/index.image` | The latest complete public board PNG at normal brightness, 1920 × 1080 landscape or 1080 × 1920 portrait. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
-| `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current values. |
+| `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, the cached image's size and age, and the latest IoTPlotter upload. Reload to see current values. |
+
+**IOTPlotter** shows `unconfigured` when [hourly reader counts](#hourly-reader-counts) are disabled. Otherwise, select **Awaiting first upload** or the latest attempt's Eastern timestamp to open this station's feed. The time shows when the upload started, which can be later than the hour being reported. **Uploading** marks an active request. A timestamp alone means success. On failure, the row shows a timeout, a network error or the HTTP status and up to 1 KiB of response text. The next attempt replaces the previous result. Restarting the service resets this status. Anyone who can read the LAN page can see the feed link and error text.
 
 The LAN board stays upright. `WELCOMEPI_ROTATION=left` or `right` selects portrait even without a monitor. `normal` selects landscape. With `auto`, a detected 90° or 270° rotation selects portrait. The Pi remembers the last detected orientation through standby and disconnection and starts in landscape until the first detection. The HDMI pixel resolution does not limit the LAN image.
 
