@@ -1,0 +1,35 @@
+diff --git a/digital-makerspace/admin/analytics.md b/digital-makerspace/admin/analytics.md
+--- a/digital-makerspace/admin/analytics.md
++++ b/digital-makerspace/admin/analytics.md
+@@ -30,6 +30,17 @@
+ 
+ Counts how many different members came through the door, from door access card scans. A member counts once per day however many times they come in. Choose **Monthly**, **Daily** or **Rolling 30 Days**, and for monthly and daily views pick the year and month. The chart notes the peak number of members in a single day or month, and says how far back the data goes.
+ 
++## Financial reporting in Slack
++
++Board members and admins can open `/analytics` in Slack. The finance app uses your existing portal link. Only you see the menu and requested files arrive in your direct messages.
++
++- **Search Transactions** searches one account. The usual period is today and the 30 preceding days. An exact transaction ID looks through all available history unless you enter both dates. For one day, use the same date twice. Combine a payee, text or inclusive amount bounds to narrow the matches. Enter negative amounts for money leaving an account. A range of -500 to -100 finds outgoing payments of $100 through $500. Choose **Details** for one transaction or **Export all matches** for the full result.
++- **Export Transactions** creates a CSV for one account over any date range or all available history. Keep CSV files private. They may contain payer names and email addresses.
++- **Generate Report** delivers HTML, PDF or both for up to 31 calendar days.
++- **Account Status** shows which accounts are active and when activity was refreshed. **Add Account** registers a pending account. Give the resulting setup instructions to a trusted operator. Never enter credentials or bank numbers in Slack.
++
++The finance channel receives the previous week's summary on Sunday morning. Each night the final line shows this week's income and outgo by account. Transfers between tracked accounts can appear in search without contributing to operating totals. The weekly summary uses Eastern time.
++
+ ## Troubleshooting
+ 
+ | Problem | What to check |
+diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
+--- a/digital-makerspace/troubleshooting.md
++++ b/digital-makerspace/troubleshooting.md
+@@ -12,6 +12,10 @@
+ 
+ Something did not happen the way you expected? Find your situation below. If you cannot fix it yourself, ask in **#discuss-talk-to-the-board** on Slack, or come to an open house.
+ 
++## Financial analytics in Slack
++
++If `/analytics` denies access, verify you are in the correct workspace with your linked Slack identity and a current Board or Admin role. Reopen the command after 15 minutes of inactivity. If an account is missing, check **Account Status**. Pending accounts require setup by a trusted operator. For missing transactions, check the synced period, reset amount limits and try **All available history**. Check your direct messages before retrying a file request. Never include bank details, API tokens or private reports in a public help request.
++
+ ## Signing in
+ 
+ ### I cannot sign in, or I forgot my password

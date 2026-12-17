@@ -1,5 +1,15 @@
 # MongoDB member permissions
 
+## Standalone financial analytics
+
+The separate [analytics Slack app](../tools/analytics/SLACK.md) requires a unique active
+Slack link to an unmerged `admin` or `board_member` in the configured workspace.
+It rejects revoked or suspended members and checks again before releasing results.
+Authorized users can register pending accounts, inspect account status, search
+transactions and request private file exports including payer information.
+Credential setup requires access to the standalone Docker backend.
+Scheduled channel posts are visible to the selected channel's members.
+
 ## Virtual makerspace tour
 
 The [tour](public-catalog.md#virtual-makerspace-tour) has the same public

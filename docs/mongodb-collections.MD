@@ -1,5 +1,13 @@
 # MongoDB Collections
 
+## Standalone analytics
+
+The [analytics storage inventory](../tools/analytics/README.md#storage-and-indexes)
+describes the dedicated Atlas databases `transactions`, `analytics` and `sensitive`,
+including per-account collections, the directory view, snapshots and encrypted credentials.
+Only the standalone backend reads the [listed portal collections](../tools/analytics/README.md#database-access).
+No portal collections or indexes change.
+
 ## Tool galleries
 
 `tools.photos` is an ordered embedded array. Each element has a random

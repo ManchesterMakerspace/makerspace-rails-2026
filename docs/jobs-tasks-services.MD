@@ -1,5 +1,14 @@
 # Production jobs, tasks, and services
 
+## Standalone financial analytics
+
+The [analytics backend and listener](../tools/analytics/README.md#operating-schedule)
+run separately in Docker. The backend schedules synchronization, reconciliation, snapshots,
+capacity checks, weekly and monthly reports, and Slack message updates. Operators manage
+[credential setup and backfills](../tools/analytics/PROVIDERS.md) from its CLI.
+The [dedicated Slack app](../tools/analytics/SLACK.md) supports private queries, reports,
+account registration and exports. The Rails scheduler and admin job list are unchanged.
+
 ## Virtual makerspace tour
 
 [TourController](../app/controllers/tour_controller.rb) invokes
