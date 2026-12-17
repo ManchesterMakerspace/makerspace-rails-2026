@@ -44,6 +44,7 @@ LOG = logging.getLogger(__name__)
 # Coalesce bursts, leaving time for the query and repaint within 30 seconds.
 CHANGE_REFRESH_SECONDS = 15
 IMPACT_SPOTLIGHT_SECONDS = 60
+TAP_BADGE_SECONDS = 2
 DIRECTORY_HOLD_SECONDS = 10 * 60
 
 
@@ -110,6 +111,9 @@ class Kiosk:
         self.latest_uid = self.preview_sequence = None
         self.local_tap = None
         self.visible_date = None
+        self.tap_badge = None
+        self.tap_badge_started = 0
+        self.tap_badge_phase = 0
         self.date_scan = None
         self.day = wall().astimezone(EASTERN).date()
         self.last_local_scan = float("-inf")
@@ -1280,6 +1284,7 @@ class Kiosk:
         if visit != self.visible_visit or (view == "board" and
                                            at - self.layout_started >= self.settings.layout_interval_minutes * 60):
             self.visible_visit = visit
+            self.tap_badge = None
             self.variant = self.next_variant[view]
             self.next_variant[view] = (self.variant + 1) % VARIANT_COUNT
             self.layout_started = at
@@ -1347,6 +1352,8 @@ class Kiosk:
                 self.web_board.observe_rotation(getattr(output, "angle", None))
             if not output or idle or self.screen.page == "tool":
                 self.visible_date = None
+            if recovered or not output or self.display.lost_signal or not self.screen.local:
+                self.tap_badge = None
             if output and self.screen.page == "tool" and self.tour:
                 self.visible_reminder = None
                 if self.display.lost_signal:
@@ -1364,6 +1371,12 @@ class Kiosk:
                         self.screen.greeting = False
                         self.dirty = True
                 self.update_appearance(at)
+            # Flip only the badge while the rest of the member page is unchanged.
+            phase = int((at - self.tap_badge_started) // TAP_BADGE_SECONDS) % 2 if self.tap_badge else 0
+            if self.tap_badge and phase != self.tap_badge_phase and not (self.dirty or self.photo_dirty):
+                frames, position = self.tap_badge
+                output.present_strip(frames[phase], position)
+                self.tap_badge_phase = phase
             if not output or not (self.dirty or self.strip_dirty or self.photo_dirty or show_reminder):
                 return
             strip = lamp_strip(output.size, self.screen, self.variant, self.dimmed, self.settings.insets, self.lamps)
@@ -1389,12 +1402,12 @@ class Kiosk:
                 data = self.board_data if board else self.data
                 if self.screen.page == "skills":
                     data = {**data, "shop_colors": self.shop_colors, "draw_cloud": self.cloud_image}
-                bounds, dates = [], []
+                bounds, dates, badges = [], [], []
                 image, self.page_count = render(output.size, self.screen, now, data, self.page,
                                                 variant=self.variant, dimmed=self.dimmed,
                                                 insets=self.settings.insets, stroke=self.settings.font_stroke,
                                                 information_layout=self.information_layout, strip=strip, qr_bounds=bounds,
-                                                date_labels=dates)
+                                                date_labels=dates, tap_badges=badges)
                 if show_reminder:
                     panel = scan_reminder(output.size, self.settings.insets, self.settings.font_stroke,
                                           self.settings.scan_nfc_reminder_coverage_percent)
@@ -1411,11 +1424,23 @@ class Kiosk:
                 photo = self.composite_photo(image, bounds[0]) if qr_visible else None
                 if board and not self.dimmed and output.size == self.web_board.size and (photo or not self.public_photo_token):
                     reusable_board = image
+                badge = badges[0] if badges and not self.display.lost_signal else None
+                if badge:
+                    frames, position = badge
+                    if panel:
+                        overlay, (x, y) = panel
+                        for frame in frames:
+                            frame.paste(overlay, (x - position[0], y - position[1]))
+                    if phase:
+                        image.paste(frames[phase], position)
                 if panel:
                     if reusable_board is not None:
                         image = image.copy()
                     image.paste(*panel)
                 output.present(image)
+                if badge and not self.tap_badge:
+                    self.tap_badge_started = self.clock()
+                self.tap_badge, self.tap_badge_phase = badge, phase
                 self.visible_date = (output, self.day, dates[0]) if dates else None
                 if (self.screen.local and self.screen.page == "agenda" and not self.screen.greeting
                         and not self.display.lost_signal and agenda_complete(data)

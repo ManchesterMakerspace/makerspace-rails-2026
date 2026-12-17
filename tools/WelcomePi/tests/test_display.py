@@ -432,8 +432,10 @@ class Layout(unittest.TestCase):
         for step in ("agenda", "checkouts", "details"):
             self.assertEqual(s.page, step)
             for size, variant in product(((1280, 720), (800, 480), (360, 640)), range(4)):
-                bounds = []
-                frame, _ = render(size, s, self.now, data, variant=variant, insets=insets, qr_bounds=bounds, stroke=1)
+                bounds, badges = [], []
+                frame, _ = render(size, s, self.now, data, variant=variant, insets=insets, qr_bounds=bounds,
+                                  tap_badges=badges, stroke=1)
+                self.assertEqual(bool(badges), step != "details")
                 if step == "agenda" and size == (1280, 720):
                     self.assertTrue(bounds)
                 left, top, right, bottom = insets
@@ -451,7 +453,34 @@ class Layout(unittest.TestCase):
                 y = top + (canvas.h - canvas.pad - badge.height if qr_above else canvas.pad)
                 self.assertEqual(badge.getpixel((0, 0)), (255, 255, 255))
                 self.assertIsNone(ImageChops.difference(badge, frame.crop((x, y, x + badge.width, y + badge.height))).getbbox())
+                (counter, prompt), position = badges[0]
+                self.assertEqual((counter, position), (badge, (x, y)))
+                self.assertEqual(prompt.size, counter.size)
+                self.assertIn((255, 0, 0), {rgb for _, rgb in prompt.getcolors()})
+                ink = ImageChops.difference(prompt, Image.new("RGB", prompt.size, "white")).getbbox()
+                self.assertGreater(min(ink[0], ink[1], prompt.width - ink[2], prompt.height - ink[3]), 0)
             s.scan(member, True, 1)
+
+    def test_tap_prompt_excludes_greetings_and_door_agendas(self):
+        for local, greeting in ((True, True), (False, False)):
+            screen = Screen(0)
+            screen.scan(Identity(1, 2, "01", "Test", "member", 10**15), local, 0)
+            screen.greeting = greeting
+            badges = []
+            render((800, 480), screen, self.now, {}, tap_badges=badges)
+            self.assertEqual(badges, [])
+
+    def test_tap_prompt_uses_the_current_counter_for_any_sequence_length(self):
+        for length in (2, 3, 4, 5):
+            sequence = tuple(range(length))
+            for index in sequence:
+                canvas = Canvas((800, 480))
+                screen = SimpleNamespace(sequence=sequence, page=index)
+                with patch.object(ImageDraw.ImageDraw, "text", autospec=True) as draw:
+                    canvas.tap_badge(screen)
+                labels = [call.args[2] for call in draw.call_args_list]
+                expected = [f"{index + 1}/{length}", "Tap Again", "Tap for More"] if index < length - 1 else []
+                self.assertEqual(labels, expected)
 
     def test_admin_palette_and_queue_only_on_local_agenda_with_rows_clipped(self):
         member = Identity(1, 2, "01", "Test", "admin", 10**15)
@@ -461,11 +490,13 @@ class Layout(unittest.TestCase):
         for local in (False, True):
             s.scan(member, local, 0)
             s.greeting = False
+            badges = []
             with patch.object(Canvas, "text", autospec=True, side_effect=Canvas.text) as labels:
-                frame, count = render((800, 480), s, self.now, data)
+                frame, count = render((800, 480), s, self.now, data, tap_badges=badges)
                 for page in range(1, count):
                     render((800, 480), s, self.now, data, page)
                 lines = [c.args[3] for c in labels.call_args_list]
+            self.assertEqual(bool(badges), local)
             self.assertEqual("System statistics" in lines, local)
             self.assertEqual("Checkout Requests" in lines, local)
             self.assertEqual("Person0  ·  Lathe · Wood" in lines, local)

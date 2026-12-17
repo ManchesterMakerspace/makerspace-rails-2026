@@ -205,8 +205,12 @@ before reserving weekday slots and limiting the results. Local taps advance the
 personal pages. The attached reader starts its own tap sequence. Most members see their
 open tool and group requests beside their current checkouts on tap two and Ledger details
 on tap three. Admins, Resource Managers and assigned reviewers reach details on tap two.
-The **Tap Again** box counts these screens until the final one. After a local agenda
-reaches HDMI, a worker reads actionable individual-tool requests within the member's
+When another personal screen follows, the **Tap Again** box starts with the
+current count (such as **1/2** or **2/3**) and alternates every two seconds
+with a bright red **Tap for More**. The final screen has no box.
+Only the box redraws, leaving the inactivity timer and eight-second content
+paging unchanged. After a local agenda reaches HDMI,
+a worker reads actionable individual-tool requests within the member's
 assigned shops and tools. Missing or failed results leave volunteer opportunities visible.
 Assignment changes invalidate cached results. Admins have maroon local screens and see
 host uptime, IPv4 addresses on active non-loopback interfaces and the installed script timestamp on their agenda.

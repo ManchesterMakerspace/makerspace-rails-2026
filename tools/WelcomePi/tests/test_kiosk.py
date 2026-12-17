@@ -296,7 +296,7 @@ class Controller(unittest.TestCase):
         self.k.tick()
 
     def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout, strip,
-               qr_bounds=None, date_labels=None):
+               qr_bounds=None, date_labels=None, tap_badges=None):
         self.frames.append(SimpleNamespace(page=screen.page, member=screen.member, greeting=screen.greeting,
                                            record_first=screen.record_first, data=dict(data), jobs=list(self.k.jobs),
                                            number=page, variant=variant, dimmed=dimmed))
@@ -1691,6 +1691,65 @@ class Controller(unittest.TestCase):
         self.assertNotIn("avatar", self.k.data)
         self.assertEqual(self.k.screen.member.first, "Lee")
         self.assertTrue(self.frames[-1].greeting)
+
+    def test_each_local_page_alternates_only_the_tap_badge_from_first_presentation(self):
+        self.preload()
+        self.renderer.stop()
+        output = self.display.output
+        self.scan("AA")
+        self.finish("reservations", [("Lathe", "4 PM")])
+        self.at += 3
+        self.k.tick()
+        agenda = output.present.call_args.args[0]
+        started = self.at
+        output.reset_mock()
+
+        self.at = started + 1.99
+        self.k.tick()
+        output.present_strip.assert_not_called()
+        self.at = started + 2
+        self.k.tick()
+        output.present.assert_not_called()
+        output.present_strip.assert_called_once()
+        prompt, (x, y) = output.present_strip.call_args.args
+        box = (x, y, x + prompt.width, y + prompt.height)
+        self.assertIn((255, 0, 0), {rgb for _, rgb in prompt.getcolors()})
+
+        self.at = started + 3
+        self.finish("opportunities", [("Sweep", "1 pt")])
+        updated = output.present.call_args.args[0]
+        self.assertEqual(updated.crop(box), prompt)
+        self.at = started + 4
+        self.k.tick()
+        self.assertEqual(output.present_strip.call_args.args, (agenda.crop(box), (x, y)))
+        self.at = started + 6
+        self.k.tick()
+        self.assertEqual(output.present_strip.call_args.args, (prompt, (x, y)))
+        self.assertEqual(self.k.screen.last_activity, started - 3)
+
+        self.scan("AA")
+        self.assertEqual(self.k.screen.page, "checkouts")
+        checkouts = output.present.call_args.args[0]
+        output.reset_mock()
+        self.at += 1
+        self.k.tick()
+        output.present_strip.assert_not_called()
+        self.at += 1
+        self.k.tick()
+        second_prompt, (x, y) = output.present_strip.call_args.args
+        self.assertEqual(second_prompt, prompt)
+        self.at += 2
+        self.k.tick()
+        second_counter = checkouts.crop((x, y, x + prompt.width, y + prompt.height))
+        self.assertNotEqual(second_counter, prompt)
+        self.assertEqual(output.present_strip.call_args.args, (second_counter, (x, y)))
+
+        self.scan("AA")
+        self.assertEqual(self.k.screen.page, "details")
+        output.reset_mock()
+        self.at += 2
+        self.k.tick()
+        output.present_strip.assert_not_called()
 
     def test_suggestion_loads_after_complete_local_agenda_and_expires_without_tapping(self):
         self.preload()
