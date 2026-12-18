@@ -24,6 +24,7 @@ gem 'devise', '~> 5.0'
 gem 'nokogiri', '~> 1.19.4'
 gem 'rotp',    '~> 6.4'
 gem 'rqrcode', '~> 3.2'
+gem 'chunky_png', '~> 1.4'
 gem 'bcrypt', '~> 3.1'
 # MongoDB
 gem 'mongoid', '~> 8.1'

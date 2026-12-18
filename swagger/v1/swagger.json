@@ -11334,6 +11334,12 @@
                     "turnstile_site_key": {
                       "type": "string"
                     },
+                    "background_hue": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 359,
+                      "description": "Optional portal background hue in degrees. Omitted for neutral or unsupported colors."
+                    },
                     "volunteer_task_max_credit": {
                       "type": "number",
                       "description": "Effective maximum when creating an ordinary volunteer task; existing task edits and volunteer events remain uncapped."
