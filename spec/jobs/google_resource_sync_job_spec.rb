@@ -10,6 +10,16 @@ RSpec.describe GoogleResourceSyncJob, type: :job do
     allow(Rails.logger).to receive(:warn)
   end
 
+  it "schedules another sync for the same resource after a Google server error" do
+    allow(Service::GoogleWorkspace).to receive(:ensure_resource!)
+      .and_raise(Google::Apis::ServerError.new("Unavailable"))
+    resource_id = shop.id.to_s
+
+    expect {
+      described_class.perform_now("Shop", resource_id)
+    }.to have_enqueued_job(described_class).with("Shop", resource_id).once
+  end
+
   it "does nothing when the source record was deleted before a retry" do
     missing_id = BSON::ObjectId.new.to_s
     allow(Service::GoogleWorkspace).to receive(:ensure_resource!)
