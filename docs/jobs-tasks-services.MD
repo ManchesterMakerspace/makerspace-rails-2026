@@ -1,5 +1,13 @@
 # Production jobs, tasks, and services
 
+## Standalone financial analytics
+
+The [analytics backend and listener](../tools/analytics/README.md#operating-schedule)
+run separately in Docker. The backend schedules synchronization, reconciliation, snapshots,
+capacity checks, weekly and monthly reports, and Slack message updates. Operators manage
+[credential setup and backfills](../tools/analytics/PROVIDERS.md) from its CLI.
+The [dedicated Slack app](../tools/analytics/SLACK.md) supports private queries, reports,
+account registration and exports. The Rails scheduler and admin job list are unchanged.
 ## Active fobs and expiration changes
 
 On demand, `ActiveFobs` selects active cards once for both analytics distributions. Its holder lookup applies the same eligibility and Eastern day boundaries to Members. Reason filtering classifies each eligible fob with the same evidence as the snapshot, including estimates, before deduplicating member IDs. `FobExpirationReasons` reads projected member and household records, matching payment coverage and audit history in batches. It prefers recorded reasons for that expiration, then exact events, then estimates from payment history, active earned membership, subscription or nonmember validity. A shared expiration follows the primary. Applied subscription invoices count as `subscription`. Other applied invoices count as `braintree_prepaid` when they have a transaction ID and `cash_check` otherwise. A historical offline invoice without a confirmation marker counts as estimated. Older `paid` reasons use matching invoice history. Missing payment methods without invoice evidence remain unrecorded. Ambiguous or missing evidence can remain unrecorded. These reads never update access or billing.

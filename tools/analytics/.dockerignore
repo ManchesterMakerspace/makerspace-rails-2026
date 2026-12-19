@@ -1,0 +1,8 @@
+**
+!requirements.txt
+!analytics/
+!analytics/**/*.py
+!analytics/*.py
+!analytics/reports/report.html
+**/__pycache__
+**/*.pyc

@@ -1,5 +1,14 @@
 # MongoDB member permissions
 
+## Standalone financial analytics
+
+The separate [analytics Slack app](../tools/analytics/SLACK.md) requires a unique active
+Slack link to an unmerged `admin` or `board_member` in the configured workspace.
+It rejects revoked or suspended members and checks again before releasing results.
+Authorized users can register pending accounts, inspect account status, search
+transactions and request private file exports including payer information.
+Credential setup requires access to the standalone Docker backend.
+Scheduled channel posts are visible to the selected channel's members.
 Admins and board members can view Active Fobs via `GET /api/admin/analytics/active_fobs` and filter `GET /api/members` by `fobExpiresOn=YYYY-MM-DD` or `fobReason` using the reason code from the snapshot. Both filters intersect the normal member scope and return each holder once. When combined, both must match the same fob. Resource Manager directory access alone does not grant either capability. Existing admin update permissions apply to renewal reasons. Only staff with audit access can read Other explanations.
 
 ## Virtual makerspace tour

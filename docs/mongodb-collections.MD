@@ -1,5 +1,12 @@
 # MongoDB Collections
 
+## Standalone analytics
+
+The [analytics storage inventory](../tools/analytics/README.md#storage-and-indexes)
+describes the dedicated Atlas databases `transactions`, `analytics` and `sensitive`,
+including per-account collections, the directory view, snapshots and encrypted credentials.
+Only the standalone backend reads the [listed portal collections](../tools/analytics/README.md#database-access).
+No portal collections or indexes change.
 ### Fob expiration attribution
 
 The existing members collection stores optional `expiration_reason` and `reason_expiry` (milliseconds since epoch). Trust the reason only for that exact expiration. New paid expirations store `subscription`, `braintree_prepaid` or `cash_check`. The report resolves older `paid` values from invoice history without rewriting members. Older documents can omit both fields. A manual edit writes a `membership_expiration_changed` event to the existing audit log, with the reason and optional private Other description in the after snapshot. No new collection, index or migration is required.
