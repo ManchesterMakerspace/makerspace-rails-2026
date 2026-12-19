@@ -471,7 +471,7 @@ GEM
     uber (0.1.0)
     uri (1.1.3)
     useragent (0.16.11)
-    valid_email2 (7.2.0)
+    valid_email2 (8.1.0)
       activemodel (>= 6.0)
       mail (~> 2.5)
     warden (1.2.9)
@@ -743,7 +743,7 @@ CHECKSUMS
   uber (0.1.0) sha256=5beeb407ff807b5db994f82fa9ee07cfceaa561dad8af20be880bc67eba935dc
   uri (1.1.3) sha256=7b986f923a60080ee7ca286604c8649f22a9f29a96792e1d18e72fab40cef1bc
   useragent (0.16.11) sha256=700e6413ad4bb954bb63547fa098dddf7b0ebe75b40cc6f93b8d54255b173844
-  valid_email2 (7.2.0) sha256=c2f2f8a13fde9718ee5f0685ab82721e6745d9431bca4ff201196ecc60a83905
+  valid_email2 (8.1.0) sha256=1d521dc9d68d79a5b6c7bc9e5291596308ecd8231ebd0adfd81f4cbe12c1c881
   warden (1.2.9) sha256=46684f885d35a69dbb883deabf85a222c8e427a957804719e143005df7a1efd0
   websocket-driver (0.9.2) sha256=e209b7fc987347ece48aec8ef724f6281ae8d3c540bf018f2cfb84923339f576
   websocket-extensions (0.3.0) sha256=1492aabd79218294b564e67e9ee6a90abdac1a2981d35a49848bbc39754f0752
