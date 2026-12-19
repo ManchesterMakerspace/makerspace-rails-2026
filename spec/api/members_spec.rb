@@ -6,12 +6,26 @@ describe 'Members API', type: :request do
       tags 'Members'
       operationId "listMembers"
       consumes 'application/json'
+      parameter name: :fobExpiresOn, in: :query, type: :string, format: :date, required: false,
+        description: 'Admin and board only. Active fobs expiring on this America/New_York date.'
       parameter name: :pageNum, in: :query, type: :number, required: false
       parameter name: :orderBy, in: :query, type: :string, required: false
       parameter name: :order, in: :query, type: :string, required: false
       parameter name: :fully_active_unexpired, in: :query, type: :boolean, required: false, description: 'Only activeMember members whose expirationTime is strictly in the future'
       parameter name: :currentMembers, in: :query, type: :boolean, required: false
       parameter name: :search, in: :query, type: :string, required: false
+
+      response '422', 'Invalid expiration date' do
+        before { sign_in create(:member, :admin) }
+        let(:fobExpiresOn) { 'bad-date' }
+        run_test!
+      end
+
+      response '403', 'Date filter requires admin or board' do
+        before { sign_in create(:member) }
+        let(:fobExpiresOn) { '2028-02-29' }
+        run_test!
+      end
 
       response '200', 'Members found' do
         let(:members) { create_list(:member) }

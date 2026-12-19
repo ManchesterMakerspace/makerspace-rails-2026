@@ -37,6 +37,12 @@ class MembersController < AuthenticationController
         search = base_query.where(id: current_member.id)
       end
 
+      if params.key?(:fobExpiresOn) || params.key?(:fob_expires_on)
+        raise Error::Forbidden.new unless is_admin? || is_board_member?
+        date = params[:fobExpiresOn] || params[:fob_expires_on]
+        search = search.in(id: ActiveFobs.new.holders(date))
+      end
+
       if to_bool(search_params[:fully_active_unexpired])
         search = search.where(status: 'activeMember', :expirationTime.gt => Time.now.to_i * 1000)
       end

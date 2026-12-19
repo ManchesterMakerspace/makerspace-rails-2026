@@ -1,5 +1,11 @@
 # Production jobs, tasks, and services
 
+## Active fobs and expiration changes
+
+On demand, `ActiveFobs` selects active cards once for both analytics distributions. Its holder lookup applies the same eligibility and Eastern day boundaries to Members. `FobExpirationReasons` reads projected member and household records, matching payment coverage and audit history in batches. It prefers recorded reasons for that expiration, then exact events, then estimates from payment history, active earned membership, subscription or nonmember validity. A shared expiration follows the primary. Ambiguous or missing evidence can remain unrecorded. These reads never update access or billing.
+
+`MembershipExpirationChange` validates admin renewal and date edits before saving. A missing reason or blank Other explanation returns 422. The member write and dedicated audit event share a MongoDB transaction and roll back together on failure. The explanation stays in the audit snapshot, outside Slack field changes. The paid lifecycle stores the reason alongside the expiration and clears stale attribution on changes. Applied invoices and earned renewals provide their own reason. No recurring job or backfill is needed.
+
 ## Virtual makerspace tour
 
 [TourController](../app/controllers/tour_controller.rb) invokes

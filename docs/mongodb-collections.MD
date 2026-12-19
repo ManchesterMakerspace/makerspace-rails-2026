@@ -1,5 +1,9 @@
 # MongoDB Collections
 
+### Fob expiration attribution
+
+The existing members collection stores optional `expiration_reason` and `reason_expiry` (milliseconds since epoch). Trust the reason only for that exact expiration. Older documents can omit both fields. A manual edit writes a `membership_expiration_changed` event to the existing audit log, with the reason and optional private Other description in the after snapshot. No new collection, index or migration is required.
+
 ## Tool galleries
 
 `tools.photos` is an ordered embedded array. Each element has a random

@@ -148,7 +148,9 @@ class MembershipPaidCredit
     def change_expiration!(member_id, expiration)
       transaction do
         document = reset_if_due!(document!(member_id))
-        write_balance!(document, balance(document), extra: { expirationTime: expiration })
+        fields = { expirationTime: expiration }
+        fields.merge!(expiration_reason: nil, reason_expiry: expiration) if expiration != document['expirationTime']
+        write_balance!(document, balance(document), extra: fields)
       end
     end
 
@@ -227,7 +229,9 @@ class MembershipPaidCredit
             refunded_amount: refunded, deducted_months: deduction, occurred_at: at,
             coverage_start: before[id] ? Time.at(before[id].to_r / 1000) : at,
             coverage_end: Time.at(document['expirationTime'].to_r / 1000))
+          reason = invoice.subscription_id.present? ? 'subscription' : 'paid'
           write_balance!(document, balance(document) + delta,
+            extra: { expiration_reason: reason, reason_expiry: document['expirationTime'] },
             streak: document['status'] == 'revoked' ? document['continuous_paid_membership_streak_id'] : streak)
         end
         invoice.update!(membership_paid_applied_at: at, membership_paid_recipient_ids: recipients,

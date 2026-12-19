@@ -1,5 +1,7 @@
 # MongoDB member permissions
 
+Admins and board members can view Active Fobs via `GET /api/admin/analytics/active_fobs` and use `GET /api/members?fobExpiresOn=YYYY-MM-DD`. The date filter intersects the normal member scope and returns each holder once. Resource Manager directory access alone does not grant either capability. Existing admin update permissions apply to renewal reasons. Only staff with audit access can read Other explanations.
+
 ## Virtual makerspace tour
 
 The [tour](public-catalog.md#virtual-makerspace-tour) has the same public

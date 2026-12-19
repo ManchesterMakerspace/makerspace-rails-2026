@@ -30,7 +30,9 @@ class Admin::MembersController < AdminController
     authorize_silence_emails_change!(permitted_params, @member)
     apply_google_drive_provisioning_block!(permitted_params)
 
-    @member.update!(permitted_params)
+    MembershipExpirationChange.apply!(@member, permitted_params, actor: current_member,
+      reason: params[:renewal_reason] || params[:renewalReason],
+      description: params[:renewal_reason_description] || params[:renewalReasonDescription])
 
     # Capture field changes from THIS save immediately — handle_revocation
     # and invalidate_member_sessions below perform their own saves (e.g.
@@ -269,7 +271,7 @@ class Admin::MembersController < AdminController
       params[:resource_manager_shop_ids] = params.delete(:resourceManagerShopIds)
     end
     camel_case_props.each do | key, value|
-      params[value] = params.delete(key) unless params[key].nil?
+      params[value] = params.delete(key) if params.key?(key)
     end
     params
   end

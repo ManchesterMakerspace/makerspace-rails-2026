@@ -12,6 +12,10 @@ module MembershipPaidLifecycle
     field :continuous_paid_membership_reset_key, type: String
 
     index({ expirationTime: 1, continuous_paid_membership_balance: 1 })
+    field :expiration_reason, type: String
+    field :reason_expiry, type: Integer
+    attr_accessor :pending_expiration_reason
+
     before_create :initialize_paid_membership_history
     around_save :with_paid_membership_lifecycle
   end
@@ -27,6 +31,10 @@ module MembershipPaidLifecycle
   def with_paid_membership_lifecycle
     if persisted? && (expirationTime_changed? || status_changed?)
       MembershipPaidCredit.transaction(attempts: 1) do
+        if expirationTime_changed?
+          self.expiration_reason = pending_expiration_reason
+          self.reason_expiry = expirationTime
+        end
         MembershipPaidCredit.before_member_change!(self)
         yield
       end

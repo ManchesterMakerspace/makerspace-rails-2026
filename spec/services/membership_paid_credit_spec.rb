@@ -27,6 +27,8 @@ RSpec.describe MembershipPaidCredit, requires_transactions: true do
   it 'credits prepaid terms only once and persists the application, recipients, and expiration' do
     invoice = apply
     expiry = member.reload.expirationTime
+    expect(member.expiration_reason).to eq('paid')
+    expect(member.reason_expiry).to eq(expiry)
     expect(described_class.read(member.id)[:continuousPaidMembershipMonths]).to eq(12)
     expect(invoice.reload.membership_paid_recipient_ids).to eq([member.id])
     invoice.settle_invoice
@@ -37,6 +39,7 @@ RSpec.describe MembershipPaidCredit, requires_transactions: true do
   it 'holds a payment until first fob issuance, then credits it exactly once' do
     invoice = invoice_for(member, transaction_id: 'held')
     invoice.settle_invoice
+    expect(member.reload.expiration_reason).to be_nil
     expect(described_class.read(member.id)[:continuousPaidMembershipMonths]).to eq(0)
     create(:card, member: member)
     expect(described_class.read(member.id)[:continuousPaidMembershipMonths]).to eq(12)
