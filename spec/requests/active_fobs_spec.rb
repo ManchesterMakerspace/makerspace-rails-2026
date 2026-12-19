@@ -32,6 +32,39 @@ RSpec.describe 'Active fobs', type: :request do
     end
   end
 
+  it 'filters by the chart reason including estimates, with one row per holder and same-card date matching' do
+    sign_in create(:member, role: 'board_member')
+    start = zone.local(2030, 7, 1)
+    member.set(expiration_reason: 'complimentary', reason_expiry: start.to_i * 1000)
+    card(member, start)
+    card(member, start)
+    card(member, start.tomorrow, 'nonMember')
+    card(admin, start, 'nonMember')
+    card(admin, 1.day.ago)
+    card(admin, start, 'lost')
+    get '/api/admin/analytics/active_fobs'
+    expect(response.parsed_body['reasons']).to match_array([
+      { 'reason' => 'complimentary', 'count' => 2, 'estimated' => 0 },
+      { 'reason' => 'nonmember', 'count' => 2, 'estimated' => 2 }
+    ])
+    get '/api/members', params: { fobReason: 'complimentary' }
+    expect(response.headers['total-items'].to_i).to eq(1)
+    expect(response.parsed_body.pluck('id')).to eq([member.id.to_s])
+    get '/api/members', params: { fobReason: 'nonmember', fobExpiresOn: '2030-07-01' }
+    expect(response.parsed_body.pluck('id')).to eq([admin.id.to_s])
+    get '/api/members', params: { fobReason: 'unrecorded' }
+    expect(response.parsed_body).to eq([])
+  end
+
+  it 'rejects unknown reasons and limits reason searches to analytics staff' do
+    sign_in admin
+    get '/api/members', params: { fobReason: 'unknown' }
+    expect(response).to have_http_status(422)
+    sign_in member
+    get '/api/members', params: { fobReason: 'other' }
+    expect(response).to have_http_status(:forbidden)
+  end
+
   it 'includes only future expirations on the current calendar date' do
     now = zone.local(2029, 8, 1, 12)
     card(admin, now)
@@ -54,6 +87,8 @@ RSpec.describe 'Active fobs', type: :request do
     get '/api/admin/analytics/active_fobs'
     expect(response).to have_http_status(:forbidden)
     get '/api/members', params: { fobExpiresOn: '2029-01-01' }
+    expect(response).to have_http_status(:forbidden)
+    get '/api/members', params: { fobReason: 'cash_check' }
     expect(response).to have_http_status(:forbidden)
   end
 

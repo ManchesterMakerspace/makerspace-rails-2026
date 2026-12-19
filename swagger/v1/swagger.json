@@ -14821,6 +14821,29 @@
         "operationId": "listMembers",
         "parameters": [
           {
+            "name": "fobReason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "complimentary",
+                "class",
+                "nonmember",
+                "correction",
+                "other",
+                "subscription",
+                "braintree_prepaid",
+                "cash_check",
+                "earned",
+                "legacy_manual",
+                "unrecorded"
+              ]
+            },
+            "description": "Admin and board only. Active fob reason including estimated matches. Both filters apply to the same fob."
+          },
+          {
             "name": "fobExpiresOn",
             "in": "query",
             "format": "date",
@@ -14882,10 +14905,10 @@
         ],
         "responses": {
           "422": {
-            "description": "Invalid expiration date"
+            "description": "Invalid expiration date or active fob reason"
           },
           "403": {
-            "description": "Date filter requires admin or board"
+            "description": "Active fob filters require admin or board"
           },
           "200": {
             "description": "Members found"
