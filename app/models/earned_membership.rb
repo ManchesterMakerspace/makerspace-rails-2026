@@ -123,7 +123,12 @@ class EarnedMembership
 
   def renew_member
     before = self.member.attributes.dup
-    self.member.update(expirationTime: get_shortest_term_end_time)
+    begin
+      member.pending_expiration_reason = 'earned'
+      member.update(expirationTime: get_shortest_term_end_time)
+    ensure
+      member.pending_expiration_reason = nil
+    end
     time = self.member.pretty_time.strftime("%m/%d/%Y")
     ::Service::SlackConnector.send_slack_message("#{self.member.fullname} earned membership extended to #{time}")
     ::Service::AuditLogger.log(

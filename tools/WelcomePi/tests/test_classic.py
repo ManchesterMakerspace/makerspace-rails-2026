@@ -70,9 +70,7 @@ class ClassicMessages(unittest.TestCase):
     def test_ignore_embedded_or_stale_commands(self):
         directory = bytes.fromhex("db 00 03e1") + bytes(28)
         command = b"\x03\x08\xd1\x01\x04Twild"
-        for value, expected in [(b"\xfd\x0a" + command + b"\xfe", None),
-                                (b"\xfe" + command, None),
-                                (b"\x03\x00" + command, b"")]:
+        for value in (b"\xfd\x0a" + command + b"\xfe", b"\xfe" + command, b"\x03\x00" + command):
             with self.subTest(value=value):
                 blocks = {1: directory[:16], 2: directory[16:], 4: value.ljust(16, b"\x00")}
-                self.assertEqual(self.read(blocks, sak=0x08), expected)
+                self.assertEqual(self.read(blocks, sak=0x08), b"")

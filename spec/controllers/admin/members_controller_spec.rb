@@ -259,7 +259,7 @@ RSpec.describe Admin::MembersController, type: :controller do
             email: 'new_email@test.com',
             firstname: 'Change',
             lastname: 'Name',
-            renew: 1
+            renewal_reason: 'manual', renew: 1
           }
         }
         create_attr = {
@@ -444,7 +444,7 @@ RSpec.describe Admin::MembersController, type: :controller do
           initial_expiration = member.pretty_time
           expect(Member).to receive(:find).and_return(member) # Mock find to return the double
           expect(member).to receive(:send_renewal_slack_message)
-          put :update, params: {id: member.to_param, renew: 10 }, format: :json
+          put :update, params: {id: member.to_param, renew: 10, renewal_reason: 'manual' }, format: :json
           expected_renewal = conv_to_ms(initial_expiration + 10.months)
           member.reload
           expect(member.expirationTime).to eq(expected_renewal)

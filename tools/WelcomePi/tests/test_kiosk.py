@@ -1,4 +1,4 @@
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 from contextlib import redirect_stderr
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -6,18 +6,19 @@ from io import StringIO
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
 from bson import ObjectId, json_util
 from bson.timestamp import Timestamp
+import mongomock
 
 from PIL import Image
 
 from welcomepi.app import Kiosk
 from welcomepi.discovery import Place, Tool
 from welcomepi.config import Settings
-from welcomepi.data import Skill
+from welcomepi.data import RailsData, Skill
 from welcomepi.directory import DirectoryRead, TOPIC
 from welcomepi.display import Display
 from welcomepi.impact import Metric, WeeklyImpact
@@ -25,7 +26,7 @@ from welcomepi.inputs import DoorFeed, start_mqtt, subscriptions
 from welcomepi.ledger import Avatar, Details, Suggestion
 from welcomepi.logs import kiosk_logging
 from welcomepi.mqtt_receipt import MessagePreview
-from welcomepi.reader import CardPresence
+from welcomepi.reader import CardPresence, NDEF_COMMANDS, NDEF_INCOMPLETE
 from welcomepi.recent import Checkin
 from welcomepi.state import ApprovalScope, CardMatch, Directory, INFORMATION_SECONDS, Screen, UTC
 
@@ -145,6 +146,18 @@ class Transitions(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    def test_skills_notices_only_forward_fresh_checkout_metadata(self):
+        feed = DoorFeed()
+        checkout = ObjectId()
+        for op in ("insert", "update", "replace", "delete"):
+            topic = f"tool_checkouts/{op}"
+            body = json_util.dumps({"document": {"_id": checkout, "member_id": ObjectId(), "request_note": "private"}})
+            for retained, age in ((False, 0), (True, 0), (False, 120), (False, -11)):
+                message = f"{op} {int(NOW.timestamp()) - age} {body}".encode()
+                event = feed.message(topic, message, retained, NOW, 8)
+                expected = None if retained or age else ("information_change", "tool_checkouts", 8, op, checkout)
+                self.assertEqual(event, expected)
+
     def test_held_tag_requires_removal_and_preserves_uid(self):
         presence = CardPresence()
         uid = bytes.fromhex("0004B103").hex().upper()
@@ -283,7 +296,7 @@ class Controller(unittest.TestCase):
         self.k.tick()
 
     def render(self, size, screen, now, data, page, *, variant, dimmed, insets, stroke, information_layout, strip,
-               qr_bounds=None, date_labels=None):
+               qr_bounds=None, date_labels=None, tap_badges=None):
         self.frames.append(SimpleNamespace(page=screen.page, member=screen.member, greeting=screen.greeting,
                                            record_first=screen.record_first, data=dict(data), jobs=list(self.k.jobs),
                                            number=page, variant=variant, dimmed=dimmed))
@@ -889,11 +902,14 @@ class Controller(unittest.TestCase):
 
     def test_claim_only_on_displayed_card_success_celebrates_then_advances(self):
         tour = self.tool_visit(2)
+        self.k.reporter = Mock()
         first = tour.tool
         with patch("welcomepi.tool_tour.deliver", return_value=True) as sent:
             self.local_card("AA")
             self.k.tick()
             self.assertEqual(tour.mode, "sending")
+            self.assertEqual([c.args[0] for c in self.k.reporter.count.call_args_list],
+                             ["cards_read", "cards_member"])
             tour.job.set_result(tour.job.run())
             self.assertEqual(sent.call_args.args[4:6], (first, tour.attachment))
         self.k.tick()
@@ -952,7 +968,7 @@ class Controller(unittest.TestCase):
                     self.k.rails.skills.return_value = rows
                     self.at += 1
                     self.finish("information", self.k.jobs[key].run())
-                    self.k.rails.skills.assert_called_with(days, end)
+                    self.k.rails.skills.assert_called_with(days, end, ())
                 self.assertNotIn(key, self.k.jobs)
                 self.assertEqual(self.k.screen.skills_days, days)
                 self.assertEqual(self.frames[-1].data["information"], rows)
@@ -960,6 +976,97 @@ class Controller(unittest.TestCase):
                 self.assertEqual(self.k.screen.skills_days, next_days)
                 self.finish("information", ())
                 self.assertEqual(self.k.data["information"], ())
+
+    def test_skills_live_grants_follow_receipt_order_across_retaps_refresh_and_revocation(self):
+        self.preload()
+        db = mongomock.MongoClient(tz_aware=True).skills
+        self.k.rails.skills = RailsData(lambda: db).skills
+        shop = db.shops.insert_one({"name": "Wood"}).inserted_id
+
+        def grant(name, **fields):
+            tool = db.tools.insert_one({"name": name, "shop_id": shop}).inserted_id
+            return db.tool_checkouts.insert_one({"tool_id": tool, "checked_out_at": self.k.wall(), **fields}).inserted_id
+
+        def complete():
+            self.finish("information", self.k.jobs["information", self.k.screen_tag()].run())
+            return {row.name: row.score for row in self.k.data["information"]}
+
+        feed = DoorFeed()
+
+        def notice(operation, checkout):
+            self.at += 1
+            now = self.k.wall()
+            body = json_util.dumps({"document": {"_id": checkout}})
+            packet = f"{operation} {int(now.timestamp())} {body}".encode()
+            self.k.handle(feed.message(f"tool_checkouts/{operation}", packet, False, now, self.at))
+            self.k.tick()
+
+        grant("Press")
+        self.information_card("CC", "skills")
+        deadline = self.k.screen.entered + INFORMATION_SECONDS
+        for _ in range(2):
+            self.finish("information", self.k.jobs["information", self.k.screen_tag()].run())
+        self.assertEqual(complete(), {"Press": 10})
+        first, last = grant("Mill", approval_batch_id="group"), grant("Lathe", approval_batch_id="group")
+        notice("insert", first)
+        pending = self.k.jobs["information", self.k.screen_tag()]
+        notice("insert", last)
+        notice("insert", grant("Plane", renewed_from_id=ObjectId()))
+        self.finish("information", pending.run())
+        self.assertEqual([s.name for s in self.k.data["information"]], ["Press"])
+        promoted = {"Press": 10, "Mill": 10, "Lathe": 11}
+        self.assertEqual(complete(), promoted)
+        notice("insert", first)
+        self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
+        self.information_card("CC", "skills")
+        self.assertEqual(self.k.screen.skills_days, 60)
+        self.assertEqual(complete(), promoted)
+        self.at = self.k.next_refresh
+        self.k.tick()
+        self.assertEqual(complete(), promoted)
+
+        db.tool_checkouts.update_one({"_id": last}, {"$set": {"revoked_at": self.k.wall()}})
+        notice("update", last)
+        self.assertEqual(complete(), {"Press": 10, "Mill": 10})
+        newest = grant("Saw")
+        notice("insert", newest)
+        self.assertEqual(complete()["Saw"], 11)
+        replacement = grant("Router")
+        notice("insert", replacement)
+        self.assertEqual(complete(), {"Press": 10, "Mill": 10, "Saw": 10, "Router": 11})
+        db.tool_checkouts.delete_one({"_id": replacement})
+        notice("delete", replacement)
+        self.assertEqual(complete(), {"Press": 10, "Mill": 10, "Saw": 10})
+        self.assertEqual(self.k.screen.skills_days, 60)
+        self.at = deadline
+        self.k.tick()
+        self.assertIsNone(self.k.screen.skills)
+        self.assertEqual(self.k.screen.page, "board")
+
+    def test_skills_checkout_change_discards_late_render_and_does_not_restart_the_window_search(self):
+        self.preload()
+        self.information_card("CC", "skills")
+        rows = tuple(Skill(str(i), "Wood", "1", 1) for i in range(4))
+        self.finish("information", rows)
+        layout = (rows, 20, 700, 300, 0, "#ffffff", "#222222", tuple(self.k.shop_colors.items()))
+        self.k.cloud_image(*layout)
+        old_tag, token = self.k.data["cloud_tag"], self.k.cloud_cancel
+        self.k.handle(("information_change", "tool_checkouts", self.at, "update", ObjectId()))
+        self.k.tick()
+        self.assertTrue(token.is_set())
+        self.finish("cloud_image", Mock(), tag=old_tag)
+        self.assertNotIn("cloud_image", self.k.data)
+        self.finish("information", rows)
+        self.k.cloud_image(*layout)
+        new_tag = self.k.data["cloud_tag"]
+        self.assertNotEqual(new_tag, old_tag)
+        self.k.handle(("information_change", "tool_checkouts", self.at, "replace", ObjectId()))
+        self.k.tick()
+        self.finish("cloud_image", error=CancelledError(), tag=new_tag)
+        self.finish("information", ())
+        self.assertEqual(self.k.screen.skills_days, 1)
+        self.assertEqual(self.k.data["information"], ())
+        self.assertNotIn(("information", self.k.screen_tag()), self.k.jobs)
 
     def test_skills_read_failure_retries_and_refresh_keeps_the_selected_period(self):
         self.preload()
@@ -1143,6 +1250,60 @@ class Controller(unittest.TestCase):
         self.assertNotIn("information", self.k.data)
         self.assertFalse(self.local_card("AA").is_set())
         self.assertEqual(self.k.screen.page, "agenda")
+
+    def test_reader_counts_only_local_taps_and_distinguishes_registered_and_missing_cards(self):
+        self.k.reporter = Mock()
+        hour = int(NOW.timestamp())
+        self.k.handle(("reader_connected", True))
+        self.k.reporter.reader.assert_called_once_with(True, hour)
+        self.local_card("AA")
+        self.finish("lookup", self.cache.lookup("AA", NOW))
+        self.local_card("BB")
+        self.finish("lookup", known=True)
+        self.local_card("CC")
+        future = self.k.jobs["lookup", next(tag for name, tag in self.k.jobs if name == "lookup")]
+        future.set_result((None, CardMatch.UNLINKED))
+        self.k.handle(self.k.events.get_nowait())
+        self.local_card("DD")
+        self.finish("lookup", error=TimeoutError())
+        self.preload()
+        self.named_checkin("Mara", "AA")
+        for uid, result in (("EE", None), ("FF", NDEF_INCOMPLETE)):
+            permission = self.local_card(uid)
+            self.assertTrue(permission.is_set())
+            self.k.card_command(uid, permission, result)
+            self.k.card_command(uid, permission, result)
+        self.assertEqual(self.k.reporter.count.call_args_list, [call(graph, hour) for graph in (
+            "cards_read", "cards_member", "cards_read", "cards_invalid", "cards_read", "cards_invalid",
+            "cards_read", "cards_read", "cards_unregistered", "cards_read")])
+
+    def test_count_original_commands_including_retaps_and_wild_before_selection(self):
+        self.preload()
+        self.k.reporter = Mock()
+        expected = []
+        with patch("welcomepi.app.random.choice", return_value="rates"):
+            for i, command in enumerate(NDEF_COMMANDS):
+                uid = f"FF{i:02X}"
+                for _ in range(2):
+                    request = self.local_card(uid)
+                    if request.is_set():
+                        self.k.card_command(uid, request, command)
+                    expected.extend(["cards_read", command])
+        self.assertEqual(self.k.reporter.count.call_args_list,
+                         [call(graph, int(NOW.timestamp())) for graph in expected])
+
+    def test_count_once_after_late_verification_in_original_hour(self):
+        self.k.reporter = Mock()
+        self.at = 3599
+        request = self.local_card("CC")
+        self.finish("lookup")
+        self.k.card_command("CC", request, "rates")
+        self.k.reporter.count.assert_called_once_with("cards_read", int(NOW.timestamp()))
+        self.at += 2
+        self.finish("verify_command", (None, CardMatch.ABSENT))
+        self.k.card_command("CC", request, "rates")
+        self.assertEqual(self.k.reporter.count.call_args_list,
+                         [call("cards_read", int(NOW.timestamp())), call("rates", int(NOW.timestamp()))])
 
     def test_only_a_confirmed_missing_uid_can_read_ndef(self):
         request = self.local_card("DD")
@@ -1531,6 +1692,65 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.k.screen.member.first, "Lee")
         self.assertTrue(self.frames[-1].greeting)
 
+    def test_each_local_page_alternates_only_the_tap_badge_from_first_presentation(self):
+        self.preload()
+        self.renderer.stop()
+        output = self.display.output
+        self.scan("AA")
+        self.finish("reservations", [("Lathe", "4 PM")])
+        self.at += 3
+        self.k.tick()
+        agenda = output.present.call_args.args[0]
+        started = self.at
+        output.reset_mock()
+
+        self.at = started + 1.99
+        self.k.tick()
+        output.present_strip.assert_not_called()
+        self.at = started + 2
+        self.k.tick()
+        output.present.assert_not_called()
+        output.present_strip.assert_called_once()
+        prompt, (x, y) = output.present_strip.call_args.args
+        box = (x, y, x + prompt.width, y + prompt.height)
+        self.assertIn((255, 0, 0), {rgb for _, rgb in prompt.getcolors()})
+
+        self.at = started + 3
+        self.finish("opportunities", [("Sweep", "1 pt")])
+        updated = output.present.call_args.args[0]
+        self.assertEqual(updated.crop(box), prompt)
+        self.at = started + 4
+        self.k.tick()
+        self.assertEqual(output.present_strip.call_args.args, (agenda.crop(box), (x, y)))
+        self.at = started + 6
+        self.k.tick()
+        self.assertEqual(output.present_strip.call_args.args, (prompt, (x, y)))
+        self.assertEqual(self.k.screen.last_activity, started - 3)
+
+        self.scan("AA")
+        self.assertEqual(self.k.screen.page, "checkouts")
+        checkouts = output.present.call_args.args[0]
+        output.reset_mock()
+        self.at += 1
+        self.k.tick()
+        output.present_strip.assert_not_called()
+        self.at += 1
+        self.k.tick()
+        second_prompt, (x, y) = output.present_strip.call_args.args
+        self.assertEqual(second_prompt, prompt)
+        self.at += 2
+        self.k.tick()
+        second_counter = checkouts.crop((x, y, x + prompt.width, y + prompt.height))
+        self.assertNotEqual(second_counter, prompt)
+        self.assertEqual(output.present_strip.call_args.args, (second_counter, (x, y)))
+
+        self.scan("AA")
+        self.assertEqual(self.k.screen.page, "details")
+        output.reset_mock()
+        self.at += 2
+        self.k.tick()
+        output.present_strip.assert_not_called()
+
     def test_suggestion_loads_after_complete_local_agenda_and_expires_without_tapping(self):
         self.preload()
         self.scan("AA")
@@ -1756,12 +1976,14 @@ class Controller(unittest.TestCase):
             self.assertFalse(grant.is_set())
 
     def test_live_assignment_between_ndef_read_and_acceptance(self):
+        self.k.reporter = Mock()
         permission = self.local_card("DD")
         self.finish("lookup", None)
         self.assertTrue(permission.is_set())
         self.k.handle(("card_command", "DD", permission, "reservations"))
         self.assertEqual(self.k.screen.page, "board")
         self.finish("verify_command", (None, CardMatch.UNLINKED))
+        self.k.reporter.count.assert_called_once_with("cards_read", int(NOW.timestamp()))
         self.assertEqual(self.k.screen.page, "board")
 
     def test_rejected_head_disables_an_inflight_absent_fob_result(self):

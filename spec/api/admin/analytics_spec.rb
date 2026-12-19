@@ -3,6 +3,35 @@ require 'swagger_helper'
 describe 'Analytics API', type: :request do
   let(:admin) { create(:member, :admin) }
 
+  path '/admin/analytics/active_fobs' do
+    get 'Active fobs by reason and Eastern expiration date for admins and board members' do
+      tags 'Analytics'
+      operationId 'adminActiveFobs'
+      produces 'application/json'
+      response '200', 'Current fob snapshot' do
+        before { sign_in admin }
+        schema type: :object, required: %w[asOf total dates reasons], properties: {
+          asOf: { type: :string, format: 'date-time' }, total: { type: :integer },
+          dates: { type: :array, items: { type: :object, required: %w[date activeMember nonMember],
+            properties: { date: { type: :string, format: :date }, activeMember: { type: :integer }, nonMember: { type: :integer } } } },
+          reasons: { type: :array, items: { type: :object, required: %w[reason count estimated],
+            properties: {
+              reason: { type: :string, description: 'Payment reasons are subscription, braintree_prepaid (one-time Braintree) and cash_check (offline payment).' },
+              count: { type: :integer }, estimated: { type: :integer }
+            } } }
+        }
+        run_test!
+      end
+      response '401', 'Sign in required' do
+        run_test!
+      end
+      response '403', 'Admin or board required' do
+        before { sign_in create(:member) }
+        run_test!
+      end
+    end
+  end
+
   path '/admin/analytics' do
     get 'Lists analytic counts' do
       tags 'Analytics'

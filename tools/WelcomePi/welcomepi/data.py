@@ -123,6 +123,21 @@ class Skill:
     shop: str
     color_id: str
     count: int
+    weight: int | None = None
+    promoted_by: ObjectId | None = None
+
+    @property
+    def score(self):
+        return self.count if self.weight is None else self.weight
+
+
+def signoff_weight(now):
+    tiers = ((15, 10), (120, 4), (1440, 2))
+    return {"$switch": {
+        "branches": [{"case": {"$gte": ["$checked_out_at", now - timedelta(minutes=minutes)]}, "then": points}
+                     for minutes, points in tiers],
+        "default": 1,
+    }}
 
 
 def new_signoffs(window):
@@ -563,12 +578,18 @@ class RailsData:
         return [(short_name(row.get("first"), row.get("last")), points(row["total"]))
                 for row in self.db.volunteer_credits.aggregate(pipeline)]
 
-    def skills(self, days, now):
+    def skills(self, days, now, approvals=()):
+        group = {"_id": "$tool_id", "count": {"$sum": 1}, "weight": {"$sum": signoff_weight(now)}}
+        if approvals:
+            # Match only live candidates in the same read that excludes revoked and renewed grants.
+            group["matches"] = {"$addToSet": {"$cond": [
+                {"$in": ["$_id", list(approvals)]}, "$_id", None,
+            ]}}
         counts = self.db.tool_checkouts.aggregate([
             {"$match": new_signoffs({"$gte": now - timedelta(days=days), "$lte": now})},
-            {"$group": {"_id": "$tool_id", "count": {"$sum": 1}}},
+            {"$group": group},
         ], maxTimeMS=5000)
-        by_tool = {row["_id"]: row["count"] for row in counts}
+        by_tool = {row["_id"]: row for row in counts}
         if not by_tool:
             return ()
         visible = {"disabled": {"$ne": True}}
@@ -576,8 +597,27 @@ class RailsData:
         shops = {row["_id"]: row for row in self.db.shops.find(
             {**visible, "_id": {"$in": list({tool.get("shop_id") for tool in tools})}}, ["name", "color_id"])
             if row.get("name")}
-        return tuple(Skill(tool["name"], shop["name"], str(shop.get("color_id", "1")), by_tool[tool["_id"]])
-                     for tool in tools if tool.get("name") and (shop := shops.get(tool.get("shop_id"))))
+        skills, matches = {}, {}
+        for tool in tools:
+            shop = shops.get(tool.get("shop_id"))
+            if not shop or not tool.get("name"):
+                continue
+            tool_id = tool["_id"]
+            row = by_tool[tool_id]
+            skills[tool_id] = Skill(tool["name"], shop["name"], str(shop.get("color_id", "1")),
+                                    row["count"], row["weight"])
+            for checkout in row.get("matches", ()):
+                if checkout is not None:
+                    matches[checkout] = tool_id
+
+        # Receipt order, not query order or tool name, decides which visible approval wins.
+        for checkout in reversed(approvals):
+            if checkout in matches:
+                winner = matches[checkout]
+                other = max((row.score for key, row in skills.items() if key != winner), default=0)
+                skills[winner] = replace(skills[winner], weight=other + 1, promoted_by=checkout)
+                break
+        return tuple(skills.values())
 
     def _dated_checkins(self, start, end, fields, *, timeout=None):
         seconds, finish = start.timestamp(), end.timestamp()

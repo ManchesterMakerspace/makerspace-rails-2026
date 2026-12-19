@@ -38,6 +38,7 @@ DIM_DARK = Palette("#0A1015", "#9BA9AB", "#829296", "#82A1A2", "#111D25", "#A9A6
 MAROON = Palette("#800000", "#FFFFFF", "#FFE1DB", "#FFE2AA", "#590000", "#FFFFFF", "#FFE1DB", "#E8A39B")
 QR_PAPER = "white"
 MEMBER_PREFIX = "Active member  ·  "
+TAP_PROMPT = "Tap for More"
 
 
 @dataclass(frozen=True)
@@ -291,6 +292,7 @@ class Canvas:
         self.line = round(size * 1.55)
         self.width = self.w - 2 * self.pad
         self.date_label = None
+        self.tap_frames = None
 
     def text(self, x, y, text, face, color=None, *, anchor="lt"):
         self.draw.text((x, y), text, font=face, fill=color or self.palette.ink, anchor=anchor, stroke_width=self.stroke)
@@ -741,7 +743,10 @@ class Canvas:
         face = self.small
         padding = max(3, face.size // 4) + self.stroke
         boxes = [face.getbbox(line, anchor="mt", stroke_width=self.stroke) for line in lines]
-        width = max(right - left for left, _, right, _ in boxes) + 2 * padding
+        counter_width = max(right - left for left, _, right, _ in boxes)
+        bold = font(face.size, True)
+        left, top, right, bottom = bold.getbbox(TAP_PROMPT, stroke_width=self.stroke)
+        width = max(counter_width, right - left) + 2 * padding
         heights = [bottom - top for _, top, _, bottom in boxes]
         badge = Image.new("RGB", (width, sum(heights) + 2 * padding + 2), QR_PAPER)
         draw = ImageDraw.Draw(badge)
@@ -749,6 +754,10 @@ class Canvas:
         for line, box, height in zip(lines, boxes, heights):
             draw.text((width // 2, y - box[1]), line, font=face, anchor="mt", fill=DARK.paper, stroke_width=self.stroke)
             y += height + 2
+        prompt = Image.new("RGB", badge.size, QR_PAPER)
+        xy = ((width - left - right) // 2, (badge.height - top - bottom) // 2)
+        ImageDraw.Draw(prompt).text(xy, TAP_PROMPT, font=bold, fill="#FF0000", stroke_width=self.stroke)
+        self.tap_frames = (badge, prompt)
         return badge
 
     def checkout_columns(self, columns, top, bottom, page):
@@ -867,7 +876,7 @@ class Canvas:
 
 
 def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(0, 0, 0, 0), stroke=0,
-           information_layout=information_pages, strip=None, qr_bounds=None, date_labels=None):
+           information_layout=information_pages, strip=None, qr_bounds=None, date_labels=None, tap_badges=None):
     left, top = insets[:2]
     viewport = drawable_size(size, insets)
     strip_height = strip[0].height if strip else 0
@@ -887,6 +896,9 @@ def render(size, screen, now, data, page=0, *, variant=0, dimmed=False, insets=(
     content_top = top + (strip_height if strip and strip[1][1] == top else 0)
     if date_labels is not None and canvas.date_label:
         date_labels.append(canvas.date_label.moved(left, content_top))
+    if tap_badges is not None and canvas.tap_frames:
+        x, y = canvas.tap_position
+        tap_badges.append((canvas.tap_frames, (left + x, content_top + y)))
     if qr_bounds is not None and canvas.qr_position:
         x, y, side = canvas.qr_position
         qr_bounds.append((left + x, content_top + y, side))
@@ -974,7 +986,8 @@ def draw_page(canvas, screen, now, data, page, information_layout=information_pa
                 qr_above = y + side / 2 < canvas.h / 2
             x = canvas.pad if canvas.media_left else canvas.w - canvas.pad - badge.width
             y = canvas.h - canvas.pad - badge.height if qr_above else canvas.pad
-            canvas.image.paste(badge, (x, y))
+            canvas.tap_position = (x, y)
+            canvas.image.paste(badge, canvas.tap_position)
     if count > 1:
         left = not canvas.media_left if screen.local else canvas.media_left
         x = canvas.pad if left else canvas.w - canvas.pad
