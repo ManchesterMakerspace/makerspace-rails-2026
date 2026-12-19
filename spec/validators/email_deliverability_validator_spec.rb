@@ -30,12 +30,63 @@ RSpec.describe EmailDeliverabilityValidator do
   context "when SKIP_EMAILVALIDATION is not set" do
     let(:email) { "test@example.com" }
 
-    it "runs deliverability checks and accepts a deliverable email" do
+    let(:dns) { instance_double(Resolv::DNS) }
+    let(:records) { Resolv::DNS::Resource::IN }
+    let(:mx) { records::MX.new(10, Resolv::DNS::Name.create("mail.example.com.")) }
+
+    before do
       allow(ENV).to receive(:[]).with("SKIP_EMAILVALIDATION").and_return(nil)
-      address = instance_double(ValidEmail2::Address, valid_strict_mx?: true)
-      expect(ValidEmail2::Address).to receive(:new).with(email).and_return(address)
+      ValidEmail2::Dns.clear_cache
+      allow(Resolv::DNS).to receive(:open).and_yield(dns)
+      allow(dns).to receive(:timeouts=)
+      allow(dns).to receive(:getresources).and_return([])
+    end
+
+    after { ValidEmail2::Dns.clear_cache }
+
+    it "accepts an MX record through valid_email2 without invoking the fallback" do
+      allow(dns).to receive(:getresources).with("example.com", records::MX).and_return([mx])
+      expect(Resolv::DNS).not_to receive(:open).with(hash_including(timeouts: 2))
 
       expect(model).to be_valid
+    end
+
+    it "rejects a domain with no MX, A or AAAA records" do
+      expect(model).not_to be_valid
+      expect(model.errors[:email]).to eq([described_class::UNDELIVERABLE_MESSAGE])
+    end
+
+    it "rejects NXDOMAIN without retrying through public resolvers" do
+      allow(dns).to receive(:getresources).and_raise(Resolv::ResolvError, "NXDOMAIN")
+      expect(Resolv::DNS).not_to receive(:open).with(hash_including(nameserver: ["8.8.8.8", "1.1.1.1"]))
+
+      expect(model).not_to be_valid
+      expect(model.errors[:email]).to eq([described_class::UNDELIVERABLE_MESSAGE])
+    end
+
+    { A: "192.0.2.1", AAAA: "2001:db8::1" }.each do |type, address|
+      it "accepts a domain with only an #{type} record" do
+        resource = records.const_get(type)
+        allow(dns).to receive(:getresources).with("example.com", resource).and_return([resource.new(address)])
+
+        expect(model).to be_valid
+      end
+    end
+
+    it "recovers from a resolver error using the alternate nameservers" do
+      allow(dns).to receive(:getresources).and_raise(Resolv::ResolvError, "SERVFAIL")
+      alternate = instance_double(Resolv::DNS)
+      expect(Resolv::DNS).to receive(:open).with(hash_including(nameserver: ["8.8.8.8", "1.1.1.1"])).and_yield(alternate)
+      expect(alternate).to receive(:getresources).with("example.com", records::MX).and_return([mx])
+
+      expect(model).to be_valid
+    end
+
+    it "reports a temporary failure when the resolver raises a timeout" do
+      allow(dns).to receive(:getresources).and_raise(Resolv::ResolvTimeout)
+
+      expect(model).not_to be_valid
+      expect(model.errors[:email]).to eq([described_class::TEMPFAIL_MESSAGE])
     end
   end
 end
