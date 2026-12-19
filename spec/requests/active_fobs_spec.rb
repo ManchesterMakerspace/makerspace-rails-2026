@@ -76,6 +76,33 @@ RSpec.describe 'Active fobs', type: :request do
     expect(FobExpirationReasons.new([member.id]).lookup(member.id, expiry + 1000, 'activeMember')).to eq(['complimentary', false])
   end
 
+  it 'splits the old paid reason by invoice and keeps subscriptions and unknown methods separate' do
+    sign_in admin
+    finish = 1.month.from_now.change(usec: 0)
+    expiry = finish.to_i * 1000
+    [
+      { transaction_id: 'prepaid' },
+      { membership_paid_confirmed_at: Time.current },
+      { subscription_id: 'monthly', transaction_id: 'recurring' },
+      {},
+      nil
+    ].each_with_index do |fields, index|
+      holder = create(:member)
+      holder.set(expiration_reason: 'paid', reason_expiry: expiry)
+      card(holder, finish)
+      invoice = Invoice.collection.insert_one(fields.merge(settled_at: Time.current)) if fields
+      MembershipPaidCreditEntry.collection.insert_one(member_id: holder.id, invoice_id: invoice&.inserted_id,
+        action: 'application', occurred_at: Time.current, coverage_end: finish, source_key: "history-#{index}")
+    end
+    get '/api/admin/analytics/active_fobs'
+    expect(response.parsed_body['reasons']).to match_array([
+      { 'reason' => 'braintree_prepaid', 'count' => 1, 'estimated' => 0 },
+      { 'reason' => 'cash_check', 'count' => 2, 'estimated' => 1 },
+      { 'reason' => 'subscription', 'count' => 1, 'estimated' => 0 },
+      { 'reason' => 'unrecorded', 'count' => 1, 'estimated' => 0 }
+    ])
+  end
+
   it 'prefers exact history to a subscription estimate' do
     expiry = 2.months.from_now.to_i * 1000
     member.set(subscription: true)

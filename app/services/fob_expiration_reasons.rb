@@ -31,16 +31,19 @@ class FobExpirationReasons
         validity = primary['status']
       end
     end
-    if member['reason_expiry'] == expiry && member['expiration_reason'].present?
-      return [member['expiration_reason'], false]
-    end
+    # Older "paid" records need the matching invoice to identify the payment method.
+    recorded = member['expiration_reason'] if member['reason_expiry'] == expiry
+    return [recorded, false] if recorded.present? && recorded != 'paid'
     event = @history[[id, expiry]]
     return [event.last, false] if event
     estimate = @estimated[[id, expiry]]
     if @earned_terms.include?([id, expiry])
       return estimate ? UNKNOWN : ['earned', true]
     end
+    return UNKNOWN if estimate == 'unrecorded'
     return [estimate, true] if estimate
+
+    return UNKNOWN if recorded == 'paid'
 
     subscribed = member['subscription'] || member['subscription_id'].present?
     return UNKNOWN if subscribed && @earned.include?(id)
@@ -87,15 +90,21 @@ class FobExpirationReasons
     entries = MembershipPaidCreditEntry.where(:member_id.in => ids, action: 'application', :coverage_end.gt => now)
       .pluck(:member_id, :invoice_id, :coverage_end, :occurred_at, :estimated, :source_key)
     invoices = Invoice.where(:id.in => entries.map(&:second).compact.uniq)
-      .pluck(:id, :subscription_id, :membership_paid_reversed_at, :membership_paid_source_key)
-      .index_by(&:first)
+      .only(:id, :subscription_id, :transaction_id, :membership_paid_confirmed_at,
+        :membership_paid_reversed_at, :membership_paid_source_key).index_by(&:id)
     entries.each do |id, invoice_id, finish, at, estimated, key|
       invoice = invoices[invoice_id]
-      next if invoice_id && (!invoice || invoice[2] || (invoice[3].present? && invoice[3] != key))
-
-      reason = invoice && invoice[1].present? ? 'subscription' : 'paid'
       expiry = (finish.to_r * 1000).round
-      if estimated || !invoice
+      unless invoice
+        # Legacy PayPal entries and deleted invoices do not establish either method.
+        @estimated[[id, expiry]] ||= 'unrecorded'
+        next
+      end
+      next if invoice.membership_paid_reversed_at
+      next if invoice.membership_paid_source_key.present? && invoice.membership_paid_source_key != key
+
+      reason = MembershipPaidCredit.expiration_reason(invoice)
+      if estimated || (reason == 'cash_check' && !invoice.membership_paid_confirmed_at)
         @estimated[[id, expiry]] = reason
       else
         remember(id, expiry, at, reason)

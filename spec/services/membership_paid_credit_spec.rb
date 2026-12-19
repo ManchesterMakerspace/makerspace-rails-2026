@@ -25,9 +25,9 @@ RSpec.describe MembershipPaidCredit, requires_transactions: true do
   end
 
   it 'credits prepaid terms only once and persists the application, recipients, and expiration' do
-    invoice = apply
+    invoice = apply(member, transaction_id: 'one-time-prepayment')
     expiry = member.reload.expirationTime
-    expect(member.expiration_reason).to eq('paid')
+    expect(member.expiration_reason).to eq('braintree_prepaid')
     expect(member.reason_expiry).to eq(expiry)
     expect(described_class.read(member.id)[:continuousPaidMembershipMonths]).to eq(12)
     expect(invoice.reload.membership_paid_recipient_ids).to eq([member.id])
@@ -52,6 +52,7 @@ RSpec.describe MembershipPaidCredit, requires_transactions: true do
     invoice.submit_for_settlement
     expect(described_class.read(member.id)[:continuousPaidMembershipMonths]).to eq(2)
     expect(invoice.reload.membership_paid_source_key).to eq("invoice:#{invoice.id}")
+    expect(member.reload.expiration_reason).to eq('cash_check')
   end
 
   it 'releases a confirmed cash/check payment at the first fob even without a transaction ID' do

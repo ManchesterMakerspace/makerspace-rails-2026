@@ -5929,7 +5929,8 @@
                         ],
                         "properties": {
                           "reason": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Payment reasons are subscription, braintree_prepaid (one-time Braintree) and cash_check (offline payment)."
                           },
                           "count": {
                             "type": "integer"
