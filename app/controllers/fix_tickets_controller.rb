@@ -29,7 +29,7 @@ class FixTicketsController < ApplicationController
     # $in clause raises "InMatchExpression equality cannot be undefined".
     assignee_ids = FixTicketPolicy.new(current_member).scope.distinct(:assignee_ids).select { |id| id.is_a?(BSON::ObjectId) }
     render json: { shops: shops.map { |s| { id: s.id.to_s, name: s.name } },
-      tools: tools.map { |t| { id: t.id.to_s, name: t.name, shopId: t.shop_id.to_s, outOfService: !!t.out_of_service } },
+      tools: tools.map { |t| { id: t.id.to_s, name: t.name, shopId: t.shop_id.to_s, disabled: !!t.disabled, outOfService: !!t.out_of_service } },
       assignees: Member.where(:id.in => assignee_ids).order_by(lastname: :asc).map { |m| { id: m.id.to_s, name: m.fullname } },
       canCreate: can_create, creationUnavailableReason: reason,
       openCount: open_count, openLimit: privileged ? nil : FixTicketService.limit,

@@ -2,6 +2,8 @@ class VolunteerTaskSerializer < ActiveModel::Serializer
   def visibility = @visibility ||= VolunteerTaskVisibility.new(object, scope)
   def shop_id = visibility.shop&.id
   def prerequisite_tool_ids = visibility.prerequisite_tools.map { |tool| tool.id.to_s }
+  def affected_tool_ids = visibility.affected_tools.map { |tool| tool.id.to_s }
+  def affected_tool_names = visibility.affected_tools.map(&:name)
   def created_by_id = visibility.creator_id
   def ticket_id = object.ticket_id&.to_s
   attributes :id,
@@ -12,6 +14,8 @@ class VolunteerTaskSerializer < ActiveModel::Serializer
              :credit_value,
              :shop_id,
              :prerequisite_tool_ids,
+             :affected_tool_ids,
+             :affected_tool_names,
              :status,
              :days,
              :day_of_week,

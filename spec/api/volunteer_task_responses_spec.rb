@@ -78,9 +78,32 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
         end
         response '200', 'Saved task with nullable ticketId (source linkage is not generically editable)' do
           schema '$ref' => '#/components/schemas/VolunteerTask'
-          run_test! do |response|
-            expect(response.parsed_body).to have_key('ticketId')
-            expect(response.parsed_body.fetch('creditValue')).to eq(1.3)
+          context 'without affected tools' do
+            run_test! do |response|
+              expect(response.parsed_body).to have_key('ticketId')
+              expect(response.parsed_body.fetch('creditValue')).to eq(1.3)
+              expect(response.parsed_body).to include('affectedToolIds' => [], 'affectedToolNames' => [])
+            end
+          end
+          context 'when associating tools independently of prerequisites' do
+            let(:shop) { create(:shop) }
+            let(:first_tool) { create(:tool, name: 'Drill', shop: shop) }
+            let(:second_tool) { create(:tool, name: 'Mill', shop: shop, out_of_service: true) }
+            let(:body) do
+              { title: 'Inspect equipment', description: 'Check for wear',
+                affected_tool_ids: [first_tool.id.to_s, second_tool.id.to_s],
+                prerequisite_tool_ids: [first_tool.id.to_s] }.tap do |fields|
+                fields[:shop_id] = shop.id.to_s if verb == :post
+              end
+            end
+            before { task.set(shop_id: shop.id) } unless verb == :post
+            run_test! do |response|
+              expect(response.parsed_body).to include('affectedToolIds' => [first_tool.id.to_s, second_tool.id.to_s],
+                'affectedToolNames' => ['Drill', 'Mill'], 'prerequisiteToolIds' => [first_tool.id.to_s])
+              saved = VolunteerTask.find(response.parsed_body.fetch('id'))
+              expect(saved.affected_tool_ids).to eq([first_tool.id.to_s, second_tool.id.to_s])
+              expect(saved.ticket_id).to eq(ticket_id) unless verb == :post
+            end
           end
           unless verb == :post
             %w[admin board_member].each do |role|
@@ -128,7 +151,25 @@ RSpec.describe 'Generic volunteer task responses', type: :request do
         response '200', 'Task after action, including nullable ticketId' do
           before { task.set(claimed_by_id: member.id) } if endpoint.end_with?('/reject_pending')
           schema '$ref' => '#/components/schemas/VolunteerTask'
-          run_test! { |response| expect(JSON.parse(response.body)).to have_key('ticketId') }
+          context 'ordinary lifecycle' do
+            run_test! { |response| expect(JSON.parse(response.body)).to have_key('ticketId') }
+          end
+          if endpoint == '/volunteer/tasks/{id}/claim'
+            context 'claiming a reusable task without a checkout on the affected tool' do
+              let(:member) { create(:member, :current) }
+              let(:tool) { create(:tool) }
+              before { task.update!(claimed_by_id: nil, status: 'reusable', shop_id: tool.shop_id, affected_tool_ids: [tool.id]) }
+              run_test! do |claim_response|
+                child = claim_response.parsed_body
+                expect(child).to include('parentTaskId' => task.id.to_s, 'affectedToolIds' => [tool.id.to_s],
+                  'affectedToolNames' => [tool.name], 'prerequisiteToolIds' => [])
+                get "/api/volunteer/tasks/#{task.id}/detail"
+                expect(response.parsed_body.dig('capabilities', 'canClaim')).to be(false)
+                get "/api/volunteer/tasks/#{child.fetch('id')}/detail"
+                expect(response.parsed_body.dig('capabilities', 'canSubmitCompletion')).to be(true)
+              end
+            end
+          end
         end
         if endpoint == '/volunteer/tasks/{id}/claim'
           response '422', 'Task is no longer available to claim' do

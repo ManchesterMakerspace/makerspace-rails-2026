@@ -24,6 +24,9 @@ class PortalCards(TestCase):
             rows = source.information(command, self.now)
         request, = opener.open.call_args.args
         self.assertEqual(request.get_header("Accept"), "application/json")
+        self.assertTrue(request.get_header("User-agent").startswith("Mozilla/5.0 (compatible; WelcomePi/"))
+        for name, value in settings.get("custom_headers", ()):
+            self.assertEqual(request.get_header(name.capitalize()), value)
         self.assertEqual(request.get_header("Cache-control"), "no-cache")
         self.assertGreater(opener.open.call_args.kwargs["timeout"], 0)
         self.assertIsNone(request.get_header("Authorization"))
@@ -64,7 +67,8 @@ class PortalCards(TestCase):
 
     def test_all_requests_use_the_configured_rails_uri(self):
         env = {"MLAB_URI": "mongodb://localhost/makerauth", "LEDGER_URI": "stub", "MQTT_HOST": "broker",
-               "WELCOMEPI_RAILS_TOKEN": "station-token"}
+               "WELCOMEPI_RAILS_TOKEN": "station-token",
+               "WELCOMEPI_RAILS_HTTP_HEADERS": "X-Site: Manchester, X-Kiosk: entrance:two"}
         custom = "https://portal.example:8443/staging"
         for value, base in ((None, "https://members.manchestermakerspace.org"),
                             ("", "https://members.manchestermakerspace.org"), (custom + "/", custom)):
@@ -72,9 +76,12 @@ class PortalCards(TestCase):
                 settings = Settings.load(env if value is None else {**env, "RAILS_URI": value})
                 self.assertEqual(settings.mlab_uri, env["MLAB_URI"])
                 for command, path in (("rates", "/api/invoice_options/signup"), ("eventbrite", "/eventbrite/events.json")):
-                    self.assertEqual(self.card(command, b"[]", rails_uri=settings.rails_uri)[1], base + path)
+                    _, url = self.card(command, b"[]", rails_uri=settings.rails_uri,
+                                       custom_headers=settings.rails_http_headers)
+                    self.assertEqual(url, base + path)
 
-                station = StationConnection(settings.reservation_token, folder, rails_uri=settings.rails_uri)
+                station = StationConnection(settings.reservation_token, folder, rails_uri=settings.rails_uri,
+                                            custom_headers=settings.rails_http_headers)
                 snapshot = {"id": "station", "revision": 1, "scope": {"tools": {}, "shops": []}, "reservations": []}
                 attendance = {"action": "check_in", "reservations": [{"resource": "Shop", "endAt": "2026-12-10T15:00:00Z"}],
                               "blocked": []}
@@ -91,6 +98,30 @@ class PortalCards(TestCase):
                 self.assertEqual([req.full_url for req in requests], [base + "/api/welcomepi/" + path for path in paths])
                 for req in requests:
                     self.assertEqual(req.get_header("Authorization"), "Bearer station-token")
+                    self.assertEqual(req.get_header("User-agent"), portal.USER_AGENT)
+                    self.assertEqual(req.get_header("X-site"), "Manchester")
+                    self.assertEqual(req.get_header("X-kiosk"), "entrance:two")
+
+    def test_custom_headers_are_private_per_configuration_and_can_include_commas_and_colons(self):
+        env = {"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"}
+        self.assertEqual(Settings.load(env).rails_http_headers, ())
+        self.assertEqual(Settings.load({**env, "WELCOMEPI_RAILS_HTTP_HEADERS": "  "}).rails_http_headers, ())
+        headers = '["X-Station-Key: private:key,part2", "user-agent: WelcomePi/Test"]'
+        settings = Settings.load({**env, "WELCOMEPI_RAILS_HTTP_HEADERS": headers})
+        self.assertNotIn("private:key", repr(settings))
+        req = portal.rails_request(settings.rails_uri, settings.rails_http_headers)
+        self.assertEqual(req.get_header("X-station-key"), "private:key,part2")
+        self.assertEqual(req.get_header("User-agent"), "WelcomePi/Test")
+        self.assertIsNone(portal.rails_request(settings.rails_uri).get_header("X-station-key"))
+
+    def test_invalid_header_configuration_never_echoes_secrets(self):
+        env = {"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"}
+        for invalid in ("no-pair", ":secret", "X-H:", "Bad Key:secret", "X-Test:secret\r\nOther:1",
+                        '["X-Test:secret", 1]', "x-a:secret,X-A:other", "AUTHORIZATION:secret",
+                        "Host:secret", "Content-Length:123", "Transfer-Encoding:chunked"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "WELCOMEPI_RAILS_HTTP_HEADERS") as err:
+                Settings.load({**env, "WELCOMEPI_RAILS_HTTP_HEADERS": invalid})
+            self.assertNotIn("secret", str(err.exception))
 
     def test_invalid_rails_base_urls_are_rejected_at_startup(self):
         env = {"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker"}
@@ -101,8 +132,9 @@ class PortalCards(TestCase):
 
     def test_palette_uses_public_endpoint_and_rejects_invalid_colors(self):
         with patch.object(portal, "read_json", return_value={"24": "#dca738"}) as get:
-            palette = portal.shop_colors("https://example.test/staging")
-            get.assert_called_once_with("https://example.test/staging/api/public/shop_colors")
+            headers = (("X-Check", "palette"),)
+            palette = portal.shop_colors("https://example.test/staging", headers)
+            get.assert_called_once_with("https://example.test/staging/api/public/shop_colors", headers)
             self.assertEqual((palette["1"], palette["24"]), ("#a4bdfc", "#dca738"))
         for invalid in ({}, {"1": "orange"}, {"secret": "#000000"}, []):
             with self.subTest(invalid=invalid), patch.object(portal, "read_json", return_value=invalid):

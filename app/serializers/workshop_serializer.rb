@@ -124,6 +124,8 @@ class WorkshopSerializer < ActiveModel::Serializer
         creditValue: task.credit_value,
         status: task.status,
         prerequisiteToolNames: visible_names.values.map(&:name),
+        affectedToolIds: visibility.affected_tools.map { |tool| tool.id.to_s },
+        affectedToolNames: visibility.affected_tools.map(&:name),
         missingPrerequisiteToolNames: missing_ids.map do |tool_id|
           visible_names[tool_id]&.name || "Unavailable tool"
         end,

@@ -84,6 +84,24 @@ RSpec.describe 'Bounty resource visibility', type: :request do
     expect(response.parsed_body['prerequisiteToolNames']).to contain_exactly(hidden_tool.name, hidden_shop_tool.name, visible_tool.name)
   end
 
+  it 'redacts hidden and relocated affected tools without altering their stored references' do
+    moved_tool = create(:tool, shop: visible_shop, name: 'Relocated machine')
+    newly_hidden = create(:tool, shop: visible_shop, name: 'Newly hidden machine')
+    record = VolunteerTask.create!(title: 'Check condition', description: 'Review equipment', shop_id: visible_shop.id,
+      affected_tool_ids: [visible_tool.id, moved_tool.id, newly_hidden.id])
+    moved_tool.set(shop_id: hidden_shop.id)
+    newly_hidden.set(disabled: true)
+    sign_in member
+    get "/api/volunteer/tasks/#{record.id}/detail"
+    expect(response.parsed_body).to include('affectedToolIds' => [visible_tool.id.to_s],
+      'affectedToolNames' => [visible_tool.name], 'prerequisiteToolIds' => [])
+    expect(response.body).not_to include(moved_tool.name, moved_tool.id.to_s, newly_hidden.name, newly_hidden.id.to_s)
+    visible_shop.set(disabled: true)
+    get "/api/volunteer/tasks/#{record.id}/detail"
+    expect(response.parsed_body).to include('affectedToolIds' => [], 'affectedToolNames' => [])
+    expect(record.reload.affected_tool_ids.size).to eq(3)
+  end
+
   it 'redacts member lists, active claims, and failed-claim messages without relaxing prerequisites' do
     sign_in member
     post "/api/volunteer/tasks/#{task.id}/claim"

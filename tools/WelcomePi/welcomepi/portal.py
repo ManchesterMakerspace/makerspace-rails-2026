@@ -1,4 +1,4 @@
-"""The kiosk's public, read-only portal feeds."""
+"""WelcomePi's Rails request headers and public, read-only portal feeds."""
 from datetime import datetime
 from decimal import Decimal
 import json
@@ -10,6 +10,9 @@ from .state import local_datetime
 
 
 MAX_RESPONSE = 2 * 1024 * 1024
+# The portal can reject urllib's default client signature before Rails sees the request.
+USER_AGENT = ("Mozilla/5.0 (compatible; WelcomePi/1.0; Linux; "
+              "+https://github.com/ManchesterMakerspace/makerspace-rails-2026/tree/master/tools/WelcomePi)")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -17,10 +20,16 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def read_json(url):
+def rails_request(url, custom_headers=(), *, data=None, headers=None):
+    request = Request(url, data=data, headers={"User-Agent": USER_AGENT, **(headers or {})})
+    for key, value in custom_headers:
+        request.add_header(key, value)
+    return request
+
+
+def read_json(url, custom_headers=()):
     # The public event feed permits shared caches to keep a response for hours.
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "WelcomePi",
-                                              "Cache-Control": "no-cache"})
+    request = rails_request(url, custom_headers, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
     polling.check()
     with build_opener(NoRedirect()).open(request, timeout=5) as response:
         payload = response.read(MAX_RESPONSE + 1)
@@ -29,8 +38,8 @@ def read_json(url):
     return json.loads(payload)
 
 
-def feed(url):
-    rows = read_json(url)
+def feed(url, custom_headers=()):
+    rows = read_json(url, custom_headers)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Expected a list from the portal")
     return rows
@@ -42,8 +51,8 @@ FALLBACK_COLORS = dict(zip(map(str, range(1, 12)), (
     "#46d6db", "#e1e1e1", "#5484ed", "#51b749", "#dc2127")))
 
 
-def shop_colors(rails_uri):
-    palette = read_json(rails_uri + "/api/public/shop_colors")
+def shop_colors(rails_uri, custom_headers=()):
+    palette = read_json(rails_uri + "/api/public/shop_colors", custom_headers)
     if not isinstance(palette, dict) or not palette or not all(
             re.fullmatch(r"[0-9]+", key) and isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
             for key, value in palette.items()):
@@ -51,9 +60,9 @@ def shop_colors(rails_uri):
     return {**FALLBACK_COLORS, **palette}
 
 
-def eventbrite(rails_uri):
+def eventbrite(rails_uri, custom_headers=()):
     rows = []
-    for event in feed(rails_uri + "/eventbrite/events.json"):
+    for event in feed(rails_uri + "/eventbrite/events.json", custom_headers):
         start = datetime.fromisoformat(event["starts_at"].replace("Z", "+00:00"))
         if event.get("source") == "Google":
             rows.append((event.get("name") or "Untitled event", local_datetime(start)))
@@ -69,8 +78,8 @@ def eventbrite(rails_uri):
     return rows
 
 
-def rates(rails_uri):
-    options = [row for row in feed(rails_uri + "/api/invoice_options/signup")
+def rates(rails_uri, custom_headers=()):
+    options = [row for row in feed(rails_uri + "/api/invoice_options/signup", custom_headers)
                if not row.get("disabled") and row.get("amount") not in (None, "")]
     promotions = [row for row in options if row.get("isPromotion")]
     regular = sorted((row for row in options if not row.get("isPromotion")),

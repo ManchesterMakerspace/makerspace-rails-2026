@@ -1,6 +1,7 @@
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
 import errno
+from io import StringIO
 import sys
 import unittest
 from unittest.mock import Mock, call, patch
@@ -11,6 +12,13 @@ from nfc.clf.device import Device
 
 from welcomepi.config import Settings
 from welcomepi import reader
+from welcomepi.logs import kiosk_logging
+
+
+# Public NFC Forum read keys and independent MAD fixtures (NXP AN1305 and AN10787).
+MAD_KEY = bytes.fromhex("a0a1a2a3a4a5")
+NDEF_KEY = bytes.fromhex("d3f7d3f7d3f7")
+MAD1_SECTOR_2 = bytes.fromhex("fd 00 0000 03e1") + bytes(26)
 
 
 class ChipOnBus:
@@ -21,6 +29,7 @@ class ChipOnBus:
         self.targets = deque()
         self.commands = []
         self.tag_memory = b""
+        self.classic = {}
         self.type1_rid = b""
         self.closed = False
 
@@ -54,6 +63,9 @@ class ChipOnBus:
             data = self.targets.popleft()
         elif command == 0x06:  # CIU registers
             data = b"\x26" if args == b"\x63\x39" and not self.type1_rid else bytes(len(args) // 2)
+        elif command == 0x40 and self.classic:  # InDataExchange, target 1
+            assert args[0] == 1
+            data = self.classic[args[1:]]  # Reject any unlisted auth, read or write.
         elif command == 0x40:  # Type 1 RID or UID-addressed read of all static memory
             assert self.type1_rid and args[0] == 1
             if args[1:] == bytes.fromhex("78 0000 00000000"):
@@ -140,21 +152,25 @@ class ReaderTests(unittest.TestCase):
             device.close()
             frontend.return_value.close.assert_called_once()
 
-    def test_uri_record_priority_and_first_literal_suffix_in_record_order(self):
+    def test_uri_suffix_priority_and_exact_text_fallback_in_record_order(self):
         text, uri = ndef.TextRecord, ndef.UriRecord
         cases = [
             ([text("SKILLS")], "skills"),
             ([text("ToOl")], "tool"),
             ([uri("https://example.org/TOOL")], "tool"),
-            ([text("Discover-WiLd")], "wild"),
+            ([text("Discover-WiLd")], None),
+            ([text("WiLd")], "wild"),
             ([uri("https://example.org/WILD")], "wild"),
             ([uri("https://example.org/kiosk/BusyTimes")], "busytimes"),
             ([text("workshopactivity")], "workshopactivity"),
             ([text("checkins"), uri("https://example.org/home"), uri("https://example.org/TaSks"),
               uri("urn:rates")], "tasks"),
-            ([text("checkins"), uri("https://example.org/tasks/")], None),
-            ([uri("https://example.org/home"), text("rates")], None),
-            ([text("prefix-rAtEs", encoding="UTF-16"), text("checkins")], "rates"),
+            ([text("checkins"), uri("https://example.org/tasks/")], "checkins"),
+            ([uri("https://example.org/home"), text("rAtEs")], "rates"),
+            ([text("prefix-rAtEs", encoding="UTF-16"), text("checkins")], "checkins"),
+            ([text("rAtEs", encoding="UTF-16"), text("checkins")], "rates"),
+            ([text(" tasks")], None),
+            ([text("kiosk/tasks")], None),
             ([ndef.Record("https://example.org/eVeNtBrItE"), text("rates")], "eventbrite"),
             ([ndef.Record("text/plain", data=b"tasks"), ndef.Record("urn:nfc:ext:example.org:rates")], None),
             ([text("tasks ")], None),
@@ -166,6 +182,96 @@ class ReaderTests(unittest.TestCase):
         for records, expected in cases:
             with self.subTest(records=records):
                 self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), expected)
+
+    def test_ndef_stderr_limits_first_records_by_byte_and_scans_complete_values(self):
+        uri = "https://example.org/".ljust(80, "x")
+        text = "é" * 40
+        records = [ndef.UriRecord(uri + "beyond-uri"), ndef.UriRecord("urn:second"),
+                   ndef.TextRecord(text + "beyond-text", encoding="UTF-16"), ndef.TextRecord("TaSkS")]
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                patch("welcomepi.logs.SysLogHandler") as syslog:
+            local.is_socket.return_value = True
+            with kiosk_logging(self.settings):
+                self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), "tasks")
+        output = stderr.getvalue()
+        self.assertIn("NDEF URI/URL record found, no match", output)
+        self.assertIn(repr(uri), output)
+        self.assertIn(repr(text), output)
+        self.assertNotIn("beyond-", output)
+        self.assertNotIn("urn:second", output)
+        self.assertEqual(output.count("NDEF TEXT record found"), 1)
+        self.assertEqual(output.count("NDEF URI/URL record found"), 1)
+        self.assertIn("NDEF TEXT matched command 'tasks'", output)
+        self.assertFalse(any("NDEF" in c.args[0].getMessage() for c in syslog.return_value.handle.call_args_list))
+
+    def test_type_t_wild_with_and_without_a_language_header(self):
+        # Wire bytes from a standard Text writer and writers supplying the T data directly.
+        for message, detail in ((b"\xd1\x01\x07T\x02enwild", "language='en' encoding=UTF-8"),
+                                (b"\xd1\x01\x04Twild", "raw ASCII"),
+                                (b"\xd1\x01\x05T\x00WiLd", "language='' encoding=UTF-8")):
+            with self.subTest(message=message), self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+                self.assertEqual(reader.ndef_command(message), "wild")
+            output = "\n".join(log.output)
+            self.assertIn("type='urn:nfc:wkt:T'", output)
+            self.assertIn(detail, output)
+            self.assertIn("first 80 bytes 'wild'", output.lower())
+            self.assertIn("NDEF TEXT matched command 'wild'", output)
+
+    def test_raw_type_t_still_requires_a_whole_command_and_yields_to_uri(self):
+        def raw(data):
+            return ndef.Record("urn:nfc:wkt:T", data=data)
+
+        for value in (b"wild ", b"wild\x00", b"prefix-wild", b"ABwild"):
+            with self.subTest(value=value):
+                self.assertIsNone(reader.ndef_command(b"".join(ndef.message_encoder([raw(value)]))))
+        message = b"".join(ndef.message_encoder([raw(b"WILD"), ndef.UriRecord("urn:tasks")]))
+        self.assertEqual(reader.ndef_command(message), "tasks")
+
+    def test_unsupported_records_and_empty_message_report_fields_only_on_stderr(self):
+        records = [ndef.Record("text/plain", "private-id", b"wild"), ndef.Record("urn:nfc:ext:example.org:x")]
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                patch("welcomepi.logs.SysLogHandler") as syslog:
+            local.is_socket.return_value = True
+            with kiosk_logging(self.settings):
+                self.assertIsNone(reader.ndef_command(b""))
+                self.assertIsNone(reader.ndef_command(b"".join(ndef.message_encoder(records))))
+        output = stderr.getvalue()
+        self.assertIn("empty NDEF message", output)
+        self.assertIn("record 1 type='text/plain' id_bytes=10 payload_bytes=4", output)
+        self.assertIn("record 2 type='urn:nfc:ext:example.org:x'", output)
+        self.assertIn("no matching command", output)
+        self.assertNotIn("private-id", output)
+        self.assertNotIn("wild", output)
+        self.assertFalse(any("NDEF" in c.args[0].getMessage() for c in syslog.return_value.handle.call_args_list))
+
+    def test_record_log_limit_does_not_hide_a_later_command(self):
+        records = [ndef.Record("text/plain")] * reader.NDEF_RECORD_LOG_LIMIT + [ndef.TextRecord("wild")]
+        with self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+            self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), "wild")
+        self.assertEqual(sum(" id_bytes=" in line for line in log.output), reader.NDEF_RECORD_LOG_LIMIT)
+        self.assertIn("scanning remaining records", "\n".join(log.output))
+
+    def test_uri_diagnostic_counts_original_bytes_without_exposing_matched_uri(self):
+        # Prefix code zero means the URL was stored in full, even though it could be compressed.
+        with self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+            self.assertEqual(reader.ndef_command(b"\xd1\x01\x12U\x00https://test/wild"), "wild")
+        output = "\n".join(log.output)
+        self.assertIn("type='urn:nfc:wkt:U' id_bytes=0 payload_bytes=18", output)
+        self.assertNotIn("https://test", output)
+
+    def test_uri_match_logs_first_text_even_when_uri_wins_and_escapes_controls(self):
+        records = [ndef.UriRecord("https://example.org/" + "x" * 90 + "/RaTeS"),
+                   ndef.TextRecord("tasks\nforged\x1b"), ndef.TextRecord("skills")]
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local:
+            local.is_socket.return_value = False
+            with kiosk_logging(self.settings):
+                self.assertEqual(reader.ndef_command(b"".join(ndef.message_encoder(records))), "rates")
+        output = stderr.getvalue()
+        self.assertIn(r"tasks\nforged\x1b", output)
+        self.assertNotIn("example.org", output)
+        self.assertNotIn("skills", output)
+        self.assertIn("NDEF URI/URL matched command 'rates'", output)
+        self.assertNotIn("NDEF TEXT matched", output)
 
     def test_i2c_reads_real_type_2_ndef_memory_for_selected_uid(self):
         chip = ChipOnBus()
@@ -186,12 +292,112 @@ class ReaderTests(unittest.TestCase):
         self.assertIn((0x4a, b"\x01\x00" + uid), chip.commands)
         self.assertIn((0x42, b"\x30\x04"), chip.commands)
 
+    def test_i2c_type_2_tag_with_raw_wild_text_payload(self):
+        chip = ChipOnBus()
+        self.bus(chip)
+        uid = bytes.fromhex("03112233445566")
+        target = b"\x01\x01\x00\x44\x00\x07" + uid
+        chip.targets.extend((target, target))
+        # Capability container, NDEF TLV, one short well-known T record, terminator.
+        chip.tag_memory = (bytes(12) + b"\xe1\x10\x12\x00\x03\x08\xd1\x01\x04Twild\xfe").ljust(160, b"\x00")
+        device = reader.I2cReader("/dev/i2c-1", 0x24)
+        self.addCleanup(device.close)
+        self.assertEqual(device.read_uid(), uid)
+        with redirect_stderr(StringIO()) as stderr, kiosk_logging(self.settings):
+            self.assertEqual(device.read_command(uid), "wild")
+        self.assertIn("type='urn:nfc:wkt:T' id_bytes=0 payload_bytes=4", stderr.getvalue())
+        self.assertIn("NDEF TEXT matched command 'wild'", stderr.getvalue())
+        self.assertNotIn(uid.hex(), stderr.getvalue())
+
+    def test_classic_i2c_reads_only_mad_and_the_declared_ndef_sector(self):
+        chip = ChipOnBus()
+        self.bus(chip)
+        uid = bytes.fromhex("00ab00de")
+        # Sector 1 is unrelated. An ordinary Text record fits in the first block of sector 2.
+        chip.classic = {
+            b"\x60\x01" + MAD_KEY + uid: b"\x00",
+            b"\x30\x01": b"\x00" + MAD1_SECTOR_2[:16],
+            b"\x30\x02": b"\x00" + MAD1_SECTOR_2[16:],
+            b"\x60\x08" + NDEF_KEY + uid: b"\x00",
+            b"\x30\x08": b"\x00" + b"\x03\x0b\xd1\x01\x07T\x02enwild\xfe".ljust(16, b"\x00"),
+        }
+        device = reader.I2cReader("/dev/i2c-1", 0x24)
+        self.addCleanup(device.close)
+        with redirect_stderr(StringIO()) as stderr, patch("welcomepi.logs.LOCAL_SYSLOG") as local, \
+                patch("welcomepi.logs.SysLogHandler") as syslog:
+            local.is_socket.return_value = True
+            with kiosk_logging(self.settings):
+                for atqa, sak in ((0x04, 0x08), (0x02, 0x18)):  # The short message fits before MAD2.
+                    target = b"\x01\x01\x00" + bytes([atqa, sak, 4]) + uid
+                    chip.targets.extend((target, target))
+                    chip.commands.clear()
+                    self.assertEqual(device.read_uid(), uid)
+                    self.assertFalse(any(cmd == 0x40 for cmd, _ in chip.commands))
+                    self.assertEqual(device.read_command(uid), "wild")
+                    self.assertIn((0x08, b"\x63\x03\x80"), chip.commands)  # CIU_RxMode CRC restored
+                    self.assertEqual([data[1:] for cmd, data in chip.commands if cmd == 0x40], list(chip.classic))
+        output = stderr.getvalue()
+        self.assertIn("Classic", output)
+        self.assertIn("NDEF TEXT matched command 'wild'", output)
+        for value in (uid, MAD_KEY, NDEF_KEY):
+            self.assertNotIn(value.hex(), output.lower())
+        self.assertFalse(any("wild" in c.args[0].getMessage() or "Classic" in c.args[0].getMessage()
+                             for c in syslog.return_value.handle.call_args_list))
+
+    def test_classic_i2c_recovers_from_denial_and_rejects_a_bad_directory_crc(self):
+        chip = ChipOnBus()
+        self.bus(chip)
+        uid = bytes.fromhex("00ab00de")
+        chip.targets.extend([b"\x01\x01\x00\x04\x08\x04" + uid] * 2)
+        device = reader.I2cReader("/dev/i2c-1", 0x24)
+        self.addCleanup(device.close)
+        auth = b"\x60\x01" + MAD_KEY + uid
+        chip.classic = {auth: b"\x14"}  # PN532 reports a sector authentication error.
+        with self.assertLogs("welcomepi.reader.ndef", "INFO"):
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
+        self.assertEqual([data[1:] for cmd, data in chip.commands if cmd == 0x40], [auth])
+        chip.classic = {auth: b"\x00", b"\x30\x01": b"\x00\xff" + MAD1_SECTOR_2[1:16],
+                        b"\x30\x02": b"\x00" + MAD1_SECTOR_2[16:]}
+        with self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
+        self.assertIn("CRC", "\n".join(log.output))
+
+    def test_classic_uart_rejects_uid_swap_then_reads_mad2_and_a_large_sector(self):
+        uid = bytes.fromhex("04112233445566")
+        card = nfc.clf.RemoteTarget("106A", sens_res=b"\x42\x00", sel_res=b"\x18", sdd_res=uid)
+        other = nfc.clf.RemoteTarget("106A", sens_res=b"\x42\x00", sel_res=b"\x18",
+                                     sdd_res=b"\x04\xaa\xbb" + uid[-4:])
+        # Empty MAD1. MAD2 points to sector 33 (16 blocks per sector from sector 32 onward).
+        mad2 = b"\x91\x00" + bytes(32) + b"\x03\xe1" + bytes(12)
+        replies = {
+            b"\x60\x01" + MAD_KEY + uid[-4:]: b"",
+            b"\x30\x01": b"\xce" + bytes(15), b"\x30\x02": bytes(16),
+            b"\x60\x40" + MAD_KEY + uid[-4:]: b"",
+            b"\x30\x40": mad2[:16], b"\x30\x41": mad2[16:32], b"\x30\x42": mad2[32:],
+            b"\x60\x90" + NDEF_KEY + uid[-4:]: b"",
+            b"\x30\x90": b"\x03\x08\xd1\x01\x04Twild\xfe".ljust(16, b"\x00"),
+        }
+        with patch("welcomepi.reader.Path.resolve", return_value=reader.Path("/dev/ttyAMA0")), \
+                patch("nfc.ContactlessFrontend") as frontend, patch("nfc.tag.activate", return_value=None) as activate:
+            device = reader.SerialReader("/dev/serial0")
+            frontend.return_value.sense.side_effect = [card, other, card]
+            chip = frontend.return_value.device.chipset
+            chip.read_register.return_value = 0x11
+            chip.in_data_exchange.side_effect = lambda data, timeout: (bytearray(replies[bytes(data)]), False)
+            self.assertEqual(device.read_uid(), uid)
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
+            chip.in_data_exchange.assert_not_called()
+            self.assertEqual(device.read_command(uid), "wild")
+            activate.assert_not_called()
+            chip.write_register.assert_any_call("CIU_RxMode", 0x91)
+            self.assertEqual([bytes(c.args[0]) for c in chip.in_data_exchange.call_args_list], list(replies))
+
     def test_topaz_on_i2c_reads_ndef_only_after_rid_uid_matches(self):
         chip = ChipOnBus()
         self.bus(chip)
         uid = bytes.fromhex("0010ab00")
         chip.type1_rid = b"\x11\x48" + uid
-        message = b"".join(ndef.message_encoder([ndef.TextRecord("kiosk/TASKS")]))
+        message = b"".join(ndef.message_encoder([ndef.TextRecord("TASKS")]))
         chip.tag_memory = (uid.ljust(8, b"\x00") + b"\xe1\x10\x0e\x00" + bytes([3, len(message)])
                            + message + b"\xfe").ljust(120, b"\x00")
         # A Topaz answers the Jewel poll (ATQA 0x0c00), not the anticollision poll.
@@ -206,7 +412,7 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(chip.commands.count(read_all), 1)
         chip.type1_rid = b"\x11\x48\x09\x08\x07\x06"
         chip.targets.extend([b"\0", jewel])
-        self.assertIsNone(device.read_command(uid))
+        self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
         self.assertEqual(chip.commands.count(read_all), 1)
 
     def test_uart_uses_type_1_rid_and_rejects_incomplete_targets(self):
@@ -224,7 +430,7 @@ class ReaderTests(unittest.TestCase):
             self.assertIsNone(device.read_uid())
             self.assertIsNone(device.read_uid())
             self.assertEqual(device.read_uid(), uid)
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
             activate.assert_not_called()
             activate.return_value.ndef.octets = b"".join(ndef.message_encoder([ndef.TextRecord("rates")]))
             self.assertEqual(device.read_command(uid), "rates")
@@ -238,14 +444,38 @@ class ReaderTests(unittest.TestCase):
                 patch("nfc.ContactlessFrontend") as frontend, patch("nfc.tag.activate") as activate:
             device = reader.SerialReader("/dev/serial0")
             frontend.return_value.sense.side_effect = [other, None, card, card]
-            self.assertIsNone(device.read_command(uid))
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
             activate.assert_not_called()
             activate.return_value.ndef.octets = b"\xd1\x01\x40U"  # declared payload is missing
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
             activate.return_value.ndef.octets = b"".join(ndef.message_encoder([ndef.TextRecord("CHECKINS")]))
             self.assertEqual(device.read_command(uid), "checkins")
             self.assertTrue(all(args[0].sel_req == uid for args, _ in frontend.return_value.sense.call_args_list))
+
+    def test_ndef_read_failures_explain_missing_fields_without_card_identifiers(self):
+        uid = bytes.fromhex("deadbeef")
+        card = nfc.clf.RemoteTarget("106A", sdd_res=uid)
+        other = nfc.clf.RemoteTarget("106A", sdd_res=bytes(4))
+        device = reader.NdefReader()
+        device.source = "test reader"
+        device.frontend = Mock()
+        with patch("nfc.tag.activate") as activate:
+            for target, tag, reason in (
+                    (None, None, "card no longer present"),
+                    (other, None, "different card"),
+                    (card, None, "activation failed"),
+                    (card, Mock(ndef=None), "no NDEF data"),
+                    (card, Mock(ndef=Mock(is_readable=False)), "not readable"),
+                    (card, Mock(ndef=Mock(octets=b"\xd1\x01\x40U")), "DecodeError")):
+                device.frontend.sense.return_value = target
+                activate.return_value = tag
+                with self.subTest(reason=reason), self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
+                    expected = None if reason == "no NDEF data" else reader.NDEF_INCOMPLETE
+                    self.assertIs(device.read_command(uid), expected)
+                output = "\n".join(log.output)
+                self.assertIn(reason, output)
+                self.assertNotIn(uid.hex(), output.lower())
 
     def test_mqtt_only_warning_once_and_hotplug_recovers_with_one_event_for_held_card(self):
         stop, emit = Mock(), Mock()
@@ -267,6 +497,37 @@ class ReaderTests(unittest.TestCase):
         self.assertFalse(request.is_set())
         found.read_command.assert_not_called()
         found.close.assert_called_once()
+
+    def test_uid_polling_uses_160ms_period_with_immediate_ndef_and_real_removal(self):
+        device, stop = Mock(), Mock()
+        uid = b"\x01\x02\x03\x04"
+        samples = deque([None, uid, uid, None, None, uid])
+        clock, starts, commands = 0, [], []
+
+        def advance(delay):
+            nonlocal clock
+            clock += delay
+
+        def read():
+            starts.append(clock)
+            advance(0.03)  # Include transport time in the polling period.
+            return samples.popleft()
+
+        def emit(kind, *args):
+            if kind == "local_card":
+                args[-1].set()
+            elif kind == "card_command":
+                commands.append((round(clock, 3), args[-1]))
+
+        device.read_uid.side_effect = read
+        device.read_command.side_effect = ["rates", None]
+        stop.is_set.side_effect = lambda: not samples
+        stop.wait.side_effect = advance
+        with patch("welcomepi.reader.discover_reader", return_value=(device, "ready")), \
+                patch("welcomepi.reader.time.monotonic", side_effect=lambda: clock):
+            reader.read_nfc(self.settings, emit, stop)
+        self.assertEqual([round(t, 3) for t in starts], [0, .16, .32, .48, .64, .80])
+        self.assertEqual(commands, [(.19, "rates"), (.83, None)])
 
     def test_late_permission_for_first_card_cannot_read_replacement(self):
         first, second = b"\x01\x02\x03\x04", b"\x05\x06\x07\x08"

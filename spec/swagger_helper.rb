@@ -527,9 +527,11 @@ RSpec.configure do |config|
       ]
     },
     AdminUpdateMemberDetails: {
-      # TODO: This should use oneOf for renew/member partial
+      description: 'Admin or board. Changing expirationTime or using renew requires renewalReason. Send either a date or a term.',
       type: :object,
       properties: {
+        renewalReason: { type: :string, enum: %w[manual complimentary class nonmember correction other] },
+        renewalReasonDescription: { type: :string, description: 'Required nonblank explanation for other. Visible in the staff audit log.' },
         renew: { type: :number, 'x-nullable': true },
         subscription: { type: :boolean, 'x-nullable': true },
         firstname: { type: :string },

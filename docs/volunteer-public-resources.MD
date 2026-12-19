@@ -79,6 +79,12 @@ station token in the `Authorization: Bearer` header. Any registered station
 qualifies, including one with zero reservation grants. Rails checks credentials
 before serving cached data. Missing or rejected credentials return `403 Forbidden`.
 
+The [virtual tour](public-catalog.md) uses the same protection setting when
+deciding whether to link guests to the bounty board. **The tour always shows
+the titles of available bounties associated with a public tool, even when the
+board requires a token.** Keep private information out of these titles.
+The tour never sends a board token or a protected board link to visitors.
+
 ## WelcomePi display feeds
 
 Rails stores the public and kiosk volunteer JSON projections together in Redis for
@@ -102,6 +108,40 @@ and screen-sharing. Prefer device-side protected configuration and rotate the
 shared token if exposure is suspected.
 
 ## Bounties
+
+### Affected tools and the virtual tour
+
+In **Volunteer → Bounty Tasks**, the create and edit forms let an authorized
+manager select one or more tools under **Tool affected**. Choose a shop first.
+Only non-hidden tools in that shop can be selected, including tools that are
+out of service. **Prerequisite tool checkouts** remains a separate selection.
+For example, a task to clean the area around a lathe can list the lathe as
+affected without requiring a lathe checkout. Select it in both fields if
+volunteers must also have that checkout. Changing the shop clears both lists.
+
+The admin task create and update endpoints accept `affected_tool_ids` as an
+array of tool IDs. Omitting the field on edit preserves the selection. Send
+`[]` to remove it. Rails rejects hidden, missing and cross-shop tools when
+assigning them. Task, claim, detail and workshop responses return matching
+`affectedToolIds` and `affectedToolNames` arrays. New multi-use claims copy
+the parent's current visible associations. Assignments do not grant reviewer
+authority or change credits. The public board feed fields below are unchanged.
+
+`GET /api/tour/tools/:id` returns a `bounties` list of titles and URLs in task
+number order. It includes only currently available parent tasks assigned to
+that tool and shop. Weekday and cooldown rules apply, and linked repairs need
+an active ticket. Guests see a link to `/volunteer/bounties` per title when
+the board is unprotected. With protection enabled each URL is null. Guest
+entries omit task IDs, descriptions and member information.
+
+Signed-in visitors see only tasks they can claim and open at
+`/volunteer/tasks/:id`. Both the tour and the detail page's `canClaim` require
+an active, unexpired membership. A claimed, pending or completed child prevents
+a second reusable claim by that member. Ordinary task prerequisites retain
+their privileged-role exemptions. [Linked repairs](fix-tickets.MD) always
+require valid prerequisite checkouts and exclude the ticket reporter.
+The claim endpoint rechecks eligibility. After a multi-use claim, the portal
+opens the returned child task for completion.
 
 ### Route and formats
 

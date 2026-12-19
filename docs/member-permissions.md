@@ -1,5 +1,31 @@
 # MongoDB member permissions
 
+Admins and board members can view Active Fobs via `GET /api/admin/analytics/active_fobs` and filter `GET /api/members` by `fobExpiresOn=YYYY-MM-DD` or `fobReason` using the reason code from the snapshot. Both filters intersect the normal member scope and return each holder once. When combined, both must match the same fob. Resource Manager directory access alone does not grant either capability. Existing admin update permissions apply to renewal reasons. Only staff with audit access can read Other explanations.
+
+## Virtual makerspace tour
+
+The [tour](public-catalog.md#virtual-makerspace-tour) has the same public
+catalog for everyone. No role, checkout or approver assignment reveals a
+hidden tool, a hidden shop or private Notes. A completed member session
+adds only that member's checkout information and eligible task links.
+The tool's Drive folder ID also requires `google_drive.status` of `complete`,
+with resources and transfer access confirmed for the current email and no
+provisioning or membership block.
+
+Guests see available affected-task names. A protected volunteer board
+suppresses guest links. Member links require an active, unexpired membership,
+current claim availability and the task's usual prerequisites and exemptions.
+Linked repair bounties require an active ticket and exclude the reporter.
+Past reusable claims in claimed, pending or completed status block a second
+claim. The claim endpoint checks the current task again.
+
+**Tool affected** uses existing bounty edit authority. Admins and board
+members can edit across shops. Resource Managers need authority over the
+current and destination shops. Creating a repair bounty retains the ticket's
+own authorization and reporter exclusion. Affected tools must belong to
+the selected shop and be visible. They impose no checkout requirement or
+review permission. No new member permission or status is created.
+
 ## Tool photos
 
 Signed-in viewers see galleries for visible tools. As in Workshops, a
@@ -205,7 +231,7 @@ Admin/Board or the shop's assigned resource manager.
 Current consumers include:
 
 - Only portal admins can manage WelcomePi stations, change grants, replace tokens and delete stations. Each mutation records the acting admin in the settings audit log.
-- A current station bearer token also permits reading directory revision metadata and changed IDs. Both endpoints require a valid token regardless of the station's reservation grants. Tokenless kiosks use a separate read-only MongoDB grant. A kiosk with a rejected token suspends directory access until authentication succeeds. [Directory API](public-resources.MD#welcomepi-station-directory)
+- A current station bearer token also permits reading directory revision metadata and changed IDs. Both endpoints require a valid token regardless of the station's reservation grants. Tokenless kiosks use a separate read-only MongoDB grant. Each HTTP 4xx on a directory request pauses directory reads and card lookups for ten minutes. The running kiosk retries automatically and a further 4xx renews the hold. [Directory API](public-resources.MD#welcomepi-station-directory)
 - WelcomePi reservation attendance requires an active fob with a unique, unmerged, fully active and unexpired owner. The owner can confirm only their eligible bookings in the station's authorized scope. Local two-card confirmation releases only that member's ongoing checked-in reservations. Door scans and portal sign-in do not authorize station writes.
 - Anyone at the kiosk can use an unassigned `tool` tag or draw Tool Discovery with `wild`. The public card includes tagged Resource Managers (including tagged admins and board members) and shop-wide or tool-specific approvers with active or pending, unexpired membership and a signed contract. Each person appears once, with managers first. Private notes, contact details and checkout records stay off the display.
 - A valid local fob during a displayed collectible requests a copy only for its verified, uniquely linked Slack user. The worker respects `SLACKIDS_INELIGIBLE`. No Ledger enrollment is required. Door check-ins cannot request a DM. The optional tool-specific link opens the existing authenticated checkout flow and grants no approval.

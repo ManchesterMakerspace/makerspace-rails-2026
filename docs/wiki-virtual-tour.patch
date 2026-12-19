@@ -1,0 +1,271 @@
+diff --git a/digital-makerspace.md b/digital-makerspace.md
+index 90f9f9e..15d47c2 100644
+--- a/digital-makerspace.md
++++ b/digital-makerspace.md
+@@ -16,2 +16,3 @@ How-to articles for the member portal at members.manchestermakerspace.org, organ
+
++- [Virtual makerspace tour](/digital-makerspace/virtual-tour)
+ - [Sign Up](/digital-makerspace/sign-up)
+diff --git a/digital-makerspace/admin/portal-settings.md b/digital-makerspace/admin/portal-settings.md
+index 3e0f2f8..6b7aa04 100644
+--- a/digital-makerspace/admin/portal-settings.md
++++ b/digital-makerspace/admin/portal-settings.md
+@@ -38,3 +38,3 @@ Some labels here still say "credit". Read it as volunteer points.
+ - **Max Credit Per Task** and **Max Credits for Ticket Bounties** cap the points on bounty tasks. The ticket limit is at least 0.5 and changes are recorded in the [audit log](/digital-makerspace/admin/audit-log).
+-- **Public Bounty Board:** **Require Token** and **Token Value** protect the public bounty page with a token in the address.
++- **Public Bounty Board** uses **Require Token** and **Token Value** to protect the board. The [Virtual makerspace tour](/digital-makerspace/virtual-tour) still shows visitors available task titles on affected tools. Turning on **Require Token** removes the guest links to the board. The tour never displays the token.
+
+diff --git a/digital-makerspace/members/home-and-navigation.md b/digital-makerspace/members/home-and-navigation.md
+index 8220ab5..0264206 100644
+--- a/digital-makerspace/members/home-and-navigation.md
++++ b/digital-makerspace/members/home-and-navigation.md
+@@ -32,2 +32,6 @@ Under it you may see a note asking you to accept your Slack invite (check your e
+
++Select [Virtual makerspace tour](/digital-makerspace/virtual-tour) beside
++**Get started with Slack** to explore the shops and tools. The tour is
++available even if you have not joined Slack.
++
+ ### Available Volunteer Opportunities
+@@ -67,3 +71,3 @@ Open the menu with the three lines at the top right, next to your name.
+ | **Tool Checkouts** | Request a checkout and see what you are checked out on. See [Request a Tool Checkout](/digital-makerspace/members/request-a-checkout). |
+-| **Workshops** | Each shop's page, with its tools, reservations and documentation. |
++| **Workshops** | Shops, tools, reservations and documentation. Select **Virtual makerspace tour** at the top to browse the floor plans. |
+ | **Security** | Your password and second sign-in step. |
+diff --git a/digital-makerspace/members/request-a-checkout.md b/digital-makerspace/members/request-a-checkout.md
+index 5fa7523..e627c0e 100644
+--- a/digital-makerspace/members/request-a-checkout.md
++++ b/digital-makerspace/members/request-a-checkout.md
+@@ -18,3 +18,8 @@ You must be checked out on a tool before you use it. Most checkouts are quick, b
+
+-Sign in to the portal. Open **Workshops**, choose a workshop and select
++You can start from the [Virtual makerspace tour](/digital-makerspace/virtual-tour).
++Choose a shop, then select a tool marker or name. Sign in to see your
++checkout status. If you need a checkout, **Request checkout** opens the
++same form as the tool's QR code. Review the prerequisites before submitting.
++
++For the full gallery, sign in to the portal. Open **Workshops**, choose a workshop and select
+ **Tools**. Choose **Find tool** beside the tool's name. The Details tab
+diff --git a/digital-makerspace/resource-managers/fix-tickets.md b/digital-makerspace/resource-managers/fix-tickets.md
+index 0e98ce3..51d92ad 100644
+--- a/digital-makerspace/resource-managers/fix-tickets.md
++++ b/digital-makerspace/resource-managers/fix-tickets.md
+@@ -50,4 +50,12 @@ Use this when a ticket is a job a volunteer could do.
+ 1. Choose **Make this a bounty**.
+-2. Edit the **Bounty title**, write a **Public bounty description**, and set the **Volunteer points**. Points go from 0.5 to 2 in steps of 0.5.
+-3. Choose **Confirm**.
++2. Edit the **Bounty title** and write a **Public bounty description**.
++3. Check **Tool affected (optional)**. The ticket's tool is selected when it
++   is visible in the ticket's shop. Remove it or add other tools in that shop
++   as needed. This selection does not require volunteers to hold a checkout.
++4. Set **Volunteer points** within the displayed range. Choose **Confirm**.
++
++The [public tour](/digital-makerspace/virtual-tour) can show the bounty title
++on each affected tool. Keep private details out of the title. To change
++the tools or set required checkouts later, open **Volunteer** > **Bounty Tasks**
++and choose **Edit**. See [Managing Volunteer Tasks](/volunteer-credit/management).
+
+diff --git a/digital-makerspace/resource-managers/tools-and-shops.md b/digital-makerspace/resource-managers/tools-and-shops.md
+index 44e65ec..55fa9b8 100644
+--- a/digital-makerspace/resource-managers/tools-and-shops.md
++++ b/digital-makerspace/resource-managers/tools-and-shops.md
+@@ -24,2 +24,18 @@ The table shows each tool's name and shop, its **Location**, any **Prerequisites
+
++## Check what visitors can see
++
++Open **Workshops**, select [Virtual makerspace tour](/digital-makerspace/virtual-tour)
++at the top and choose your shop. Check the tool marker and open the details.
++An unmapped tool still appears in the shop's list. Hidden tools and shops
++and basement locations stay off the tour. Marking a tool **Out of service**
++keeps it visible with a warning.
++
++The tour displays the description, a daily photo when available, the
++**Annotation for requestors**, training and Wiki links, and available bounty
++titles. If you leave the annotation blank, visitors see the shop default.
++Review both before saving and keep private information in **Notes**.
++Only members with completed Google Drive setup see a configured folder link.
++
++To list work for a tool, use [Tool affected when creating or editing a bounty](/volunteer-credit/management).
++
+ ## Manage tool photos
+diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
+index 8759ec6..b708ebe 100644
+--- a/digital-makerspace/troubleshooting.md
++++ b/digital-makerspace/troubleshooting.md
+@@ -207,2 +207,24 @@ If an email to you could not be delivered, for example because the address has a
+
++### I cannot find a shop or tool on the tour
++
++On the [Virtual makerspace tour](/digital-makerspace/virtual-tour), close
++any open tool window and select the shop under **Shops**. Check the list
++below the map for tools without a marker or on another floor. A shared
++marker opens **Choose a tool**. Hidden tools, hidden shops and basement
++locations do not appear.
++
++For **The tour could not be loaded**, **Tool details are unavailable** or
++**Photo unavailable**, check your connection and select **Retry**. If the
++tool still will not open, reload the tour and ask the shop's Resource
++Manager whether it moved or was hidden. You can read the other details
++even when a photo fails to load.
++
++### I cannot see a checkout or Drive link
++
++Sign in and reopen the tool. **Request checkout** appears if a checkout is
++required and you do not have a current one. If the prerequisites show
++**Unavailable tool**, ask the shop's Resource Manager which checkout you
++need. For a missing **GDrive ID**, check your Google Drive invitation and
++ask the Resource Manager whether the tool has a folder.
++
+ ### I cannot request a checkout, or my request has not been approved
+@@ -219,2 +241,14 @@ You need an active membership and no past-due invoices. See [Rent a Storage Spac
+
++### The tour showed a bounty but I cannot claim it
++
++Visitors may see task names without links when the public board requires a
++token. Sign in and reopen the tool. The tour now shows only tasks you can
++claim. Check that your membership is active and current and that you hold
++the required checkouts. The task may have been claimed, be between
++scheduled dates or allow only one claim per member. You cannot claim a
++repair bounty for a ticket you reported.
++
++If the task fails to open, select **Retry loading bounty**. For work you
++already claimed, open **My Profile** > **Volunteer** > **My Active Claims**.
++
+ ### My volunteer work does not show yet
+diff --git a/volunteer-credit.md b/volunteer-credit.md
+index 3cd994b..cb4a5f2 100644
+--- a/volunteer-credit.md
++++ b/volunteer-credit.md
+@@ -28,2 +28,12 @@ Some tasks can only be claimed once, some can be repeated, and some come back on
+
++You can also find work in the [Virtual makerspace tour](/digital-makerspace/virtual-tour).
++Sign in, open a tool and choose a title under **Bounty available**. Read
++**Affected tools** and **Required checkouts** separately. For example, a
++task to update a tool's documentation may require no checkout on the tool.
++
++Choose **Claim bounty** when you are ready. If the task can be claimed more
++than once, the portal opens your individual claim. For a repair bounty,
++**View source ticket** opens the ticket and claiming makes you an assignee.
++When you finish the work, choose **Submit completion for verification**.
++
+ See [Bounties](/volunteer-credit/open-projects) for the kinds of jobs that come up.
+diff --git a/volunteer-credit/management.md b/volunteer-credit/management.md
+index cdf92ec..8bbd698 100644
+--- a/volunteer-credit/management.md
++++ b/volunteer-credit/management.md
+@@ -34,5 +34,26 @@ The **Bounty Tasks** tab lists each task with its number, title, description, po
+    - **Recurring (repeatable with cooldown)**: it can be done again after a number of days. You enter the **Recurrence Interval (days)**.
+-5. Optionally choose a **Shop**, and **Prerequisite tool checkouts** that a member needs before they can claim it.
++5. To associate tools with the task, choose a **Shop** and use the fields below.
+ 6. Choose **Submit**.
+
++### Choose the tools for a task
++
++In **Create Bounty Task** or **Edit Task**, first select the shop. You can
++also start from **Workshops** under **Available Bounty Tasks** and select
++**Create Bounty Task** to start with that shop selected.
++
++- **Tool affected (optional)** lists the visible tools in that shop,
++  including tools that are out of service. Select one or more, or clear
++  every checkbox to remove the association.
++- **Prerequisite tool checkouts (optional)** specifies the checkouts needed
++  to claim the task. You can choose the same tool in both fields.
++
++For example, a task to update a printer's Wiki page can list the printer as
++affected without requiring a printer checkout. Use the question mark beside
++**Tool affected** for a reminder. Changing shops clears both lists. A bounty
++created from a repair ticket stays in the ticket's shop.
++
++Select **Submit** to save. Each affected tool can show the task title on the
++[public tour](/digital-makerspace/virtual-tour), even when the bounty board
++requires a token. Keep private information out of the title.
++
+ ### Task statuses
+@@ -52,3 +73,3 @@ Tick a task to see what you can do:
+
+-- **Edit** changes the title, description, recurrence interval and points value. Admin and board edits to the value have no upper limit, and every edit is recorded in the audit log.
++- **Edit** lets you update the affected tools and prerequisite checkouts, title, description, recurrence interval and points value. Admin and board edits to the value have no upper limit, and every edit is recorded in the audit log.
+ - **Cancel** withdraws a task that is still open.
+@@ -90,2 +111,4 @@ Some entries are added automatically. For example, an approver's work on a tool
+ | --- | --- |
++| **Unable to load tools.** | Select **Retry**. Check the shop and both tool lists before saving. |
++| **No available tools in this shop** | Check that you selected the right shop and that the tool is visible there. Tool groups cannot be selected. |
+ | A member cannot claim a task | They may not meet the prerequisite checkouts, or they reported the task themselves. |
+diff --git a/workshops.html b/workshops.html
+index 824339f..2a461fd 100644
+--- a/workshops.html
++++ b/workshops.html
+@@ -11,2 +11,3 @@ dateCreated: 2019-09-26T12:25:46.207Z
+ <h1>Workshops</h1>
++<p><a href="https://members.manchestermakerspace.org/tour">Virtual makerspace tour</a> lets you explore both floors, find tools and see training requirements. You can visit without signing in. See <a href="/digital-makerspace/virtual-tour">how to use the tour</a>.</p>
+ <ul>
+diff --git a/digital-makerspace/virtual-tour.md b/digital-makerspace/virtual-tour.md
+new file mode 100644
+index 0000000..b77eb9e
+--- /dev/null
++++ b/digital-makerspace/virtual-tour.md
+@@ -0,0 +1,65 @@
++---
++title: Virtual makerspace tour
++description: Explore both floors, find tools, check training requirements and see volunteer work.
++published: true
++date: 2026-12-12T00:00:00.000Z
++tags: portal, workshops, tools, checkouts, volunteering
++editor: markdown
++dateCreated: 2026-12-12T00:00:00.000Z
++---
++
++# Virtual makerspace tour
++
++[Open the tour](https://members.manchestermakerspace.org/tour) to see where
++shops and tools are. You can share the link with anyone. Members can also
++select **Virtual makerspace tour** on **Home** under **Your membership** or
++at the top of **Workshops**.
++
++## Find a tool
++
++1. Start on the **1st floor** or select **2nd floor**.
++2. Choose a colored shop area on the map or a name under **Shops**. The map
++   zooms to that shop and switches floors if needed. Choose the same name
++   again to center the shop after moving the map.
++3. Hover over a tool marker or focus it with the keyboard to see its name.
++   Select the marker to open details. If several tools share it, select a
++   name under **Choose a tool**. On a phone, tap a marker or a tool name.
++4. You can also use the list below the map. It includes tools marked
++   **Not on the map yet** and tools on the shop's other floor.
++5. Select **Close** to return to the map. Choose a different shop from the
++   color key below it or select **Show entire floor**.
++
++## Read the tool details
++
++The window shows a photo when available, a description and any **Annotation
++for requestors**. Check the tool's service status and any shop outage warning.
++**Reservable** means the tool supports reservations. Check availability
++before [booking a time](/digital-makerspace/members/reserve-a-shop-or-tool).
++
++Look under **Checkout prerequisites** before requesting training and
++**Reservation prerequisites** before booking time. A tool marked
++**No checkout required** can still have separate reservation requirements.
++
++Sign in to check whether you already hold the required checkout. If you
++need it, select **Request checkout** to open the
++[checkout form](/digital-makerspace/members/request-a-checkout). Opening
++the form does not send a request.
++
++**Checkout training plan** and **Wiki** open in a new tab or window when
++available. A **GDrive ID** link opens the tool's folder once your Google
++Drive access is set up and the shop has added a folder.
++
++## Find volunteer work
++
++**Bounty available** lists work that affects the tool. As a visitor, select
++a task name to open the public bounty board. If the board requires a token,
++the names appear without links.
++
++When you sign in, the tour shows only tasks you can claim. Select a title to
++see the work and any **Required checkouts**. **Affected tools** shows
++which equipment the work relates to. A task can affect a tool without
++requiring a checkout on it.
++See [how to claim a bounty and submit your work](/volunteer-credit).
++
++If a tool, link or task seems to be missing, see
++[Troubleshooting](/digital-makerspace/troubleshooting).

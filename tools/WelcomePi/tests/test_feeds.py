@@ -25,14 +25,15 @@ BOUNTIES = {"tasks": [{"title": "Sweep", "task_number": 4, "credit_value": 0.5, 
 class FeedReads(TestCase):
     def test_public_and_authenticated_projections_include_empty_results(self):
         mongo = Mock()
+        headers = (("X-Client", "welcome"),)
         with patch("welcomepi.feeds.portal.read_json", return_value=BOUNTIES) as public:
-            self.assertEqual(feeds.read("bounties", NOW, mongo, URI, ""),
+            self.assertEqual(feeds.read("bounties", NOW, mongo, URI, "", headers),
                              {"tasks": [("#4 Sweep", "0.5 pts · Clear floor · Wood · Requires Lathe")],
                               "opportunities": [("Open house", "2 pts")]})
-            public.assert_called_once_with(URI + feeds.PATHS["bounties"])
+            public.assert_called_once_with(URI + feeds.PATHS["bounties"], headers)
         with patch("welcomepi.feeds.station.request", return_value=[]) as station:
-            self.assertEqual(feeds.read("events", NOW, mongo, URI, TOKEN), [])
-            station.assert_called_once_with(TOKEN, URI + feeds.PATHS["events"])
+            self.assertEqual(feeds.read("events", NOW, mongo, URI, TOKEN, headers), [])
+            station.assert_called_once_with(TOKEN, URI + feeds.PATHS["events"], custom_headers=headers)
             station.return_value = [{"name": "Casey E.", "lifetime_credits": 1.25}]
             self.assertEqual(feeds.read("leaders", NOW, mongo, URI, TOKEN), [("Casey E.", "1.25 pts")])
         self.assertEqual(mongo.mock_calls, [])
@@ -110,14 +111,15 @@ class KioskFeedLifetimes(TestCase):
         patch("welcomepi.app.render", return_value=(Mock(), 1)).start()
         patch("welcomepi.app.Artwork.load", side_effect=ValueError("test display")).start()
 
-    def fetch(self, token, url):
+    def fetch(self, token, url, *, custom_headers):
+        self.assertEqual(custom_headers, (("x-kiosk", "lobby"),))
         self.fetches[(token, url)] += 1
         feed = next(name for name, path in feeds.PATHS.items() if url.endswith(path))
         return self.payloads[feed]
 
     def kiosk(self, token):
         settings = Settings.load({"MLAB_URI": "stub", "LEDGER_URI": "stub", "MQTT_HOST": "broker", "RAILS_URI": URI,
-                                  "WELCOMEPI_RAILS_TOKEN": token})
+                                  "WELCOMEPI_RAILS_TOKEN": token, "WELCOMEPI_RAILS_HTTP_HEADERS": "X-Kiosk:lobby"})
         display = Mock(output=None, lost_signal=False)
         display.probe.return_value = False
         mongo = Mock(station=None)
@@ -173,6 +175,10 @@ class KioskFeedLifetimes(TestCase):
         self.assertEqual(sum(job == "bounties" for job, tag in kiosk.jobs), 1)
         self.complete(kiosk, "bounties")
         self.assertIsNone(kiosk.feed_cache["bounties"].value)
+        self.seconds = 14.99
+        self.drain_feeds(kiosk)
+        self.assertEqual(self.fetches[TOKEN, URI + feeds.PATHS["bounties"]], 1)
+        self.seconds = 15
         self.drain_feeds(kiosk)
         self.assertEqual(self.fetches[TOKEN, URI + feeds.PATHS["bounties"]], 2)
         self.seconds = 4 * 3600
@@ -186,6 +192,32 @@ class KioskFeedLifetimes(TestCase):
         kiosk.screen.show("board", self.seconds)
         self.drain_feeds(kiosk)
         self.assertEqual(self.fetches[TOKEN, URI + feeds.PATHS["bounties"]], 3)
+
+    def test_changes_during_and_after_a_failed_read_cannot_bypass_backoff(self):
+        kiosk = self.kiosk(TOKEN)
+        kiosk.rails.leaderboard.side_effect = OSError()
+        self.request.side_effect = TimeoutError()
+        self.tick(kiosk)
+        for delay in (5, 10, 20, 40, 80, 160, 300, 300):
+            kiosk.feed_changed("volunteer_credits")
+            with self.assertLogs("welcomepi.feeds", "WARNING"):
+                self.complete(kiosk, "leaders")
+            self.assertEqual(kiosk.feed_cache["leaders"].due, self.seconds + delay)
+            self.seconds += delay - 1
+            kiosk.feed_changed("volunteer_credits")
+            self.tick(kiosk)
+            self.assertFalse(any(job == "leaders" for job, tag in kiosk.jobs))
+            self.seconds += 1
+            self.tick(kiosk)
+        self.request.side_effect = self.fetch
+        kiosk.feed_changed("volunteer_credits")
+        self.complete(kiosk, "leaders")  # Obsolete success still requires a fresh read.
+        self.assertIsNone(kiosk.feed_cache["leaders"].value)
+        self.assertEqual(kiosk.feed_cache["leaders"].due, self.seconds + 15)
+        self.seconds += 15
+        self.tick(kiosk)
+        self.complete(kiosk, "leaders")
+        self.assertEqual(kiosk.feed_cache["leaders"].due, self.seconds + 3600)
 
     def test_manchester_midnight_refreshes_bounties_and_events_before_their_ttl(self):
         for midnight in (datetime(2026, 3, 9, 4, tzinfo=UTC), datetime(2026, 11, 2, 5, tzinfo=UTC)):

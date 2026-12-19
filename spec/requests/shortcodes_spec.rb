@@ -261,6 +261,8 @@ RSpec.describe "Short URLs", type: :request do
     expect(html.at_css('meta[name="shortcode-target"]')["content"]).to eq(rental)
     expect(html.css("script").first["id"]).to eq("shortcode-routing")
     expect(html.css("script").first.text).to include("history.replaceState")
+    expect(html.css("script")[1]["id"]).to eq("portal-appearance")
+    expect(html.css("script")[1]["nonce"]).to eq(html.css("script").first["nonce"])
     expect(response.headers["Cache-Control"]).to include("private", "no-store")
   end
 end

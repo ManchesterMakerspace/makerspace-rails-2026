@@ -1,5 +1,7 @@
 from concurrent.futures import CancelledError
 from datetime import datetime, timedelta
+from io import BytesIO
+import json
 import os
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
@@ -13,7 +15,7 @@ from pymongo.write_concern import WriteConcern
 
 from welcomepi import polling
 from welcomepi.data import RailsData
-from welcomepi.directory import DirectoryReader, HistoryExpired
+from welcomepi.directory import DirectoryReader
 from welcomepi.state import UTC
 
 
@@ -43,6 +45,29 @@ class Dispatch(TestCase):
 
 
 class Bearer(TestCase):
+    def test_head_and_journal_identify_the_kiosk_and_send_the_station_token(self):
+        source = Mock()
+        source.station.rails_uri = "https://example.org"
+        source.station.token = "station-token"
+        source.station.custom_headers = (("X-Kiosk", "front:desk"),)
+        stamp = int(datetime.now(UTC).timestamp())
+        responses = [
+            {"generation": "g", "revision": 2, "snapshotTime": [stamp, 1]},
+            {"generation": "g", "target": 2, "after": 2, "changes": []},
+        ]
+        with patch("welcomepi.station.build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = [BytesIO(json.dumps(body).encode()) for body in responses]
+            reader = DirectoryReader(source)
+            generation, revision, _ = reader.head()
+            reader.page(generation, revision, revision)
+        self.assertEqual(send.call_count, 2)
+        for call in send.call_args_list:
+            request = call.args[0]
+            self.assertIn("WelcomePi/1.0", request.get_header("User-agent"))
+            self.assertEqual(request.get_header("X-kiosk"), "front:desk")
+            self.assertEqual(request.get_header("Authorization"), "Bearer station-token")
+
     def test_rejected_token_never_reads_mongo_metadata_or_directory(self):
         for code in (401, 403, 503):
             source = Mock()
@@ -74,14 +99,17 @@ class Bearer(TestCase):
             ("station-token", "https://station.example/api/welcomepi/directory/changes?generation=g&after=1&target=2")])
         self.assertFalse(source.db.mock_calls)
 
-    def test_expiration_and_rejected_change_page_are_distinct(self):
+    def test_expired_and_rejected_change_pages_reach_the_hold_timer_without_an_immediate_head_read(self):
         source = Mock()
         source.station.rails_uri = "https://example.org"
         reader = DirectoryReader(source)
-        for code, expected in ((401, HTTPError), (410, HistoryExpired)):
-            with patch("welcomepi.station.request", side_effect=HTTPError("", code, "", {}, None)):
-                with self.assertRaises(expected):
-                    reader.page("g", 2, 3)
+        for code in (401, 410, 429):
+            with patch.object(reader, "head", return_value=("g", 3, Timestamp(1, 1))) as head, \
+                    patch("welcomepi.station.request", side_effect=HTTPError("", code, "", {}, None)):
+                with self.assertRaises(HTTPError) as failure:
+                    reader.read("g", 2, lambda: None)
+                self.assertEqual(failure.exception.code, code)
+                head.assert_called_once()
         self.assertFalse(source.db.mock_calls)
 
 

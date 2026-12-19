@@ -96,8 +96,19 @@ RSpec.describe 'Fix tickets', type: :request do
       response '200', 'Catalog and capabilities' do
         schema '$ref' => '#/components/schemas/FixTicketCatalog'
         let!(:shop) { create(:shop, slack_channel: 'woodworking') }
-        run_test! do |response|
-          expect(JSON.parse(response.body)['shops']).to eq([{ 'id' => shop.id.to_s, 'name' => shop.name }])
+        let!(:tool) { create(:tool, shop: shop) }
+        let!(:hidden_tool) { create(:tool, shop: shop, disabled: true) }
+        context 'when a member can see only non-hidden tools' do
+          run_test! do |response|
+            expect(response.parsed_body['shops']).to eq([{ 'id' => shop.id.to_s, 'name' => shop.name }])
+            expect(response.parsed_body['tools']).to contain_exactly(hash_including('id' => tool.id.to_s, 'disabled' => false))
+          end
+        end
+        context 'when staff can see hidden tools in the catalog' do
+          let(:member) { create(:member, :admin, :current) }
+          run_test! do |response|
+            expect(response.parsed_body['tools']).to include(hash_including('id' => hidden_tool.id.to_s, 'disabled' => true))
+          end
         end
       end
     end
@@ -126,7 +137,8 @@ RSpec.describe 'Fix tickets', type: :request do
   end
   { notes: ['Append a note', { respond_as: { type: :string, enum: %w[assignee reporter], description: 'Required when both reporter and assignee.' }, note: { type: :string, minLength: 2, maxLength: 10000, pattern: '\\S[\\s\\S]*\\S', description: 'Requires at least two non-whitespace characters.' } }], withdraw: ['Withdraw own nonterminal report', {}],
     assignments: ['Staff assignment or self-unassignment', { member_ids: { type: :array, items: { type: :string } }, unassign_self: { type: :boolean } }],
-    bounty: ['Admin/board/relevant RM: create or replace a cancelled bounty and publish an active ticket atomically', { title: { type: :string }, description: { type: :string }, credit_value: { type: :number }, prerequisite_tool_ids: { type: :array, items: { type: :string } } }],
+    bounty: ['Admin/board/relevant RM: create or replace a cancelled bounty and publish an active ticket atomically', { title: { type: :string }, description: { type: :string }, credit_value: { type: :number }, prerequisite_tool_ids: { type: :array, items: { type: :string } },
+      affected_tool_ids: { type: :array, items: { type: :string }, description: 'Non-hidden tools in the ticket shop. Affected tools are independent of prerequisites.' } }],
     reward: ['Independent authorized reviewer: approve/reject pending reporter point while the ticket remains resolved', { decision: { type: :string, enum: %w[approve reject] } }],
     reveal: ['Admin-only acknowledged reporter reveal; audit records ticket ID/title and acting admin, excluding reporter identity; no-store', { acknowledged: { type: :boolean } }],
     outage: ['Repair staff: independent tool availability', { out_of_service: { type: :boolean } }],
@@ -142,11 +154,11 @@ RSpec.describe 'Fix tickets', type: :request do
         response '200', 'Action accepted; authorization and lifecycle validated server-side' do
           schema '$ref' => "#/components/schemas/#{ { reveal: 'FixReporterReveal', outage: 'FixOutageResult', retry_delivery: 'FixDeliveryQueued' }.fetch(action, 'FixTicketDetail') }"
           let(:member) { create(:member, :admin, :current) }
+          let(:tool) { create(:tool, shop: create(:shop)) }
           let(:id) do
             owner = create(:member, :current)
             attributes = { title: 'Repair', description: 'Switch broken', category: 'broken', submission_key: SecureRandom.uuid }
-            if action == :outage
-              tool = create(:tool, shop: create(:shop))
+            if %i[outage bounty].include?(action)
               attributes.merge!(tool_id: tool.id.to_s, shop_id: tool.shop_id.to_s)
             end
             owner = member if action == :withdraw
@@ -161,14 +173,19 @@ RSpec.describe 'Fix tickets', type: :request do
             case action
             when :notes then { note: 'Further details' }
             when :assignments then { member_ids: [member.id.to_s] }
-            when :bounty then { title: 'Repair drill', description: 'Replace switch', credit_value: 1 }
+            when :bounty then { title: 'Repair drill', description: 'Replace switch', credit_value: 1, affected_tool_ids: [tool.id.to_s] }
             when :reward then { decision: 'reject' }
             when :reveal then { acknowledged: true }
             when :outage then { out_of_service: true }
             else {}
             end
           end
-          run_test!(requires_transactions: true)
+          run_test!(requires_transactions: true) do
+            if action == :bounty
+              expect(FixTicket.find(id).bounty.affected_tool_ids).to eq([tool.id.to_s])
+              expect(FixTicket.find(id).bounty.prerequisite_tool_ids).to eq([])
+            end
+          end
         end
         response '403', 'Caller lacks this action capability; reporters cannot publish their own bounty' do
           schema '$ref' => '#/components/schemas/FixError'
@@ -190,6 +207,15 @@ RSpec.describe 'Fix tickets', type: :request do
         end
         response '422', 'Validation, cap, revision, or lifecycle conflict' do
           schema '$ref' => '#/components/schemas/FixError'
+          if action == :bounty
+            let(:member) { create(:member, :admin, :current) }
+            let(:id) { create(:fix_ticket, shop_id: create(:shop).id).id.to_s }
+            let(:body) { { title: 'Repair', description: 'Inspect switch', affected_tool_ids: [create(:tool, shop: create(:shop)).id.to_s] } }
+            run_test!(requires_transactions: true) do
+              expect(FixTicket.find(id).bounty_id).to be_nil
+              expect(VolunteerTask.where(ticket_id: FixTicket.find(id).id)).to be_empty
+            end
+          end
           if action == :reward
             let(:member) { create(:member, :admin, :current) }
             let(:body) { { decision: 'approve' } }
@@ -296,7 +322,20 @@ RSpec.describe 'Fix tickets', type: :request do
       response('200', 'Current member or authorized source-ticket viewer') do
         schema '$ref' => '#/components/schemas/FixBountyDetail'
         let(:id) { VolunteerTask.create!(title: 'Repair drill', description: 'Replace switch', credit_value: 1, created_by_id: member.id).id.to_s }
-        run_test!
+        context 'one-time bounty' do
+          run_test!
+        end
+        context 'eligible multi-use bounty' do
+          let(:tool) { create(:tool, shop: create(:shop)) }
+          let(:id) do
+            VolunteerTask.create!(title: 'Clean drill', description: 'Sweep chips', status: 'reusable',
+              shop_id: tool.shop_id, affected_tool_ids: [tool.id]).id.to_s
+          end
+          run_test! do |response|
+            expect(response.parsed_body).to include('affectedToolIds' => [tool.id.to_s], 'affectedToolNames' => [tool.name])
+            expect(response.parsed_body.dig('capabilities', 'canClaim')).to be(true)
+          end
+        end
       end
     end
   end

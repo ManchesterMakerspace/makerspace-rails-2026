@@ -117,4 +117,29 @@ RSpec.describe "Volunteer task shop authorization", type: :request do
     expect(response).to have_http_status(:ok)
     expect(task.reload.title).to eq("Updated")
   end
+
+  it "accepts a managed tool, rejects another shop's tool, and supports explicit removal" do
+    task = create_task(managed_shop)
+    tool = create(:tool, shop: managed_shop)
+    other = create(:tool, shop: unmanaged_shop)
+    path = "/api/admin/volunteer_tasks/#{task.id}"
+    put path, params: { affectedToolIds: [tool.id.to_s] }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include("affectedToolNames" => [tool.name], "prerequisiteToolNames" => [])
+    put path, params: { affectedToolIds: [other.id.to_s] }, as: :json
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body.dig("errors", "affected_tool_ids")).to be_present
+    expect(task.reload.affected_tool_ids).to eq([tool.id.to_s])
+    put path, params: { affectedToolIds: [] }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(task.reload.affected_tool_ids).to eq([])
+  end
+
+  it "rejects an affected tool assignment on another shop's bounty" do
+    task = create_task(unmanaged_shop)
+    tool = create(:tool, shop: unmanaged_shop)
+    put "/api/admin/volunteer_tasks/#{task.id}", params: { affected_tool_ids: [tool.id.to_s] }, as: :json
+    expect(response).to have_http_status(:forbidden)
+    expect(task.reload.affected_tool_ids).to be_empty
+  end
 end

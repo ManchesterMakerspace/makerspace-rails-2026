@@ -109,3 +109,88 @@ on Windows or Playwright Chromium elsewhere; `BROWSER_CHANNEL` overrides this.
 ## Shop colors
 
 `GET /api/public/shop_colors` returns a JSON object mapping calendar color IDs to six-digit hex colors. WelcomePi uses the same resolved colors as the public tool map. Rails reads the cached event palette and fills missing or invalid entries from its built-in colors. The request requires no credentials and makes no calls to Google.
+
+## Virtual makerspace tour
+
+### Purpose
+
+The tour lets visitors explore the first two floors and discover equipment,
+training material and available work before joining.
+
+### Canonical URL
+
+Share `/tour`. The portal reads `GET /api/tour` and, on tool selection,
+`GET /api/tour/tools/:id`. These reads are separate from the printed QR pages.
+
+### Audience
+
+Guests can open the tour directly. Members can also use **Virtual makerspace
+tour** on Home under **Your Membership** or at the top of **Workshops**.
+
+### Authentication and token handling
+
+Both APIs accept anonymous requests and optional member sessions. A pending
+TOTP challenge returns 401. Guests see available bounty names. When
+`volunteer_bounty_token_enabled` or its `VOLUNTEER_BOUNTY_TOKEN_ENABLED`
+fallback is `true`, the names are plain text. Otherwise each links to
+`/volunteer/bounties`. The tour never reads a token from the URL or returns
+the board secret. Signed-in members see links to `/volunteer/tasks/:id` only
+for work they can claim. See [permissions](member-permissions.md#virtual-makerspace-tour).
+
+### Identifiers and query parameters
+
+Use a tool's MongoDB `id` from the map. Neither resource takes query parameters.
+
+### Formats
+
+The portal displays HTML. Its tour APIs return JSON with camel-case keys.
+
+### Response and error behavior
+
+Both reads return 200 with `Cache-Control: private, no-store`. The map contains
+`shops`, `locations` and `tools`. Locations use percentages of the floor plan
+and may override the shop's floor. Shared markers retain each tool ID and
+name. Tools without coordinates remain in the shop's list.
+
+Tool details include the description, effective requester annotation,
+[daily photo](#daily-tool-photo) URL when available, separate shop and tool
+outages, reservability, checkout and reservation prerequisites, safe training
+and Wiki links, and bounty titles with a URL or null. A blank Wiki override
+uses the generated tool Wiki URL. A signed-in viewer also gets their
+[checkout status and request link when applicable](checkout.MD#tour-checkout-details).
+Only a member with completed Google Drive provisioning can receive the
+tool's `gdriveId`. A malformed, missing or excluded tool ID returns a generic
+404 `Not Found` with `no-store`.
+
+### Examples
+
+With the development server running, retrieve the map and then substitute a
+returned tool ID for the example ID.
+
+```sh
+curl http://localhost:3002/api/tour
+curl http://localhost:3002/api/tour/tools/000000000000000000000001
+```
+
+An empty map returns `{"shops":[],"locations":[],"tools":[]}`. An example
+guest bounty on a protected board is `{"title":"Replace filament","url":null}`.
+
+### Privacy considerations
+
+Hidden shops and tools, basement shops and basement placements are excluded
+for every viewer. Unavailable prerequisite references display as **Unavailable
+tool**. Location names, private Notes, outage notes, gallery metadata,
+identities and ticket records stay out of both responses. Keep tool and shop
+requester annotations, descriptions and linked material suitable for visitors.
+
+### Operational configuration
+
+The tour uses the [cached palette](#shop-colors), existing photo service,
+Wiki configuration and volunteer settings. It requires no new credentials
+or scheduled jobs. Deploy the Rails APIs before the matching portal assets.
+Verify with `bundle exec rspec spec/requests/tour_spec.rb spec/api/tour_spec.rb`
+on disposable test data.
+
+Hold the [WikiPages update](wiki-virtual-tour.patch) until both the APIs and
+portal are deployed. It covers Home, Workshops, the tour, checkout requests,
+bounty management, repairs, portal settings and troubleshooting.

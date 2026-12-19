@@ -1,5 +1,7 @@
 # Member Statuses
 
+The Active Fobs tab and Members expiration and reason filters use the card's own validity (`activeMember` or `nonMember`) and strictly future expiry. They group expirations from midnight to the next midnight in America/New_York. A reason describes the current expiration and grants no status or access. These reports introduce no status mutations.
+
 The Ledger uses an unmerged `activeMember` with an unexpired `expirationTime` for checkout suggestions. This includes paid-up membership without a recurring subscription. Generation and the local WelcomePi paragraph do not require game participation. This consumer never changes membership status.
 
 ## Continuous paid membership balance and status writes

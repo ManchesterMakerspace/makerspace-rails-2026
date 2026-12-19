@@ -102,9 +102,12 @@ fi
 
 apt-get update
 apt-get install -y --no-install-recommends \
-    python3-venv python3-kms++ kms++-utils python3-pil python3-pymongo \
+    python3-venv python3-kms++ kms++-utils edid-decode python3-pil python3-pymongo \
     python3-dnspython python3-paho-mqtt python3-qrcode python3-serial python3-usb1 \
     libusb-1.0-0 i2c-tools iproute2 ca-certificates fonts-dejavu-core librsvg2-bin tzdata
+if ! apt-get install -y --no-install-recommends fonts-roboto-unhinted; then
+    echo "WARNING: Could not install Roboto. WelcomePi can use DejaVu Sans." >&2
+fi
 
 getent group welcomepi >/dev/null || groupadd --system welcomepi
 getent group i2c >/dev/null || groupadd --system i2c
@@ -133,7 +136,13 @@ if [[ ! -e /etc/welcomepi.env ]]; then
         sed -i 's|^WELCOMEPI_NFC_PORT=/dev/serial0$|WELCOMEPI_NFC_PORT=/dev/ttyAMA0|' /etc/welcomepi.env
     fi
 fi
-/usr/bin/python3 -I "$source_dir/pi0/configure_boot.py"
+# Keep boot maintenance independent of the kiosk venv and automatic runtime updates.
+helper=/usr/local/lib/welcomepi
+install -d -m 0755 "$helper" /usr/local/bin
+install -m 0644 "$source_dir/pi0/configure_boot.py" "$helper/"
+install -m 0755 "$source_dir/pi0/resolution.py" "$helper/"
+ln -sfnT "$helper/resolution.py" /usr/local/bin/welcomepi-resolution
+/usr/bin/python3 -EsB "$helper/configure_boot.py"
 install -m 0644 "$source_dir/welcomepi.service" /etc/systemd/system/welcomepi.service
 systemctl daemon-reload
 exec 9>&-

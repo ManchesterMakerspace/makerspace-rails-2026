@@ -18,30 +18,30 @@ INTERVAL = .1
 EXPLORE = 90
 
 
-def load(rails, now, base, palette):
+def load(rails, now, base, palette, custom_headers=()):
     try:
-        palette = portal.shop_colors(base)
+        palette = portal.shop_colors(base, custom_headers)
     except Exception as error:
         LOG.warning("Tool colors unavailable (%s)", type(error).__name__)
     return catalog(rails.db, now, palette)
 
 
-def make_card(tool, base, size, media):
-    media = media or illustration(base, tool.key)
+def make_card(tool, base, size, media, custom_headers=()):
+    media = media or illustration(base, tool.key, custom_headers)
     try:
         return media, Card(tool, media, size)
     except (OSError, ValueError):
         if media[1]:
             raise
-        media = public_code(base, tool.key)
+        media = public_code(base, tool.key, custom_headers)
         return media, Card(tool, media, size)
 
 
-def prepare_reveal(art, base, size, media):
+def prepare_reveal(art, base, size, media, custom_headers=()):
     # Build the inset, overview and first page during the tour. Only native
     # resizes and compositing remain on the critical path of the 400 ms pop.
     map_size, card_size, _ = layout(size)
-    media, card = make_card(art.tool, base, card_size, media)
+    media, card = make_card(art.tool, base, card_size, media, custom_headers)
     background = grid(size)
     view, center = art.frame(map_size, art.end, explore=True)
     if center:
@@ -61,7 +61,8 @@ class Tour:
         self.mode = "loading"
         self.since = self.due = kiosk.clock()
         self.last = self.patch = self.background = self.pop = None
-        self.job = kiosk.work.submit(load, kiosk.rails, kiosk.wall(), kiosk.settings.rails_uri, kiosk.shop_colors)
+        self.job = kiosk.work.submit(load, kiosk.rails, kiosk.wall(), kiosk.settings.rails_uri, kiosk.shop_colors,
+                                     kiosk.settings.rails_http_headers)
 
     def close(self):
         self.cancelled.set()
@@ -85,7 +86,7 @@ class Tour:
 
     def prepare(self):
         self.job = self.kiosk.work.submit(prepare_reveal, self.art, self.kiosk.settings.rails_uri,
-                                          self.size, self.media)
+                                          self.size, self.media, self.kiosk.settings.rails_http_headers)
 
     def advance(self, at):
         if self.mode == "tour" and self.art and self.started is not None:

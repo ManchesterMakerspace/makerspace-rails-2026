@@ -162,6 +162,29 @@ class Directory:
             return identify(card, self.members.get(card.get("member_id")), now)
 
 
+class SkillsSession:
+    """Live approvals survive retaps, but never a change of visit."""
+
+    def __init__(self):
+        self.seen = set()
+        self.candidates = []
+        self.revision = self.reading = self.loaded = 0
+
+    def change(self, operation, checkout):
+        if operation == "insert" and checkout is not None:
+            if checkout in self.seen:
+                return False
+            self.seen.add(checkout)
+            self.candidates.append(checkout)
+        self.revision += 1
+        return True
+
+    def accept(self, rows):
+        # Only the current winner can carry forward. Revocation must not revive a prior winner.
+        self.candidates = [row.promoted_by for row in rows if row.promoted_by is not None]
+        self.loaded = self.reading
+
+
 class Screen:
     """A door greeting can show a first name. Personal pages require an identity."""
 
@@ -172,6 +195,7 @@ class Screen:
         self.record_first = ""
         self.info_uid = None
         self.wild = False
+        self.skills = None
         self.member = None
         self.local = False
         self.scope = None
@@ -191,6 +215,7 @@ class Screen:
             self.scope = ApprovalScope(member.managed_shops)
         self.info_uid = None
         self.wild = False
+        self.skills = SkillsSession() if page == "skills" else None
         self.greeting = page == "agenda"
         self.pending = None
         self.generation += 1
@@ -203,6 +228,10 @@ class Screen:
         self.info_uid = uid
         self.skills_days = 1
         self.last_activity = max(self.last_activity, at)
+
+    @property
+    def next_skills_days(self):
+        return next((days for days in (3, 30, 60, 90) if days > self.skills_days), None)
 
     def greet_record(self, name, at):
         first = name.split()[0]

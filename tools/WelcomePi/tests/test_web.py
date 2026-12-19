@@ -12,9 +12,11 @@ from threading import Event, Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from PIL import Image, ImageChops
 
+from welcomepi import iotplotter
 from welcomepi.app import Kiosk, run
 from welcomepi.config import Settings
 from welcomepi.inputs import start_mqtt
@@ -23,7 +25,7 @@ from welcomepi.render import DARK, LIGHT, lamp_strip, render
 from welcomepi.snapshot import Snapshot
 from welcomepi.state import Screen, UTC
 from welcomepi.web import BoardServer, WebState, serve, system_statistics
-from welcomepi.web_board import FULL_HD, WebBoard, encode_board
+from welcomepi.web_board import FULL_HD, PORTRAIT_HD, WebBoard, encode_board
 
 
 NOW = datetime(2026, 12, 2, 17, tzinfo=UTC)
@@ -93,6 +95,57 @@ class HttpViews(unittest.TestCase):
         with Image.open(BytesIO(body)) as image:
             image.load()
             self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+
+    def test_iotplotter_status_links_to_feed_only_when_configured(self):
+        with patch("welcomepi.iotplotter.Reporter") as worker:
+            for feed, key in (("", ""), ("123", ""), ("bad/path", "secret")):
+                config = replace(SETTINGS, iotplotter_feed_id=feed, iotplotter_api_key=key)
+                self.assertIsNone(iotplotter.start(config, self.state))
+                html = self.get("/stats.html")[2]
+                self.assertIn(b"IOTPlotter</th><td>unconfigured</td>", html)
+                self.assertNotIn(b"iotplotter.com", html)
+            worker.assert_not_called()
+            config = replace(SETTINGS, iotplotter_feed_id="123", iotplotter_api_key="secret")
+            iotplotter.start(config, self.state)
+            worker.assert_called_once_with("123", "secret", self.state)
+            html = self.get("/stats.html")[2]
+            self.assertIn(b'href="https://iotplotter.com/user/feed/123"', html)
+            self.assertIn(b">Awaiting first upload</a>", html)
+            self.assertNotIn(b"secret", html)
+
+    def test_iotplotter_upload_reports_attempt_time_rejection_timeout_and_recovery(self):
+        now = NOW.timestamp()
+        history = iotplotter.History("123456789012345678", "private-key", None, now, self.state)
+        history.record("cards_read", int(now) - 7200)
+        link = 'IOTPlotter</th><td><a href="https://iotplotter.com/user/feed/123456789012345678"'
+
+        def reject(*args):
+            html = self.get("/stats.html")[2].decode()
+            self.assertIn(link, html)
+            self.assertIn(">2026-12-02 12:00:00 EST</a> — Uploading", html)
+            body = BytesIO(b"invalid <script> & private-key")
+            raise HTTPError("url", 429, "Too many requests", {}, body)
+
+        with patch.object(iotplotter, "publish", side_effect=reject), self.assertLogs(iotplotter.LOG) as logs:
+            history.flush(now, 0)
+        html = self.get("/stats.html")[2].decode()
+        self.assertIn(link, html)
+        self.assertIn(">2026-12-02 12:00:00 EST</a> — HTTP 429 invalid &lt;script&gt; &amp; [redacted]", html)
+        self.assertNotIn("private-key", html + str(logs.output))
+        self.assertNotIn("invalid", str(logs.output))
+        with patch.object(iotplotter, "publish", side_effect=[URLError(TimeoutError()), 200]) as post:
+            history.flush(now + 59, 59)
+            post.assert_not_called()
+            self.assertIn(b"HTTP 429", self.get("/stats.html")[2])
+            history.flush(now + 60, 60)
+            html = self.get("/stats.html")[2].decode()
+            self.assertIn(">2026-12-02 12:01:00 EST</a> — Upload timed out", html)
+            self.assertNotIn("HTTP 429", html)
+            history.flush(now + 180, 180)
+            html = self.get("/stats.html")[2].decode()
+            self.assertIn(link, html)
+            self.assertIn(">2026-12-02 12:03:00 EST</a></td>", html)
+            self.assertNotIn("timed out", html)
 
     def test_stats_show_installed_main_script_modification_time(self):
         with TemporaryDirectory() as folder, patch("welcomepi.web.__file__", str(Path(folder) / "web.py")):
@@ -386,7 +439,7 @@ class PublicFrames(unittest.TestCase):
         self.addCleanup(self.k.close)
         self.k.submit = Mock()  # No database or broker is needed to render these frames.
 
-    def frame(self):
+    def frame(self, size=FULL_HD):
         self.k.tick()
         future = self.k.web_board.future
         if future is not None:
@@ -394,8 +447,35 @@ class PublicFrames(unittest.TestCase):
             self.k.tick()
         png = self.k.stats.image()
         with Image.open(BytesIO(png)) as image:
-            self.assertEqual((image.format, image.size), ("PNG", FULL_HD))
+            self.assertEqual((image.format, image.size), ("PNG", size))
             return image.convert("RGB")
+
+    def test_explicit_rotation_sets_upright_lan_layout_even_when_headless(self):
+        for rotation, size in (("left", (1080, 1920)), ("right", (1080, 1920)), ("normal", (1920, 1080))):
+            with self.subTest(rotation=rotation):
+                self.k.web_board.close()
+                self.k.web_board = WebBoard(self.k.stats, replace(SETTINGS, rotation=rotation))
+                actual = self.frame(size)
+                strip = lamp_strip(size, Screen(0), self.k.variant, False, SETTINGS.insets, self.k.lamps)
+                expected, _ = render(size, Screen(0), NOW, self.k.board_data, variant=self.k.variant,
+                                     insets=SETTINGS.insets, strip=strip)
+                self.assertIsNone(ImageChops.difference(actual, expected).getbbox())
+
+    def test_auto_rotation_reuses_upright_portrait_frame_then_reencodes_on_change(self):
+        self.display.output = Mock(size=PORTRAIT_HD, angle=270)
+        with patch("welcomepi.web_board.render", side_effect=AssertionError("Repeated portrait render")):
+            portrait = self.frame(PORTRAIT_HD)
+        self.assertIsNone(ImageChops.difference(portrait, self.display.output.present.call_args.args[0]).getbbox())
+        self.display.output = Mock(size=(1280, 720), angle=180)
+        self.frame()
+
+    def test_rotation_change_discards_in_flight_png(self):
+        self.k.tick()
+        self.k.web_board.future.result(timeout=10)
+        self.display.output = Mock(size=(720, 1280), angle=90)
+        self.k.tick()
+        self.assertIsNone(self.k.stats.image())
+        self.frame(PORTRAIT_HD)
 
     def offer_photo(self, color, caption="Camera at noon"):
         self.assertTrue(self.k.snapshot_slot.acquire(False))
@@ -642,6 +722,23 @@ class PublicFrames(unittest.TestCase):
         restored, = self.display.output.present.call_args.args
         self.assertIsNone(ImageChops.difference(restored, clean(size)).getbbox())
 
+    def test_scan_colors_stay_off_the_lan_and_full_paint_restores_normal_date(self):
+        self.display.output = Mock(size=FULL_HD)
+        baseline = self.frame()
+        self.k.trusted, self.k.next_snapshot = True, 300
+        request = Event()
+        self.k.handle(("local_card", "FF", 0, "local PN532", request))
+        self.k.tick()
+        self.k.handle(("card_command", "FF", request, None))
+        self.assertEqual(self.display.output.present_strip.call_count, 2)
+        self.assertIsNone(ImageChops.difference(baseline, self.frame()).getbbox())
+        self.display.output.present.assert_called_once()
+        self.k.dirty = True
+        self.k.tick()
+        self.assertEqual(self.display.output.present.call_count, 2)
+        physical, = self.display.output.present.call_args.args
+        self.assertIsNone(ImageChops.difference(baseline, physical).getbbox())
+
     def test_reminder_on_full_hd_output_preserves_cache_and_strip(self):
         self.check_reminder_frame(FULL_HD, 20)
 
@@ -705,18 +802,18 @@ class PublicFrames(unittest.TestCase):
         second = self.frame()
         self.assertIsNotNone(ImageChops.difference(first, second).getbbox())
         self.at = 9
-        self.display.output = Mock(size=(480, 800))
-        portrait = self.frame()
+        self.display.output = Mock(size=(480, 800), angle=90)
+        portrait = self.frame(PORTRAIT_HD)
         physical, = self.display.output.present.call_args.args
         self.assertEqual(physical.size, (480, 800))
-        self.assertEqual(portrait.size, FULL_HD)
+        self.assertEqual(portrait.size, (1080, 1920))
         self.k.set_board_rows("recent", [("New", "10 AM")])
         self.display.output.present.side_effect = OSError("HDMI unplugged")
         with self.assertLogs("welcomepi.app", "WARNING"):
-            self.frame()
+            self.frame(PORTRAIT_HD)
         self.display.output = None
         self.at = 4 * 3600
-        self.frame()
+        self.frame(PORTRAIT_HD)
         self.assertEqual(self.k.screen.page, "sleep")
         self.assertEqual(self.k.web_board.variant, 1)
         reads = [call.args for call in self.k.submit.call_args_list if call.args[0] == "bounties"]

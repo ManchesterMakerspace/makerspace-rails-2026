@@ -75,17 +75,51 @@ class Reads(TestCase):
         shop, tool = ObjectId(), ObjectId()
         self.db.shops.insert_one({"_id": shop, "name": "Studio", "color_id": "24"})
         self.db.tools.insert_one({"_id": tool, "name": "Press", "shop_id": shop, "notes": "private"})
-        for days in (0, 1, 3, 29, 31):
+        for days in (0, 1, 3, 7, 30, 60, 90, 91):
             self.db.tool_checkouts.insert_one({"tool_id": tool, "checked_out_at": self.now - timedelta(days=days)})
         for field in ("revoked_at", "renewed_from_id", "reinstated_from_id"):
             self.db.tool_checkouts.insert_one({"tool_id": tool, "checked_out_at": self.now, field: self.now})
-        for days, count in ((1, 2), (7, 3), (30, 4)):
+        for days, count in ((1, 2), (3, 3), (7, 4), (30, 5), (60, 6), (90, 7)):
             skill, = self.source.skills(days, self.now)
             self.assertEqual((skill.name, skill.shop, skill.color_id, skill.count), ("Press", "Studio", "24", count))
         for collection, record in ((self.db.tools, tool), (self.db.shops, shop)):
             collection.update_one({"_id": record}, {"$set": {"disabled": True}})
             self.assertEqual(self.source.skills(30, self.now), ())
             collection.update_one({"_id": record}, {"$unset": {"disabled": ""}})
+
+    def test_skills_score_each_signoff_at_inclusive_age_boundaries_and_reweight_on_refresh(self):
+        shop = self.db.shops.insert_one({"name": "Wood"}).inserted_id
+        tick = timedelta(milliseconds=1)
+        for minutes, before, after in ((15, 10, 4), (120, 4, 2), (1440, 2, 1)):
+            tool = self.db.tools.insert_one({"name": str(minutes), "shop_id": shop}).inserted_id
+            boundary = self.now - timedelta(minutes=minutes)
+            for stamp in (boundary + tick, boundary, boundary - tick, self.now + timedelta(hours=1)):
+                self.db.tool_checkouts.insert_one({"tool_id": tool, "checked_out_at": stamp})
+            for offset, expected in ((timedelta(), 2 * before + after), (tick, before + 2 * after)):
+                rows = self.source.skills(3, self.now + offset)
+                skill = next(row for row in rows if row.name == str(minutes))
+                self.assertEqual((skill.count, skill.score), (3, expected))
+
+    def test_skills_promote_only_the_last_eligible_checkout_id_in_receipt_order(self):
+        shop = self.db.shops.insert_one({"name": "Studio"}).inserted_id
+        tools = [self.db.tools.insert_one({"name": "Press", "shop_id": shop, "disabled": i == 2}).inserted_id
+                 for i in range(3)]
+
+        def grant(index, **changes):
+            return self.db.tool_checkouts.insert_one({"tool_id": tools[index], "checked_out_at": self.now,
+                                                      "approval_batch_id": "group", **changes}).inserted_id
+
+        first, last = grant(0), grant(1)
+        grant(0)
+        excluded = (grant(2), grant(0, revoked_at=self.now), grant(0, renewed_from_id=ObjectId()),
+                    grant(0, reinstated_from_id=ObjectId()), grant(0, checked_out_at=self.now - timedelta(days=2)))
+        rows = self.source.skills(1, self.now, (first, last, *excluded))
+        self.assertEqual(sorted((s.count, s.score, s.promoted_by) for s in rows), [(1, 21, last), (2, 20, None)])
+        rows = self.source.skills(1, self.now, (last, first))
+        self.assertEqual(sorted((s.count, s.score, s.promoted_by) for s in rows), [(1, 10, None), (2, 11, first)])
+        self.db.tool_checkouts.update_one({"_id": first}, {"$set": {"revoked_at": self.now}})
+        rows = self.source.skills(1, self.now, (first,))
+        self.assertEqual([(s.count, s.score, s.promoted_by) for s in rows], [(1, 10, None)] * 2)
 
     def test_busy_slices_use_canonical_stamps_and_partition_the_dst_boundary(self):
         end = datetime(2026, 11, 2, 5, 30, tzinfo=UTC)
