@@ -1,5 +1,9 @@
 class Admin::AnalyticsController < AdminController
 
+  def active_fobs
+    render json: ActiveFobs.new.snapshot
+  end
+
   # GET /api/admin/analytics
   # Summary counts.
   def index

@@ -1358,8 +1358,24 @@
         ]
       },
       "AdminUpdateMemberDetails": {
+        "description": "Admin or board. Changing expirationTime or using renew requires renewalReason. Send either a date or a term.",
         "type": "object",
         "properties": {
+          "renewalReason": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "complimentary",
+              "class",
+              "nonmember",
+              "correction",
+              "other"
+            ]
+          },
+          "renewalReasonDescription": {
+            "type": "string",
+            "description": "Required nonblank explanation for other. Visible in the staff audit log."
+          },
           "renew": {
             "type": "number",
             "x-nullable": true
@@ -5851,6 +5867,94 @@
     }
   },
   "paths": {
+    "/admin/analytics/active_fobs": {
+      "get": {
+        "summary": "Active fobs by reason and Eastern expiration date for admins and board members",
+        "tags": [
+          "Analytics"
+        ],
+        "operationId": "adminActiveFobs",
+        "responses": {
+          "200": {
+            "description": "Current fob snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "asOf",
+                    "total",
+                    "dates",
+                    "reasons"
+                  ],
+                  "properties": {
+                    "asOf": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "dates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "date",
+                          "activeMember",
+                          "nonMember"
+                        ],
+                        "properties": {
+                          "date": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "activeMember": {
+                            "type": "integer"
+                          },
+                          "nonMember": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "reasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "reason",
+                          "count",
+                          "estimated"
+                        ],
+                        "properties": {
+                          "reason": {
+                            "type": "string",
+                            "description": "Payment reasons are subscription, braintree_prepaid (one-time Braintree) and cash_check (offline payment)."
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "estimated": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Admin or board required"
+          }
+        }
+      }
+    },
     "/admin/analytics": {
       "get": {
         "summary": "Lists analytic counts",
@@ -7581,7 +7685,7 @@
             "description": "revocation skips email deliverability validation without an email change"
           },
           "422": {
-            "description": "invalid email rejected"
+            "description": "missing reason, missing Other description or invalid member update"
           },
           "403": {
             "description": "User unauthorized"
@@ -14723,6 +14827,39 @@
         "operationId": "listMembers",
         "parameters": [
           {
+            "name": "fobReason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "complimentary",
+                "class",
+                "nonmember",
+                "correction",
+                "other",
+                "subscription",
+                "braintree_prepaid",
+                "cash_check",
+                "earned",
+                "legacy_manual",
+                "unrecorded"
+              ]
+            },
+            "description": "Admin and board only. Active fob reason including estimated matches. Both filters apply to the same fob."
+          },
+          {
+            "name": "fobExpiresOn",
+            "in": "query",
+            "format": "date",
+            "required": false,
+            "description": "Admin and board only. Active fobs expiring on this America/New_York date.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "pageNum",
             "in": "query",
             "required": false,
@@ -14773,6 +14910,12 @@
           }
         ],
         "responses": {
+          "422": {
+            "description": "Invalid expiration date or active fob reason"
+          },
+          "403": {
+            "description": "Active fob filters require admin or board"
+          },
           "200": {
             "description": "Members found"
           },
