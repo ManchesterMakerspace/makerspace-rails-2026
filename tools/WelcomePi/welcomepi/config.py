@@ -29,6 +29,32 @@ def rails_base_url(value):
     raise ValueError("RAILS_URI must be an absolute HTTPS base URL without credentials, query, or fragment")
 
 
+def parse_rails_headers(value):
+    """Accept a simple comma-separated list, or JSON strings for values containing commas."""
+    if not value.strip():
+        return ()
+    message = "WELCOMEPI_RAILS_HTTP_HEADERS must be a list of valid Name: value pairs"
+    try:
+        entries = json.loads(value) if value.lstrip().startswith("[") else value.split(",")
+    except json.JSONDecodeError:
+        raise ValueError(message) from None
+    if not isinstance(entries, list):
+        raise ValueError(message)
+    headers = {}
+    reserved = {"authorization", "proxy-authorization", "host", "content-length", "transfer-encoding", "connection"}
+    for entry in entries:
+        if not isinstance(entry, str) or not re.fullmatch(r"[\x20-\x7e]+", entry):
+            raise ValueError(message)
+        key, _, content = entry.partition(":")
+        key, content = key.strip().lower(), content.strip()
+        if not re.fullmatch(r"[a-z0-9!#$%&'*+.^_`|~-]+", key) or not content:
+            raise ValueError(message)
+        if key in reserved or key in headers:
+            raise ValueError("WELCOMEPI_RAILS_HTTP_HEADERS contains a reserved or duplicate header")
+        headers[key] = content
+    return tuple(headers.items())
+
+
 def reservation_names(value):
     return tuple(dict.fromkeys(name.strip().lower() for name in value.split(",") if name.strip()))
 
@@ -134,6 +160,9 @@ class Settings:
     reservation_tools: tuple = ()
     reservation_shops: tuple = ()
     reservation_token: str = field(default="", repr=False)
+    rails_http_headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    iotplotter_feed_id: str = field(default="", repr=False)
+    iotplotter_api_key: str = field(default="", repr=False)
 
     @property
     def reservation_scope(self):
@@ -241,6 +270,9 @@ class Settings:
                    mqtt_insecure_value=env.get("MQTT_INSECURE"), snapshot_insecure_value=env.get("SNAPSHOT_INSECURE"),
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    rails_uri=rails_base_url(env.get("RAILS_URI", "")),
+                   rails_http_headers=parse_rails_headers(env.get("WELCOMEPI_RAILS_HTTP_HEADERS", "")),
+                   iotplotter_feed_id=env.get("IOTPLOTTER_FEED_ID", "").strip(),
+                   iotplotter_api_key=env.get("IOTPLOTTER_API_KEY", "").strip(),
                    reservation_hours=hours, reservation_tools=reservation_names(env.get("RESERVATIONS_TOOLS", "")),
                    reservation_shops=reservation_names(env.get("RESERVATIONS_SHOPS", "")),
                    reservation_token=env.get("WELCOMEPI_RAILS_TOKEN", "").strip(),

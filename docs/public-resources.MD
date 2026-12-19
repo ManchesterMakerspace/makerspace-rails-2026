@@ -70,7 +70,7 @@ document that follows the structure below.
 | `/api/config` | `GET` | Portal browser/PWA/native clients before login | No member session | JSON | None | None | `ClientConfigController#index` | [Runtime configuration](#public-runtime-configuration), [environment variables](environment-vars.MD) |
 | `/api/members/sign_in` | `POST` | Portal browser/PWA/native clients | Password authentication or existing session/remember cookie; CSRF protected; TOTP may be required | JSON | `member.email`, `member.password` for credential login; empty body for restoration | `member.rememberMe` (default false, phones only) | `SessionsController#create` | [Authentication](authentication.md) |
 | `/api/auth/firebase_login` | `POST` | Portal provider-login clients | Verified Firebase credential; CSRF protected; TOTP may be required | JSON | `id_token` | `rememberMe` (default false, phones only) | `FirebaseAuthController#login` | [Authentication](authentication.md) |
-| `/manifest.webmanifest`, `/service-worker.js`, `/offline.html`, `/pwa-icon.png`, `/pwa-icon-192.png`, `/pwa-icon-512.png` | `GET` | Installable member portal | Public static files; manifest references 192×192 and 512×512 PNG icons; offline page contains no member data | Manifest JSON, JS, HTML, PNG | None | None | Static public file server | [NFC/mobile deployment](../../makerspace-react-2026/docs/nfc-mobile.md) |
+| `/manifest.webmanifest`, `/service-worker.js`, `/offline.html`, `/pwa-icon-192.png`, `/pwa-icon-512.png` | `GET` | Installable member portal | Public static files. The manifest references 192×192 and 512×512 PNG icons. The offline page contains no member data. Legacy clients can still fetch `/pwa-icon.png`. | Manifest JSON, JS, HTML, PNG | None | None | Static public file server | [NFC/mobile deployment](../../makerspace-react-2026/docs/nfc-mobile.md) |
 | `/api/shortcodes/:code` | `GET` | MMS Portal QR scanner and public API consumers | No session; destination retains its authorization | JSON | `code` (path) | None | `ShortcodeResolutionsController#show` | [Shortcode resolution](shortcode-resolution.MD) |
 | `/reservations/agenda` | `GET` | Shop displays, kiosks, and direct browser/API consumers | No member session; optionally requires `token` when a reservation token is configured | HTML, JSON | `shop` (query) | `tool`, `token` (query); `.json` extension or JSON `Accept` header | `ReservationAgendasController#index` | [Shop and tool reservations](reservations.MD#public-reservation-agenda) |
 | `/api/rental_spots/:id/public` | `GET` | QR/deep-link visitors and Member Portal pre-login landing pages | No member session or token | JSON | `id` (path; MongoDB ID or spot number) | None | `RentalSpotsController#public_show` | [Public rental spots](rental-spots.MD) |
@@ -80,6 +80,22 @@ document that follows the structure below.
 | `/eventbrite/events` | `GET` | Visitors, displays and integrations | No member session or token | HTML, JSON, XML by suffix or `Accept` | None | `max_days` (default 31), `min_tickets_remaining`, `name`, `notname` | `PublicEventbriteEventsController#index` | [Public Eventbrite feed](volunteer-public-resources.MD#eventbrite-events) |
 
 ## Public runtime configuration
+
+`GET /api/config` can include an integer `background_hue` from 0 through 359,
+including zero for red. The React shell supplies the same number in the
+`background-hue` meta tag before the application loads. Both omit the field
+when [`BGCOLOR`](environment-vars.MD) is unset, achromatic or unsupported.
+No raw environment color or user preference appears in either response.
+Clients can use their normal light or dark background when the field is absent.
+
+The [PWA manifest](../public/manifest.webmanifest) uses a fixed neutral launch
+color and opaque icons. The portal resolves the device's saved
+`makerspace.appearance` preference (System, Light or Dark) before first paint.
+System follows `prefers-color-scheme`. The [offline page](../public/offline.html)
+also reads `makerspace.backgroundHue` from the last successful shell or configuration
+load, falling back to untinted system colors when storage is unavailable.
+The service worker caches only the offline document and the two manifest icons. API responses,
+authenticated pages and mutations remain network-only.
 
 `GET /api/config` includes numeric `volunteer_task_max_credit`, the effective
 ordinary task-creation maximum from the portal setting or existing environment
@@ -131,8 +147,10 @@ Anyone with network access to that port can use them without credentials or para
 | Method and path | Response |
 | --- | --- |
 | `GET /index.html` | HTML signage viewer with a 180-second refresh interval. |
-| `GET /index.image` | Full-brightness 1920 × 1080 public board PNG from RAM. A snapshot shown on the physical public board can replace its QR until the HDMI overlay expires. Personal frames stay on HDMI. The board and workshop occupancy lamps fit inside the configured pixel insets. Returns 503 with `Retry-After: 5` until the first image is ready. |
+| `GET /index.image` | Full-brightness public board PNG from RAM. It is upright at 1080 × 1920 for `WELCOMEPI_ROTATION=left`, `right` or an automatically detected quarter-turn and 1920 × 1080 otherwise. Automatic rotation retains the last detected orientation across disconnection. A snapshot shown on the physical public board can replace its QR until the HDMI overlay expires. Personal frames stay on HDMI. The board and workshop occupancy lamps fit inside the configured pixel insets. Returns 503 with `Retry-After: 5` until the first image is ready. |
 | `GET /stats.html` | HTML daemon statistics, main script modification time, scan times, and MQTT receipts. **MQTT subscriptions** shows the current status and exact failed or unconfirmed filters, including missing acknowledgment entries. A fully successful acknowledgment clears the list. Workshop rows show combined color and opacity, latest receipt in Eastern time, topic and 24-byte payload preview, newest first. Recent Unparsed messages lists the six most recent distinct failures across snapshots, floorplan and Mongo change topics, with their receipt times and exact topics. Snapshot rows show the full original payload and specific error. Other rows show a 24-byte preview. |
+
+The **IOTPlotter** row on `/stats.html` shows `unconfigured` or links to the station's IoTPlotter feed. The link shows **Awaiting first upload** or the latest attempt's Eastern timestamp. An in-progress upload or failure adds status text, including the HTTP code and a bounded, escaped error preview for rejected requests.
 
 All three endpoints send `Cache-Control: no-store`. The image includes the names
 and arrival times normally visible on the public board. See the

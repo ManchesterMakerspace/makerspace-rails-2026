@@ -9,6 +9,7 @@ Authorized users can register pending accounts, inspect account status, search
 transactions and request private file exports including payer information.
 Credential setup requires access to the standalone Docker backend.
 Scheduled channel posts are visible to the selected channel's members.
+Admins and board members can view Active Fobs via `GET /api/admin/analytics/active_fobs` and filter `GET /api/members` by `fobExpiresOn=YYYY-MM-DD` or `fobReason` using the reason code from the snapshot. Both filters intersect the normal member scope and return each holder once. When combined, both must match the same fob. Resource Manager directory access alone does not grant either capability. Existing admin update permissions apply to renewal reasons. Only staff with audit access can read Other explanations.
 
 ## Virtual makerspace tour
 
@@ -239,7 +240,7 @@ Admin/Board or the shop's assigned resource manager.
 Current consumers include:
 
 - Only portal admins can manage WelcomePi stations, change grants, replace tokens and delete stations. Each mutation records the acting admin in the settings audit log.
-- A current station bearer token also permits reading directory revision metadata and changed IDs. Both endpoints require a valid token regardless of the station's reservation grants. Tokenless kiosks use a separate read-only MongoDB grant. A kiosk with a rejected token suspends directory access until authentication succeeds. [Directory API](public-resources.MD#welcomepi-station-directory)
+- A current station bearer token also permits reading directory revision metadata and changed IDs. Both endpoints require a valid token regardless of the station's reservation grants. Tokenless kiosks use a separate read-only MongoDB grant. Each HTTP 4xx on a directory request pauses directory reads and card lookups for ten minutes. The running kiosk retries automatically and a further 4xx renews the hold. [Directory API](public-resources.MD#welcomepi-station-directory)
 - WelcomePi reservation attendance requires an active fob with a unique, unmerged, fully active and unexpired owner. The owner can confirm only their eligible bookings in the station's authorized scope. Local two-card confirmation releases only that member's ongoing checked-in reservations. Door scans and portal sign-in do not authorize station writes.
 - Anyone at the kiosk can use an unassigned `tool` tag or draw Tool Discovery with `wild`. The public card includes tagged Resource Managers (including tagged admins and board members) and shop-wide or tool-specific approvers with active or pending, unexpired membership and a signed contract. Each person appears once, with managers first. Private notes, contact details and checkout records stay off the display.
 - A valid local fob during a displayed collectible requests a copy only for its verified, uniquely linked Slack user. The worker respects `SLACKIDS_INELIGIBLE`. No Ledger enrollment is required. Door check-ins cannot request a DM. The optional tool-specific link opens the existing authenticated checkout flow and grants no approval.

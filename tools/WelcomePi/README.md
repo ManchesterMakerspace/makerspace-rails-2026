@@ -16,7 +16,7 @@ For a **Pi Zero W at 720p**, follow the [step-by-step setup guide](setup-pi0.MD)
    ssh makeradmin@welcomepi.local
    ```
 
-4. On the Pi, run the installer and edit the service environment. Supply the [site credentials](#configuration-and-access) and set `WELCOMEPI_HDMI_PORT` using the table below. Then run `sudo reboot`. The Pi 4/5 installer leaves the HDMI resolution to KMS and preserves any existing per-connector `video=` mode.
+4. On the Pi, run the installer and edit the service environment. Supply the [site credentials](#configuration-and-access) and set `WELCOMEPI_HDMI_PORT` using the table below. Then run `sudo reboot`. Installation restores automatic KMS resolution on the selected socket by removing a simple resolution override. On first install, connect only the intended monitor if you need to protect the other socket's settings. [Check and change HDMI resolution](#check-and-change-hdmi-resolution)
 
    ```sh
    cd ~/WelcomePi
@@ -36,6 +36,41 @@ For a **Pi Zero W at 720p**, follow the [step-by-step setup guide](setup-pi0.MD)
 
 To switch sockets later, change `WELCOMEPI_HDMI_PORT` in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi.service`.
 
+### Check and change HDMI resolution
+
+Run `welcomepi-resolution` over SSH while the kiosk is running. Without a mode option it only inspects the display. Use `sudo` to read the root-only service file and access KMS if needed.
+
+```sh
+sudo welcomepi-resolution
+sudo welcomepi-resolution --hdmi-port 1
+```
+
+A 1080p panel operating at 720p produces this report.
+
+```text
+HDMI0 (HDMI-A-1)
+Native resolution: 1920x1080
+Current resolution: 1280x720
+```
+
+The command reads the monitor's EDID and compares it with the active KMS dimensions before rotation. The current resolution appears only when different. If there is no unique native mode, a usable preferred timing is labelled **EDID preferred**. An incomplete inspection exits with an error. Wake the monitor, check its input and cable, and run `kmsprint`.
+
+The command reads `WELCOMEPI_HDMI_PORT` from `/etc/welcomepi.env`. With `auto` or no setting it selects the first connected HDMI output. A fixed port stays selected even when unplugged. If the file is unreadable the command warns and needs exactly one connected display. Add `--hdmi-port 0` or `--hdmi-port 1` to any command to select a socket for one run without changing the service setting.
+
+| Command | At the next boot |
+| --- | --- |
+| `sudo welcomepi-resolution --use-welcomepi-preferred` | Apply the installer setting. Zero W uses 1280 × 720 at 60 Hz. Pi 4B and Pi 5 use automatic KMS selection. |
+| `sudo welcomepi-resolution --reset-to-native` | Remove the selected resolution override on any board. KMS follows a replacement monitor and chooses a supported mode, which may be below the panel's native resolution. |
+| `sudo welcomepi-resolution --hdmi-port 1 --reset-to-native` | Restore automatic selection on HDMI1 only. |
+
+Choose one mode option at a time. The command edits the selected port's `video=` argument in `/boot/firmware/cmdline.txt` and retains the first `cmdline.txt.welcomepi-backup`. If the target differs from the active mode, it warns that a reboot is required, even on a repeat run. Run `sudo reboot` when ready, then inspect again. The command never reboots or restarts the kiosk.
+
+If automatic selection would discard rotation or other settings, the command leaves the entry intact. For a rotated mount, set `WELCOMEPI_ROTATION=left` or `right` in `/etc/welcomepi.env`, review and remove the corresponding rotation option from the selected entry in the single-line `cmdline.txt`, then retry. Standalone requests that cannot apply their setting exit with an error.
+
+Each `sudo bash setup.sh install` reapplies the board policy. If KMS or EDID is unavailable, installation warns and continues, applying the policy only to a known socket. With no monitor, the Zero W's sole output or a configured fixed port is sufficient. If selection is ambiguous or an entry is protected, the installer leaves its mode alone. Boot file write failures stop setup.
+
+The installer requires `edid-decode` and DejaVu Sans. It also tries to install `fonts-roboto-unhinted`. WelcomePi prefers Roboto when available and can continue with DejaVu Sans if installation fails. On an existing Pi, repeat the workstation transfer and host installation to get the command and packages. Automatic runtime updates alone do not install them.
+
 ### Adjust overscan and text weight
 
 If the monitor cuts off the top and right edges, try these values in `/etc/welcomepi.env`. Restart with `sudo systemctl restart welcomepi.service` and adjust the pixel counts to fit your monitor.
@@ -48,7 +83,7 @@ WELCOMEPI_FONT_STROKE=1
 
 Set `WELCOMEPI_INSET` for a margin on all four sides (default 0). Each of `WELCOMEPI_INSET_TOP`, `WELCOMEPI_INSET_RIGHT`, `WELCOMEPI_INSET_BOTTOM` and `WELCOMEPI_INSET_LEFT` replaces that side's value, including when set to 0. Edges follow the upright picture on a rotated monitor. The kiosk lays out every page inside the remaining space and fills the margins with black.
 
-The occupancy strip fits between the left and right insets, against the top or bottom inset opposite the title bar. The LAN board uses the same pixel margins on its 1920 × 1080 image, even when the monitor is disconnected or displaying a member page.
+The occupancy strip fits between the left and right insets, against the top or bottom inset opposite the title bar. The LAN board uses the same pixel margins in either orientation, even when the monitor is disconnected or displaying a member page.
 
 `WELCOMEPI_FONT_STROKE` thickens text on every screen. Start with 1 pixel for small labels. The supported range is 0 (default) through 3 pixels.
 
@@ -72,9 +107,10 @@ Select **Raspberry Pi OS Lite (32-bit)** for Trixie or **Legacy Lite (32-bit)** 
 
 ```sh
 sudo apt update
-sudo apt install python3-venv python3-kms++ kms++-utils python3-pil python3-pymongo \
+sudo apt install python3-venv python3-kms++ kms++-utils edid-decode python3-pil python3-pymongo \
   python3-dnspython python3-paho-mqtt python3-qrcode python3-serial python3-usb1 \
   libusb-1.0-0 i2c-tools iproute2 ca-certificates fonts-dejavu-core librsvg2-bin tzdata
+sudo apt install fonts-roboto-unhinted || echo 'Roboto unavailable. Using DejaVu Sans.'
 sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin welcomepi
 sudo install -d /opt/welcomepi
 sudo cp -R welcomepi requirements.txt /opt/welcomepi/
@@ -99,11 +135,13 @@ Set values in `/etc/welcomepi.env`. Restart the service after edits.
 | Variable | Use |
 | --- | --- |
 | `RAILS_URI` | HTTPS base URL for all WelcomePi requests to Rails. Defaults to `https://members.manchestermakerspace.org` when unset or blank. An explicit port or deployment path is supported. |
+| `WELCOMEPI_RAILS_HTTP_HEADERS` | Optional extra HTTP headers for every Rails request, including public feeds, tool artwork, directory sync, station checks and attendance. Unset or blank adds none. See [Rails request headers](#rails-request-headers). |
 | `MLAB_URI`, `LEDGER_URI` | Required. Read-only MongoDB URIs including the Rails source and Ledger database names respectively. Use the source database watched by ChangeStream2MQTT, normally `makerauth`. |
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS` | Host required. TLS defaults to `true` with port 8883. Explicit `false` defaults to 1883. |
 | `MQTT_CAFILE` | Optional PEM CA bundle for verifying the broker. Leave unset to use the OS trust store. [MQTT configuration](MQTT.MD#configure-the-pi) |
 | `MQTT_INSECURE` | Set to `1`, `yes`, or `true` to skip broker certificate and hostname verification on MQTT TLS connections. Matching ignores case and surrounding whitespace. All other values and unset mean false. The kiosk and commissioning commands use the same setting. |
 | `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_CLIENT_ID` | Broker credentials if required. The default client ID is `welcomepi-<hostname>`. Give each kiosk a unique ID. |
+| `IOTPLOTTER_FEED_ID`, `IOTPLOTTER_API_KEY` | Optional numeric feed ID and matching secret API key. Give each station a separate feed. Leave either blank to disable [hourly reader counts](#hourly-reader-counts). |
 | `WELCOMEPI_LOCATION_PATTERNS` | JSON array of case-insensitive regexes for door welcomes. For example, `WELCOMEPI_LOCATION_PATTERNS='["^Main Entrance$","^Lobby Reader-"]'` matches the entire first location or any location with the second prefix. Unanchored expressions match anywhere. Unset allows all locations. `[]` disables door welcomes. A fresh check-in from any door still dismisses an information card. |
 | `WELCOMEPI_I2C_BUS`, `WELCOMEPI_I2C_ADDRESSES` | Default `/dev/i2c-1` and `0x24`. For an address translator, list the mapped 7-bit addresses in probe order, separated by commas. |
 | `WELCOMEPI_NFC_PORT` | UART fallback after the I²C probe. Defaults to `/dev/serial0`. The Pi 5 installer sets `/dev/ttyAMA0` for the 40-pin header on first install. |
@@ -131,9 +169,46 @@ Grant MongoDB **find** access on these collections only. Aggregations use the sa
 | Rails, tokenless Pi only | `welcomepi_directory_head`, `welcomepi_directory_changes` |
 | Ledger | `ledger_participants`, `ledger_catalog`, `ledger_awards`, `ledger_evidence`, `ledger_avatars`, `ledger_checkout_suggestions` |
 
-A provisioned station reads directory metadata over HTTPS with its existing bearer token. A rejected token requires correction in the station configuration. [Provisioning and commissioning](MQTT.MD#directory-rollout)
+### Hourly reader counts
 
-For the Eventbrite, rates, Tool Discovery and Skills cards, allow outbound HTTPS from the Pi to the host and port in `RAILS_URI` (default `members.manchestermakerspace.org:443`). The kiosk reads the public event and signup feeds without credentials. [Eventbrite feed](https://members.manchestermakerspace.org/eventbrite/events.json) · [Membership options feed](https://members.manchestermakerspace.org/api/invoice_options/signup)
+Create a separate [IoTPlotter](https://iotplotter.com/) feed for each Pi. Check who can view the feed. Run `sudoedit /etc/welcomepi.env` and enter its numeric `IOTPLOTTER_FEED_ID` and secret `IOTPLOTTER_API_KEY`. Allow outbound HTTPS to `iotplotter.com` and run `sudo systemctl restart welcomepi.service`. The kiosk sends hourly counts and hour-start timestamps only. No card identifiers, member details, tag contents or station names go to the feed.
+
+| Graph | What it counts |
+| --- | --- |
+| `cards_read` | Every distinct tap on the attached PN532, including failed lookups. A held card counts once. Lift and retap to count again. MQTT door arrivals never count. |
+| `cards_member` | Valid member fobs, including repeat taps for personal screens and Tool Discovery claims. |
+| `cards_invalid` | Registered cards without a valid eligible member, including expired, unlinked or ambiguous assignments. |
+| `cards_unregistered` | An absent UID with a completed inspection that found no recognized command, including blank tags. |
+| [Information card commands](#information-cards) | One graph per command, named exactly as listed. A Wildcard tap counts as `wild` even if it opens Rates. A fixed card retap counts again even if the screen stays open. |
+
+An interrupted read or a failed verification can leave a tap in `cards_read` alone. Allow two minutes after the hour for late results. Each point belongs to the hour of the tap. A fully connected quiet hour shows zeros. An hour with incomplete reader coverage appears only if the reader saw taps. Reporting continues while dimmed, asleep or headless.
+
+**Restart recovery.** The installed service supplies `RUNTIME_DIRECTORY=/run/welcomepi`. The kiosk prefers `XDG_RUNTIME_DIR` if it names an existing directory. Otherwise it checks `RUNTIME_DIRECTORY`. The file `welcomepi-iotplotter-<feed-id>.json` holds the current hour and up to 24 completed unsent hours. Without a runtime directory or if writes fail, retries continue in memory. On the default service a restart preserves the cache. A full stop or reboot clears it. An upload interrupted after the server accepted it may be retried.
+
+**Existing installations.** Automatic Python updates leave the host unit in place. Refresh the host [installation](setup-pi0.MD#4-install-on-the-pi) to get the updated service file. Check `systemctl show welcomepi.service -p RuntimeDirectory -p RuntimeDirectoryPreserve` for `welcomepi` and `restart`.
+
+**Commissioning.** On a test feed, tap a test member fob, a blank tag and a Rates card, then generate a door check-in. Expect three reads and one each under `cards_member`, `cards_unregistered` and `rates`. Repeat with the destination unreachable, check that a warm greeting still appears within 500 ms, restart the service and restore connectivity. Confirm that the original hours arrive. Look for IoTPlotter delivery, recovery and cache warnings in the configured syslog. For HTTP 401 or 403 check the feed ID and key together. For 429 allow the automatic backoff to expire.
+
+### Directory retries
+
+A provisioned station reads directory metadata over HTTPS with its existing bearer token. Each directory HTTP 4xx pauses directory reads, member lookups and information cards for ten minutes. The running kiosk retries automatically when awake. A tap after the deadline can start the retry from standby. Another 4xx starts a new ten-minute interval. A 410 schedules a full snapshot.
+
+If MQTT reports a newer revision than the directory returns, the kiosk keeps the cache untrusted. For a lagging revision, network error or server failure, the kiosk retries after 5, 10, 20, 40, 80 and 160 seconds, then every five minutes. Catching up restores the normal five-minute interval. An MQTT reconnect cannot shorten a retry delay. [Directory troubleshooting](setup-pi0.MD#6-check-the-hardware-and-start-the-generic-board) · [Provisioning and commissioning](MQTT.MD#directory-rollout)
+
+### Rails request headers
+
+WelcomePi sends a browser-compatible `User-Agent` identifying the client as `WelcomePi/1.0`. If the portal requires additional headers, set one of these forms in the mode-0600 `/etc/welcomepi.env` file and restart `welcomepi.service`.
+
+```sh
+WELCOMEPI_RAILS_HTTP_HEADERS="X-Site: Manchester, X-Kiosk: welcome-pi2"
+WELCOMEPI_RAILS_HTTP_HEADERS='["X-Site: Manchester","X-Labels: entry,lobby"]'
+```
+
+Each entry splits at the first colon. Use the JSON form for values containing commas. Names are case-insensitive. A custom `User-Agent` overrides the default. Use unique names and nonempty printable ASCII values. The kiosk reserves `Authorization`, `Proxy-Authorization`, `Host`, `Content-Length`, `Transfer-Encoding` and `Connection`. Invalid configuration stops startup. The kiosk redacts header values in logs. Only requests to the configured Rails portal receive these headers.
+
+For the Eventbrite, rates, Tool Discovery and Skills cards, allow outbound HTTPS from the Pi to the host and port in `RAILS_URI` (default `members.manchestermakerspace.org:443`). The public event and signup feeds require no station token. [Eventbrite feed](https://members.manchestermakerspace.org/eventbrite/events.json) · [Membership options feed](https://members.manchestermakerspace.org/api/invoice_options/signup)
+
+If the MQTT client fails to start, the kiosk retries after 5, 10, 20, 40, 80 and 160 seconds, then every five minutes. Once the client starts, Paho handles broker reconnects with its existing 1–30 second delay.
 
 Grant the kiosk subscribe-only access to the door activity, directory and information-card topics in the MQTT guide. Grant the corresponding write access to the trusted door and change-stream publishers. With the original door and directory grants, the kiosk can still refresh each information card on its configured timer. For changes to trigger an earlier read, the broker must deliver the relevant collection topics. ChangeStream2MQTT sends **full member documents**, including sensitive fields. WelcomePi projects identity fields before queuing a directory event and keeps the directory, recent arrivals, agenda, kudos, and private image bytes in RAM. [Topics and broker ACL](MQTT.MD#what-crosses-the-broker)
 
@@ -160,8 +235,12 @@ Open `http://welcomepi.local:8080/index.html` from a signage browser on the kios
 | GET path | What the Pi serves |
 | --- | --- |
 | `/index.html` | A viewer that fits the entire image to the browser window and reloads every three minutes. |
-| `/index.image` | The latest complete 1920 × 1080 PNG of the public board at normal brightness. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
-| `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, and the cached image's size and age. Reload to see current values. |
+| `/index.image` | The latest complete public board PNG at normal brightness, 1920 × 1080 landscape or 1080 × 1920 portrait. The first request can return HTTP 503 with a five-second retry hint while the image is being prepared. |
+| `/stats.html` | Daemon and system uptime, the modification time of the installed `welcomepi/__main__.py` in Eastern time, door scan and activity times, MQTT subscription and receipt information, the cached image's size and age, and the latest IoTPlotter upload. Reload to see current values. |
+
+**IOTPlotter** shows `unconfigured` when [hourly reader counts](#hourly-reader-counts) are disabled. Otherwise, select **Awaiting first upload** or the latest attempt's Eastern timestamp to open this station's feed. The time shows when the upload started, which can be later than the hour being reported. **Uploading** marks an active request. A timestamp alone means success. On failure, the row shows a timeout, a network error or the HTTP status and up to 1 KiB of response text. The next attempt replaces the previous result. Restarting the service resets this status. Anyone who can read the LAN page can see the feed link and error text.
+
+The LAN board stays upright. `WELCOMEPI_ROTATION=left` or `right` selects portrait even without a monitor. `normal` selects landscape. With `auto`, a detected 90° or 270° rotation selects portrait. The Pi remembers the last detected orientation through standby and disconnection and starts in landscape until the first detection. The HDMI pixel resolution does not limit the LAN image.
 
 The Pi caches the normal public PNG and any current public snapshot PNG in RAM. The public board continues paging and refreshing from a headless start, while the monitor is disconnected or asleep, and throughout personal and information-card sessions. The web image contains the public check-ins, volunteer leaders, volunteer opportunities and, on a scoped station, current and upcoming reservations. During a dimmed board display it uses the same layout at normal brightness. If an image update fails, clients can still read the last completed PNG.
 
@@ -207,7 +286,7 @@ Keep one labeled child group per tile inside the main group. Each label begins w
 
 - A fresh check-in with a name from a matching door can display the recorded first name immediately in the largest type that fits. A name-only welcome stays public until the kiosk receives the scanned card’s UID, for example in a fuller record of the same tap. The member can also tap their own active fob on the kiosk reader. An open private details screen keeps priority over a name-only arrival.
 - To load the agenda, WelcomePi looks up the card UID in its directory or queries MongoDB in the background, then uses the card’s `member_id` to load the member. The card must be active and the linked member must be unmerged, fully active and unexpired. Local taps work independently of the location filter. The large welcome appears immediately. Once the kiosk verifies the member, it adds “Member through” and the Manchester-local expiration date below the name. The welcome stays large for at least three seconds from the first displayed frame, and longer while the agenda is loading. Reservations or volunteer opportunities are enough to open the agenda after that interval. If both are empty, the agenda appears when all three reads finish, including today's Eventbrite listings. Held reservations include pending and unpaid time. The day, weekday and checkout expiration use Manchester time.
-- The first tap on the attached reader opens the local agenda, including after a door welcome. Lift the same fob between taps. **Tap Again** counts personal screens. With **1/3**, the second tap opens **Checkouts Requested** and **Checkouts Held**, sorted by shop and name. Requests include open tool and group requests. Held tools include checkouts valid through today. The third tap opens the character sheet or received kudos and tool checkouts. **Suggested next steps** appears with the character sheet for participants and first in the details for other members when The Ledger has a current paragraph. After the initial local agenda finishes displaying, the kiosk also adds the complete paragraph in unused space when it fits. A door greeting or the public LAN board never includes it. When there are no kudos to display, the **Kudos received** section invites the member to send thanks with `/kudos` in Slack. **Everyone nearby can read the full kudos text, including DM-only messages.** The final screen has no box. Another tap clears it.
+- The first tap on the attached reader opens the local agenda, including after a door welcome. Lift the same fob between taps. Whenever another personal screen is available, the **Tap Again** box starts with the current count (for example, **1/2**, **1/3** or **2/3**) and alternates every two seconds with a bright red **Tap for More**. Tap during either message to advance. On a three-screen visit, the second tap opens **Checkouts Requested** and **Checkouts Held**, sorted by shop and name. Requests include open tool and group requests. Held tools include checkouts valid through today. The third tap opens the character sheet or received kudos and tool checkouts. **Suggested next steps** appears with the character sheet for participants and first in the details for other members when The Ledger has a current paragraph. After the initial local agenda finishes displaying, the kiosk also adds the complete paragraph in unused space when it fits. A door greeting or the public LAN board never includes it. When there are no kudos to display, the **Kudos received** section invites the member to send thanks with `/kudos` in Slack. **Everyone nearby can read the full kudos text, including DM-only messages.** The final screen has no box. Another tap clears it.
 - Admins, Resource Managers and assigned approvers see **1/2** and reach their character sheet or kudos on the second tap. Board members follow the three-screen sequence unless assigned to a shop or tool. An admin's local screens have a maroon background. **System statistics** on the agenda lists host uptime, IPv4 addresses on active non-loopback interfaces, and the **Main script last updated** timestamp from `/stats.html`. Address lookup uses `ip` from the `iproute2` package.
 - After the local agenda appears, **Checkout Requests** replaces volunteer opportunities when there are actionable individual-tool requests in the member's assigned shops or tools. Recent arrivals (past three hours) appear first, newest arrival first. The remaining rows show the oldest requests first. The list ends at the edge of the available space. An empty or unavailable queue leaves volunteer opportunities visible.
 - On the Ledger character sheet, the avatar sits flush with the right edge inside the screen insets and is centered vertically. It displays at 512 × 512 pixels when there is room. On smaller screens it scales down so the whole portrait and the character-sheet text fit side by side.
@@ -216,7 +295,8 @@ Keep one labeled child group per tile inside the main group. Each label begins w
 - **Recent check-ins** shows the five most recently seen members across all locations, each with their latest arrival in the past 16 hours. The board shows the actual minute for the first two hours. At two hours it starts rounding to the nearest 15 minutes, at four hours to the nearest half hour, and at six hours to the nearest whole hour (for example, **10 AM**). The kiosk keeps up to ten distinct members in RAM. Multiple cards linked to the same member count as one person. A first-name-only welcome can be matched to a fuller record from the same door within ten seconds. At startup the kiosk reads the window from MongoDB and merges arrivals received during that read. Thereafter it updates the cache from MQTT, ages entries out as time passes, and uses this cache on board refreshes and after reconnecting. A check-in after midnight can appear alongside arrivals from the previous evening.
 - The generic board also shows lifetime approved volunteer credits including signed reversals and lists globally claimable work under **Volunteer Opportunities**. Required rows rotate through pages every eight seconds if necessary. When the check-ins and volunteer lists share a page, a spare row separates the two sections if it fits. The portal QR can grow to twice its fitted width and height by extending beyond the colored title bar. It uses only space that is clear on every page, so you can keep your phone aimed at the same spot while the lists cycle. Check-in delivery, cache rebuilds, and page cycling never generate new door records.
 - To reduce monitor burn-in, the public board alternates light and dark colors and moves the portal QR through four corners. It advances when it reopens or after seven minutes on screen by default. Greetings, agendas and details each get a different layout on the next visit. Their colors and positions stay steady while you read or wait for more rows.
-- A fresh check-in from any door, a distinct local fob tap, or a qualifying `LOCATION_NAME` reading brightens the awake board. It dims again after the configured interval (15 minutes by default). Greetings, personal pages and information cards stay at normal brightness. To repeat a tap, lift the fob and present it again.
+- A fresh check-in from any door, a distinct local fob tap, or a qualifying `LOCATION_NAME` reading brightens the awake board. It dims again after the configured interval (15 minutes by default). Greetings, personal pages and information cards stay at normal brightness. The PN532 checks for a card about every 160 ms on I²C and UART. Lift the fob between taps so the reader can detect its removal. Once authorized, an NDEF read can start immediately.
+- When today’s date is visible on HDMI, a local scan turns the date **blue** while the kiosk checks the card. It turns **red** if the kiosk rejects the card, cannot verify it, or cannot read a recognized NDEF command from an unassigned tag. The next full redraw restores the normal color. Lamp updates leave the color in place. Door check-ins and the LAN board do not show this feedback.
 - With a local reader connected, a qualifying location reading can show **Scan fob below for personalized recommendations** on the awake public board. The first reading can prompt immediately. Each new reminder appears at a random position inside the upright HDMI insets. It stays there through lamp updates and clears on the next full redraw or reader disconnect. LAN viewers see the ordinary board.
 - The kiosk subscribes before loading both directory collections at one verified snapshot time. It buffers arriving revisions during the load. Every five minutes while awake it checks the head. An unchanged head costs one metadata read. A gap or reconnect fetches the changed IDs and applies updates and deletions through a fixed target. Cold startup, a generation change or expired history requires a full snapshot.
 - During dim or sleep, scheduled reads of directory, board, station, reservations, Rails and Ledger pause. Queued periodic work is cancelled. MQTT changes, the fob reader and LAN pages continue from RAM. The same inactivity timers apply headless. Unplugging HDMI by itself leaves the read schedule active. Wake refreshes each overdue source once. Until continuity is verified, a presented fob needs a live UID and owner check before opening a personal page or accepting an unassigned information card.
@@ -231,7 +311,7 @@ Each awake kiosk fetches the following JSON from `RAILS_URI` and keeps successfu
 | Volunteer leaders | `/volunteer/leaderboard.json?view=welcomepi` | 1 hour | Volunteer credits |
 | Today’s Eventbrite agenda | `/api/welcomepi/eventbrite/agenda` | 6 hours | Eventbrite events or Manchester midnight |
 
-The board and Tasks card share one request. Member visits reuse the same Eventbrite agenda, including events that finished earlier today. ChangeStream2MQTT updates invalidate RAM immediately. A dimmed or sleeping Pi refreshes the discarded entry once on wake. The separate upcoming-events card continues to read the public Eventbrite and Google calendar feed.
+The board and Tasks card share one request. Member visits reuse the same Eventbrite agenda, including events that finished earlier today. ChangeStream2MQTT updates invalidate cached rows immediately. The kiosk combines changes to the same feed into one pending refresh, spacing change-driven reads at least 15 seconds apart. A dimmed or sleeping Pi refreshes overdue entries once on wake. A failed read keeps its retry deadline even if more notices arrive. The separate upcoming-events card continues to read the public Eventbrite and Google calendar feed.
 
 Set `WELCOMEPI_RAILS_TOKEN` to this station’s bearer token. A station with zero reservation grants can read all three feeds. Without a token, the Pi tries both volunteer feeds anonymously and reads the Eventbrite agenda directly from MongoDB. A failed Rails request or invalid response triggers the corresponding MongoDB read. The kiosk caches a successful fallback for the usual lifetime and tries Rails first on refresh. If both reads fail, it shows **Temporarily unavailable** and retries with backoff.
 
@@ -240,6 +320,8 @@ Every fallback logs the feed and HTTP status or failure reason to stderr (the se
 ## Reservation attendance and station permissions
 
 Set `RESERVATIONS_TIMEFRAME` to the lookahead in hours (default 8). `RESERVATIONS_STRIPE_REFRESH_MINUTES` controls the fallback refresh in positive whole minutes (default 30). A registered station reads its grants and stripe together at startup and on each fallback refresh, about 48 scheduled requests per day. Reservation, catalog, member and station MQTT notices trigger earlier refreshes. A personal agenda loads once and refreshes affected sections on change. Warnings, expiration and paging use the local clock.
+
+The kiosk combines bursts of changes to the reservation stripe and each affected agenda section over 15 seconds. A station grant change disables attendance immediately until the new grants are verified. After a station request fails, MQTT notifications cannot trigger a retry for at least 60 seconds.
 
 For display-only signage set `RESERVATIONS_TOOLS="Table Saw,Lathe"`, `RESERVATIONS_SHOPS="Metal Shop"`, or both. Name matching is case-insensitive and additive. During an HTTPS outage a registered Pi uses its last successful scope, stored per credential in its systemd state directory, or the local lists if no scope was ever received. An empty grant remains empty. Scans resume after successful authentication. A rejected credential clears the scoped display.
 
@@ -261,9 +343,11 @@ Look for **You have Checked In** with the scheduled end time or **You have Check
 
 ### Information cards
 
-Any readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member card directory can open a list. Write a URI or Text record, then hold the tag steady on the local PN532. The reader checks URI records in card order and uses Text records only if the tag contains no URI records. The first value ending in a command below wins, regardless of letter case. For example, a Text record containing `Rates` or a URI ending in `/RATES` opens Membership Options. The kiosk treats the URI as text for this comparison.
+Use a readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member card directory. Write a URI or Text record, then hold the tag steady on the local PN532. The first URI ending in a command below wins. If no URI matches, the reader uses the first NFC Forum Text record whose entire value matches a command. Both checks ignore letter case and preserve record order within each type. For example, the URI `https://example.org/RATES` and the Text value `Rates` both open Membership Options. The Text values `kiosk/rates` and `rates ` fail because of the prefix and trailing space. WelcomePi never follows the URI.
 
-| Suffix | Information on screen |
+For **MIFARE Classic 1K or 4K**, use an NDEF writer that supports Classic. The kiosk reads the [MIFARE Application Directory](https://www.nxp.com/docs/en/application-note/AN10787.pdf) and follows its [public NFC sector mapping](https://www.nxp.com/docs/en/application-note/AN1305.pdf) on both UART and I²C. It never writes to the card. Private sectors and commands stored as arbitrary block data are unsupported.
+
+| Command | Information on screen |
 | --- | --- |
 | `tool` | [Tool Discovery](#tool-discovery) shows one tool, its floor and a collectible card. |
 | `wild` | Each distinct tap picks one of the ten information screens at random. This can pick the same screen twice. |
@@ -272,7 +356,7 @@ Any readable ISO 14443-A (Type A) NDEF tag with a UID absent from the member car
 | `checkins` | Recorded door check-ins in the past 24 hours, newest first, including repeat visits. Each row shows the first name, last initial when known, and Manchester-local date and time. |
 | `rates` | The signup page’s **Membership Options**, with active promotions first, then regular plans. Includes prices, descriptions, household coverage and promotion end dates when available. |
 | `reservations` | Ongoing bookings across shops and starts within `RESERVATIONS_TIMEFRAME` hours (default 8). Shows title, short member name, shop/tools, time range and status. Current bookings are marked **In progress**. |
-| `skills` | **What Makers Are Learning**. Shop-colored tool names, sized by sign-off count. Lift and retap to expand from 24 hours to seven days and then 30 days. |
+| `skills` | **What Makers Are Learning**. The word cloud starts with 24 hours and expands automatically to seven or 30 days when few tools have new sign-offs. Lift and retap to look back up to 90 days. |
 | `busytimes` | **Busy Times**. A weekday-by-hour heatmap of recorded check-ins that fills from one to seven days. |
 | `workshopactivity` | **Workshop Activity**. Two hours of sensor readings by workshop. |
 | `impact` | **This Week at the Makerspace** shows community totals for the past seven days. The spotlight at the top cycles through the positive totals and their explanations once a minute. |
@@ -281,7 +365,17 @@ The Tasks card uses the shared hourly bounty data. For other lists the kiosk rea
 
 The nine list and activity screens return to the public board after 15 minutes. Holding or retapping a fixed list card preserves its original deadline. A different local card ends the session immediately. A second information card opens its own screen, an eligible member fob opens its welcome, and a blank or unmatched card returns to the board. A fresh check-in on either MQTT feed also ends the session immediately, including one from a door excluded from welcomes. The kiosk then applies its usual greeting rules. Replayed or retained check-ins leave the screen in place.
 
-If a card opens no list, check its UID is unassigned, read the NDEF records with a tag reader, and look for trailing characters or a URI record taking precedence over the text. An expired or disabled member fob still belongs to the member-card flow. For a list that fails to load, check HTTPS connectivity for events, rates and tasks, the station credential for a locked volunteer feed, Rails database access for MongoDB fallback, check-ins, reservations, Busy Times and Skills, and both database connections for impact. The next refresh retries the read.
+For a wildcard card, choose **Text** in the writer and enter just `wild`. A standard well-known `T` record with language `en` has seven payload bytes (`02 65 6e 77 69 6c 64`). WelcomePi also accepts an empty language code or just the four ASCII bytes `77 69 6c 64` in a well-known `T` record. A MIME `text/plain` record does not run a command.
+
+To diagnose a tap, run `sudo journalctl -b -u welcomepi.service -f` on the Pi and hold the tag steady.
+
+1. Look for **No matching member card, reading NDEF**. A skipped read, card removal, activation failure, missing or unreadable data, empty message or decoding error also produces a diagnostic.
+2. Check the record types and ID and payload byte counts. The reader lists up to 16 records and checks the entire message. For the first Text record it shows the language and encoding or identifies raw ASCII. It previews up to 80 UTF-8 bytes of that Text value and of the first URI if that URI fails to match. Control characters are escaped. These diagnostics go to stderr only. Check for private content before sharing journal excerpts.
+3. Look for `NDEF TEXT matched command 'wild'` and the randomly chosen screen after verification. A matching URI takes priority. If no command matches, check for extra characters in the Text preview. If there is no NDEF data, verify the tag format with a tag reader.
+
+On Classic, look for `Reading MIFARE Classic` followed by the starting sector or a failure reason. Older kiosk releases can report `Found no NDEF data on Type2Tag` for a correctly written Classic card. Check the installed release before rewriting the tag. If the directory is unavailable, its CRC fails, or it lists no NFC application, check that the writer created a standard, publicly readable Classic NDEF message. If a read was interrupted, lift the card clear and hold it steady for the next tap.
+
+An expired or disabled member fob still belongs to the member-card flow. For a list that fails to load, check HTTPS connectivity for events, rates and tasks, the station credential for a locked volunteer feed, Rails database access for MongoDB fallback, check-ins, reservations, Busy Times and Skills, and both database connections for impact. The next refresh retries the read.
 
 #### Tool Discovery
 
@@ -309,17 +403,23 @@ Target 10 fps, require at least 8 fps per animation measurement and at most 500 
 
 #### Activity cards
 
-**Skills** counts new tool sign-offs for visible tools and workshops. The kiosk reads the selected period when opened or refreshed. It excludes revoked sign-offs, renewals and reinstatements. Lift and retap the same card for seven days and again for 30 days. Further taps keep the 30-day view until the session ends. Larger type means more checkouts. Each tool uses its shop color from `GET /api/public/shop_colors`, with the last successful palette or built-in colors available offline.
+**Skills** counts new sign-offs for visible tools and workshops. The first tap checks the past 24 hours. If fewer than four different tools have new sign-offs, the kiosk checks seven days, then 30 days if the count is still below four. The automatic search stops at 30 days even if the cloud is empty. Multiple sign-offs for the same tool affect its font size but count as one tool. The kiosk excludes revoked sign-offs, renewals and reinstatements.
 
-The cloud stays on one screen. Tools from the same workshop appear together in the shop’s color. When space permits, the most frequently checked-out tool has letters three times as tall as the least frequent one. The logarithmic scale gives tools with intermediate counts distinct sizes, and ties receive the same font size. The layout spreads names across the available width and height, keeping more space between workshops than within each group. A color key identifies the workshops.
+The heading shows the selected period. Lift and retap the same Skills card to move to the next longer period among 3, 30, 60 and 90 days. A seven-day cloud advances to 30 days and a 30-day cloud advances to 60 days. Refreshes keep the selected period. Further taps at 90 days leave the cloud in place. Each tool uses its shop color from `GET /api/public/shop_colors`, with the last successful palette or built-in colors available offline.
 
-Long names wrap at spaces. When space is tight, the screen compresses the font-size range, then shortens names by dropping the whole words “station,” “electric,” “metal,” “wood,” and “machine.” Higher-count tools take priority. Ties favor workshops with fewer displayed tools. A footer counts additional tools that had checkouts.
+On each read the kiosk scores each tool by adding up its sign-offs. A sign-off contributes **10 points** through 15 minutes, **4** after 15 minutes through two hours, **2** after two hours through 24 hours, and **1** after 24 hours. These points only affect the word cloud.
+
+While Skills is open, a [live checkout notice](MQTT.MD#what-crosses-the-broker) triggers an immediate database refresh. The last eligible approval received gets a score one point above the highest other tool, including when several tools are approved together. It keeps first place across retaps and refreshes until another eligible approval arrives, that checkout is revoked or deleted, or the visit ends. Revocation recalculates the cloud. A tool with other sign-offs can remain visible.
+
+The cloud stays on one screen. Tools from the same workshop appear together in the shop’s color. Font size follows a logarithmic scale. When space permits, the highest-scoring tool has letters three times as tall as the lowest-scoring one. The layout reserves the top 10% of the maximum font size for a live approval when it fits, so even a one-point lead is visible. Ties receive the same size. The layout leaves more space between workshops than within each group. A color key identifies the workshops.
+
+Long names wrap at spaces. When space is tight, the screen compresses the font-size range, then shortens names by dropping the whole words “station,” “electric,” “metal,” “wood,” and “machine.” Higher scores take priority. Ties favor workshops with fewer displayed tools. A footer counts additional tools that had checkouts.
 
 **Busy Times** counts each recorded door check-in, including repeat visits. The columns show Manchester local hours, and the rows run Sunday through Saturday. The display reads the newest 24 hours first, then adds one day at a time through 168 hours. Pale green means zero recorded check-ins. Slashed cells indicate hours outside the loaded data. A read error keeps completed cells visible until the next retry.
 
 **Workshop Activity** shows the peak sensor signal reported for each workshop in twelve ten-minute intervals ending with the current interval. It refreshes once a minute. A slashed interval means no valid live message was received. A pale interval records an explicit zero. History starts at kiosk startup and uses live MQTT receipts, independent of the current lamp colors and their fade timer.
 
-On a commissioning Pi Zero W at 720p, test both orientations and the configured insets. Watch Busy Times fill, interrupt a history read, and retap Skills rapidly during slow reads. With a dense 30-day cloud open, sample the daemon with `top -p "$(systemctl show -p MainPID --value welcomepi.service)"` over the 15-minute visit. Check CPU and resident memory against the board, and verify a warm fob submits its greeting within 500 ms during a chart read and a LAN image encode.
+On a commissioning Pi Zero W at 720p, test both orientations and the configured insets. Watch Busy Times fill, interrupt a history read, and retap Skills rapidly during slow reads. With a dense 90-day cloud open, sample the daemon with `top -p "$(systemctl show -p MainPID --value welcomepi.service)"` over the 15-minute visit. Check CPU and resident memory against the board, and verify a warm fob submits its greeting within 500 ms during a chart read and a LAN image encode.
 
 #### Weekly impact
 
@@ -360,17 +460,17 @@ On each target model, verify the following using test accounts and fobs.
 1. Boot with HDMI connected, then unplug and reconnect it. Check native resolution and landscape, left, and right orientation. Scan the QR at room distance, first while signed out and again with an existing portal session. Both should reach Home, with sign-in when required.
    On Pi 4B and Pi 5, connect both monitors. Test `0` and `1` in turn, restarting the service each time. Check that only the selected monitor shows the kiosk. Unplug it, trigger a welcome, and reconnect it. Check stderr and the configured log for the cable warning and recovery on the same port. Verify that a welcome never appears on the other monitor. Repeat standby and wake on each socket.
 2. Compare the PN532 UID against a known door scan through the resulting first-name welcome. Hold the card steady, remove and retap, then dismiss. Repeat starting at the door. Test a second member just before and after the 30-second handoff. Check that a local tap leaves door history unchanged.
-   With location patterns configured, try an included and an excluded door. Both should update the member's single **Recent check-ins** entry. Only the included door should open the welcome. Check the log for the excluded location. At the included door, send a name-only check-in and then a fuller record of the same tap containing the UID of an active test fob. Confirm the large first name appears before the UID arrives and the verified expiration date appears underneath it. Confirm the agenda opens only after it is ready and the greeting has been visible for at least three seconds. Repeat with two test members who share a first name and confirm each fob opens its owner’s agenda. With private details open, confirm a name-only arrival leaves that view in place.
+   With location patterns configured, try an included and an excluded door. Both should update the member's single **Recent check-ins** entry. Only the included door should open the welcome. Check the log for the excluded location. At the included door, send a name-only check-in and then a fuller record of the same tap containing the UID of an active test fob. Confirm the large first name appears before the UID arrives and the verified expiration date appears underneath it. Confirm the agenda opens only after it is ready and the greeting has been visible for at least three seconds. On a three-screen local visit, watch **1/3** switch to a bright red **Tap for More** after two seconds and back after two more. Retap during the prompt. Check that **2/3** appears first and alternates the same way. Repeat with a **1/2** visit. Check that the box disappears on the last screen of each visit. Repeat with two test members who share a first name and confirm each fob opens its owner’s agenda. With private details open, confirm a name-only arrival leaves that view in place.
 3. Verify the first frame with a warm directory and slow agenda reads. Check that a long first name fits the welcome screen in both landscape and portrait, then shrinks into the header as the agenda loads. Repeat with a member who has no reservations. The **Welcome frame submitted** log duration measures scan recognition to frame submission. Target 500 ms or less on the awake screen. Measure the monitor's physical wake delay separately.
 4. Check a participant's current private avatar, rank-icon fallback, DM-only delivered kudos, and a checkout expiring today. Exercise I²C, UART and reader-absent boots. Verify a door welcome in MQTT-only mode. Interrupt MongoDB and MQTT individually, check the reported errors, and restore each service. Verify that revoked cards and expired memberships stop opening personal pages.
 5. Leave both inputs idle. Inspect the generic board after two minutes. After four hours in `standby` mode the monitor may show **No Signal**. In `black` mode, confirm the entire picture is black and `kmsprint` still shows an active mode on the selected connector. Tap an eligible local fob once and confirm the greeting appears. Repeat from idle with a fresh check-in at a welcome-enabled door. In standby mode, a failed wake retries every two seconds while the monitor reports itself disconnected.
 6. On a commissioning kiosk, set `WELCOMEPI_LAYOUT_INTERVAL_MINUTES=1` and `WELCOMEPI_DIM_AFTER_MINUTES=1` in `/etc/welcomepi.env` and restart `welcomepi.service`. On the awake public board watch the QR visit each corner, compare the light and dark layouts, and scan the QR with a phone at room distance on both the bright and dim board. Where there is room, check that the QR extends past the colored title bar and that nearby labels remain fully visible. On a multipage board, keep the phone aimed at the QR through a page change and confirm it stays in place. Use eligible test taps to revisit the greeting, agenda and private details in both orientations. Check that the layout changes across visits, stays at normal brightness while reading, and preserves the required rows across the eight-second page cycle.
 7. Let the board dim again between trials. Try a fresh check-in from a history-only door, then a new local presentation of an unrecognized fob. Each should brighten the same page. Repeat with an eligible fob and confirm that the greeting appears at normal brightness. A held fob and replayed arrivals should allow the board to dim. Restore the installation's chosen values and restart the service after the check.
 
-8. On each commissioned reader transport (I²C and UART), use unassigned NDEF test tags. Try all ten information suffixes and `wild`, including a mixed-case URI and a text-only tag. With both record types on one tag, verify a recognized URI wins and an unrecognized URI suppresses a recognized Text record. Repeat with a blank tag and an assigned test fob. Confirm a long list pages and compare events and rates with the public portal. With at least two positive impact totals, watch the top statistic change after 60 seconds on the installed display.
+8. On each commissioned reader transport (I²C and UART), use unassigned NDEF test tags. Try all ten information commands and `wild`, including a mixed-case URI and a text-only tag. With both record types on one tag, verify a recognized URI wins and an unrecognized URI allows an exact Text match. Check that a prefixed Text value fails. Compare the journal’s matched command and launched screen with HDMI, including for `wild`. Repeat with a blank tag and an assigned test fob. Confirm a long list pages and compare events and rates with the public portal. With at least two positive impact totals, watch the top statistic change after 60 seconds on the installed display.
 9. From a list screen try a different command tag, an eligible fob, a blank tag, and fresh check-ins from included and excluded doors. In standby or black-screen mode, tap a command tag and verify the list opens. In a quiet 15-minute session, remove and retap that same tag partway through. Check the board returns at the original deadline.
 10. On a commissioning kiosk with the information-card MQTT grants, open the tasks card. Edit a visible test task's description and verify the kiosk reloads it within 30 seconds of the change reaching the broker. To check the ordinary information-card timer, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS=20` and restart the service. With the broker disconnected, open the Reservations card and verify that an edit to a visible test booking appears on its next refresh. Restore the connection and the usual interval afterward.
 
 11. On a commissioning Pi Zero, start without HDMI and open the LAN viewer. Reconnect the monitor and reload the viewer during a local greeting, a card session, and after dimming. Confirm the web image always shows the full-brightness public board. During a board page change, repeat the warm-cache fob test in step 3 and check the 500 ms greeting target while the Pi encodes the full-HD image. After a real door scan, compare the two scan times and the MQTT receipt times on `/stats.html`.
 
-The [wiki release patch](wiki-release.patch) updates **Check-In Activity**, **Reserve a Shop or Tool** and **Troubleshooting** and adds **WelcomePi updates** for kiosk operators. Release these pages once the entrance display runs all ten information screens and the wildcard, the board updates and the LAN viewer, the matching setup script and updater are deployed, and the cached Rails feeds are running on the pilot kiosk. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.
+The [wiki release patch](wiki-release.patch) updates **Check-In Activity**, **Troubleshooting** and **WelcomePi updates**. Release these pages once the entrance display runs all ten information screens with the updated Skills ranges and live scoring, the wildcard, the NDEF diagnostics, the **Tap for More** prompt, the board updates and the LAN viewer, the matching setup script and updater are deployed, and the cached Rails feeds are running on the pilot kiosk. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.

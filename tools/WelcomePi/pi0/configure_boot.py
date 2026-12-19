@@ -8,6 +8,14 @@ import subprocess
 import tempfile
 
 
+def detect_board():
+    model = Path("/proc/device-tree/model")
+    if not model.is_file():
+        raise ValueError("Run on a Raspberry Pi Zero W, Pi 4 Model B or Pi 5.")
+    return board_profile(model.read_text(), platform.freedesktop_os_release().get("VERSION_CODENAME"),
+                         subprocess.check_output(["/usr/bin/dpkg", "--print-architecture"], text=True).strip())
+
+
 def board_profile(model, codename, architecture):
     if codename not in ("bookworm", "trixie"):
         raise ValueError("Setup requires Raspberry Pi OS Lite (Bookworm or Trixie).")
@@ -66,19 +74,56 @@ def firmware_config(original, board="pi0w"):
     return text
 
 
-def kernel_cmdline(original, board="pi0w"):
+class ModeConflict(ValueError):
+    """Changing a resolution would discard other options on the same connector."""
+
+
+def cmdline_tokens(original):
     lines = original.strip().splitlines()
     if len(lines) != 1:
         raise ValueError("Expected one kernel command line in cmdline.txt")
-    # Preserve root=, non-serial consoles, other outputs and quoted kernel arguments.
-    tokens = re.findall(r"""(?:[^\s"']+|"[^"]*"|'[^']*')+""", lines[0])
+    tokens = lines[0]
+    # Match every character, including whitespace, so a failed parse cannot lose a boot argument.
+    parts = re.findall(r"""(?:[^\s"']+|"[^"]*"|'[^']*')+|\s+""", tokens)
+    if "".join(parts) != tokens:
+        raise ValueError("Unbalanced quotes in cmdline.txt")
+    return [t for t in parts if not t.isspace()]
+
+
+def video_args(args, connector, mode):
+    """Replace a simple per-output mode, or remove it for automatic KMS selection."""
+    prefix = f"video={connector}:"
+    selected = [arg for arg in args if arg.startswith(prefix)]
+    other = [arg for arg in args if not arg.startswith(prefix)]
+    suffix = ""
+    for arg in selected:
+        value = arg[len(prefix):]
+        match = re.fullmatch(r"\d+x\d+M?R?(?:@\d+)?([eD]?(?:,.*)?)", value)
+        if not match or (match[1] and (not mode or len(selected) > 1)):
+            raise ModeConflict(f"{connector} has additional or unsupported video settings. "
+                               "Move rotation to WELCOMEPI_ROTATION in /etc/welcomepi.env and "
+                               "review the selected video= entry in cmdline.txt before retrying.")
+        suffix = match[1]
+    if mode:
+        replacement = prefix + mode + suffix
+        if selected == [replacement]:
+            return args
+        other.append(replacement)
+    return other
+
+
+def kernel_cmdline(original, board="pi0w", *, connector=None, mode=None, install=True):
+    tokens = cmdline_tokens(original)
+    args = video_args(tokens, connector, mode) if connector else tokens
+    if not install:
+        if not args:
+            raise ValueError("Refusing to empty cmdline.txt")
+        ending = original[len(original.rstrip("\r\n")):]
+        return original if args == tokens else " ".join(args) + ending
     # Pi 5 has a separate debug UART; leave its console in place.
     serial = ("console=ttyAMA0",) if board == "pi5" else ("console=serial0", "console=ttyAMA0", "console=ttyS0")
-    args = [t for t in tokens if t.split(",", 1)[0] not in serial
+    args = [t for t in args if t.split(",", 1)[0] not in serial
             and not t.startswith("consoleblank=")]
-    if board == "pi0w":
-        args = [t for t in args if not t.startswith("video=HDMI-A-1:")]
-        args.append("video=HDMI-A-1:1280x720@60")
     return " ".join([*args, "consoleblank=0"]) + "\n"
 
 
@@ -95,12 +140,18 @@ def write_atomic(path, content):
         temp.unlink(missing_ok=True)
 
 
-def configure(directory, board="pi0w"):
+def configure(directory, board="pi0w", *, connector=None, mode=None, install=True):
     files = []
-    for name, transform in (("config.txt", firmware_config), ("cmdline.txt", kernel_cmdline)):
-        path = directory / name
+    if install:
+        path = directory / "config.txt"
         original = path.read_bytes()
-        files.append((path, original, transform(original.decode(), board).encode()))
+        files.append((path, original, firmware_config(original.decode(), board).encode()))
+    path = directory / "cmdline.txt"
+    original = path.read_bytes()
+    updated = kernel_cmdline(original.decode(), board, connector=connector, mode=mode, install=install).encode()
+    changed = original != updated
+    if changed or install:
+        files.append((path, original, updated))
     # Validate both files before touching either. Keep first-install backups
     # on the FAT partition so they are also accessible from the workstation.
     for path, original, _ in files:
@@ -110,23 +161,22 @@ def configure(directory, board="pi0w"):
     for path, original, updated in files:
         if original != updated:
             write_atomic(path, updated)
-    display = "HDMI-A-1 at 1280x720@60" if board == "pi0w" else "per-port KMS display modes"
-    print(f"Configured {display} and GPIO UART. Boot backups are beside the originals.")
+    if install:
+        print("Configured KMS, console blanking and GPIO UART. Boot backups are beside the originals.")
+    return changed
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-platform", action="store_true")
     args = parser.parse_args()
-    model_file = Path("/proc/device-tree/model")
-    if not model_file.is_file():
-        parser.exit(1, "Run setup on a Raspberry Pi Zero W, Pi 4 Model B or Pi 5.\n")
     try:
-        board = board_profile(model_file.read_text(), platform.freedesktop_os_release().get("VERSION_CODENAME"),
-                              subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip())
-    except ValueError as error:
+        board = detect_board()
+        if args.check_platform:
+            print(board)
+        else:
+            # setup.sh has already acquired the host maintenance lock.
+            import resolution
+            resolution.run(board, action="preferred", install=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
-    if args.check_platform:
-        print(board)
-    else:
-        configure(Path("/boot/firmware"), board)

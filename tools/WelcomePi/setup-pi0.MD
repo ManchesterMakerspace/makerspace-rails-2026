@@ -58,7 +58,7 @@ cd ~/WelcomePi
 sudo bash setup.sh install
 ```
 
-The installer installs the full KMS bindings and `kmsprint`, Pillow, PyMongo and DNS support, Paho MQTT, QR generation, I²C tools, serial and USB libraries, fonts, CA certificates, time-zone data and Python venv support. It creates the service account, installs the unit with I²C and UART access, and creates a mode-0600 `/etc/welcomepi.env` on first install. MongoDB, ChangeStream2MQTT and the broker run on their existing hosts.
+The installer installs the full KMS bindings, `kmsprint` and `edid-decode`, Pillow, PyMongo and DNS support, Paho MQTT, QR generation, I²C tools, serial and USB libraries, DejaVu Sans, CA certificates, time-zone data and Python venv support. It creates the service account, installs the unit with I²C and UART access, and creates a mode-0600 `/etc/welcomepi.env` on first install. MongoDB, ChangeStream2MQTT and the broker run on their existing hosts. It tries to install Roboto separately. If this fails a warning appears and DejaVu Sans remains available.
 
 **For an I²C reader**, run `sudo raspi-config nonint do_i2c 0` before the reboot in step 5. After reboot the default header bus appears as `/dev/i2c-1`. WelcomePi gets the chip's firmware identity at Linux address `0x24`. Some breakout manuals print the equivalent wire bytes `0x48` (write) and `0x49` (read). Linux configuration takes the 7-bit address. A UART-only or door-only installation can leave I²C disabled. [Raspberry Pi interface settings](https://www.raspberrypi.com/documentation/computers/configuration.html#i2c) · [NXP PN532 manual](https://www.nxp.com/docs/en/user-guide/141520.pdf)
 
@@ -77,7 +77,9 @@ The venv inherits the Pi distribution's **python3-pil** (Pillow) and **python3-k
 /opt/welcomepi/.venv/bin/python -c 'import sys, PIL, pykms, nfc; print(sys.prefix, PIL.__version__)'
 ```
 
-For the next boot, the installer enables the GPIO UART and full KMS, gives HDMI mode selection to the kernel, removes the GPIO serial login console and sets `video=HDMI-A-1:1280x720@60 consoleblank=0`. It keeps the first copies of `config.txt` and `cmdline.txt` beside the originals in `/boot/firmware`, with suffix `.welcomepi-backup`. On a stock Zero W, `enable_uart=1` stabilizes the mini UART clock and Bluetooth keeps its existing assignment. [KMS display mode](https://www.raspberrypi.com/documentation/computers/configuration.html#set-the-kms-display-mode) · [Primary UART configuration](https://www.raspberrypi.com/documentation/computers/configuration.html#configure-uarts)
+For the next boot, the installer enables the GPIO UART and full KMS, gives HDMI mode selection to the kernel, removes the GPIO serial login console and normally sets `video=HDMI-A-1:1280x720@60 consoleblank=0`. It keeps the first copies of `config.txt` and `cmdline.txt` beside the originals in `/boot/firmware`, with suffix `.welcomepi-backup`. On a stock Zero W, `enable_uart=1` stabilizes the mini UART clock and Bluetooth keeps its existing assignment. [KMS display mode](https://www.raspberrypi.com/documentation/computers/configuration.html#set-the-kms-display-mode) · [Primary UART configuration](https://www.raspberrypi.com/documentation/computers/configuration.html#configure-uarts)
+
+Run `sudo welcomepi-resolution` to see the panel's native resolution and the active resolution if different. To try the monitor's own mode, run `sudo welcomepi-resolution --reset-to-native`. To restore 720p60, run `sudo welcomepi-resolution --use-welcomepi-preferred`. Reboot when prompted and verify the new mode. Reinstalling reapplies 720p60 even on a headless Zero W. A combined setting such as a resolution with rotation may require review. [HDMI selection, backups and warnings](README.md#check-and-change-hdmi-resolution)
 
 ## 5. Configure the site connections and reboot
 
@@ -90,13 +92,15 @@ Replace the sample hostnames and every `REPLACE` value with site-provisioned set
 | Setting | What to supply |
 | --- | --- |
 | `RAILS_URI` | HTTPS base URL for the public events and rates feeds, station grants, reservation displays, and check-in/out. Unset or blank uses `https://members.manchestermakerspace.org`. To use another portal, set e.g. `RAILS_URI=https://portal.example.org:8443` in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi.service`. The Pi must trust the portal’s TLS certificate. |
+| `WELCOMEPI_RAILS_HTTP_HEADERS` | Optional comma-separated list such as `"X-Site: Manchester, X-Kiosk: welcome-pi2"` for every portal request. Unset or blank adds none. For values containing commas, use a JSON list. [Format and reserved names](README.md#rails-request-headers) |
 | `MLAB_URI` | Read-only Rails MongoDB URI. Include the database watched by ChangeStream2MQTT in the URI path, commonly `/makerauth`. |
 | `LEDGER_URI` | Read-only MongoDB URI with the actual Ledger database in its path. Include the correct `authSource` and TLS options where required in each URI. Percent-encode reserved characters in URI usernames and passwords. |
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS`, `MQTT_USERNAME`, `MQTT_PASSWORD` | Broker and subscribe-only credentials for this Pi. The example uses TLS on port 8883 with the OS trust store. |
+| `IOTPLOTTER_FEED_ID`, `IOTPLOTTER_API_KEY` | Optional [hourly reader counts](README.md#hourly-reader-counts). Use a separate feed per Pi. Leave either value empty to disable. The installed unit supplies `RUNTIME_DIRECTORY` for restart recovery. An existing directory in `XDG_RUNTIME_DIR` takes precedence. |
 | `MQTT_CAFILE` | For a private CA, set the path to its public PEM certificate or CA bundle on the Pi, readable by `welcomepi`. [MQTT configuration](MQTT.MD#configure-the-pi) |
 | `MQTT_INSECURE`, `SNAPSHOT_INSECURE` | Use `1`, `yes`, or `true` (case-insensitive) to skip certificate and hostname verification for the corresponding connection. Other values and unset resolve to false and appear in the startup log. |
 | `WELCOMEPI_LOCATION_PATTERNS` | To welcome only selected doors, set a JSON list of case-insensitive regexes, e.g. `WELCOMEPI_LOCATION_PATTERNS='["^Main Entrance$"]'`. Matching uses `where`, then `reader`, then `blank:`. Leave unset to welcome all locations. An empty list disables door welcomes. A fresh check-in from any location dismisses an information card. |
-| `WELCOMEPI_NFC_PORT`, `WELCOMEPI_ROTATION` | Use `/dev/serial0` and `auto` for the initial setup. If the pixels need rotating for the physical mount, choose `left` or `right`. |
+| `WELCOMEPI_NFC_PORT`, `WELCOMEPI_ROTATION` | Use `/dev/serial0` and `auto` for the initial setup. If the pixels need rotating for the physical mount, choose `left` or `right`. Either direction also lays out the LAN board upright at 1080 × 1920. |
 | `WELCOMEPI_IDLE_DISPLAY` | Defaults to `black`, which displays solid black and keeps HDMI active after four idle hours. Set `standby` for HDMI standby. The installer disables console blanking on Lite. A Pi with a desktop also has a [desktop screen blanking setting](README.md#raspberry-pi-os-screen-blanking). |
 | `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between ordinary information-card reads. Defaults to 300 (five minutes). Tasks shares the hourly volunteer feed. A relevant MQTT change starts an earlier refresh within 30 seconds. |
 | `WELCOMEPI_RAILS_TOKEN` | Enter the token issued for this kiosk in Portal Settings to use protected volunteer feeds and the cached Eventbrite agenda. [Feed lifetimes and recovery](README.md#volunteer-board-and-eventbrite-agenda) |
@@ -110,7 +114,7 @@ Give the kiosk MongoDB **find** access on the collections in the [access table](
 sudo reboot
 ```
 
-Before installing a revision-enabled Pi, finish the [directory rollout checks](MQTT.MD#directory-rollout). A tokenless kiosk needs collection-scoped read access to the head and changed-ID journal. A provisioned kiosk uses its station token at the two directory endpoints. A 401 requires correcting the token. A 503 means the tracker has yet to verify a fresh source marker. Confirm the clock on the MongoDB primary, Rails host and Pi.
+Before installing a revision-enabled Pi, finish the [directory rollout checks](MQTT.MD#directory-rollout). A tokenless kiosk needs collection-scoped read access to the head and changed-ID journal. A provisioned kiosk uses its station token at the two directory endpoints.
 
 ## 6. Check the hardware and start the generic board
 
@@ -122,11 +126,23 @@ timedatectl status
 i2cdetect -l
 readlink -f /dev/serial0
 cat /sys/class/drm/card*-HDMI-A-1/status
+sudo welcomepi-resolution
 kmsprint
 sudo bash setup.sh check
 ```
 
 Look for a synchronized clock, **connected**, and an active **1280×720** mode. If `kmsprint` reports permission denied, run `sudo kmsprint`. The check prints the provisioned reader, for example `local PN532 I2C /dev/i2c-1@0x24` or `local PN532 UART /dev/serial0`. If both probes fail it reports **No PN532 found. Running MQTT-only** and continues checking the Rails and Ledger reads and MQTT subscriptions. While the kiosk is running it owns the reader. Verify it with the local tap in step 7.
+
+If the PN532 registers a tap but the journal reports a directory hold, check **Verified directory head and journal access**. The diagnostic uses the installed kiosk and its service environment. It identifies the failing directory endpoint and HTTP status.
+
+| Directory result | Operator check |
+| --- | --- |
+| HTTP 401 | Verify `RAILS_URI` and the station’s `WELCOMEPI_RAILS_TOKEN` in `/etc/welcomepi.env` against **Member Portal Settings → WelcomePi Stations**. Restart the service after correcting the configuration. |
+| HTTP 403 | Earlier releases can log this as **MongoDB snapshot failed** and **station credential rejected**. Check the installed kiosk’s `WelcomePi/1.0` user agent and any headers required by the portal proxy. A proxy can deny a request before Rails checks the token. |
+| HTTP 410 | The next directory read rebuilds the snapshot because the requested history expired. |
+| HTTP 503 | Check the directory tracker, Rails access to directory metadata, and the clocks on the MongoDB primary, Rails host and Pi. |
+
+Each directory 4xx starts a ten-minute hold in the running kiosk. The journal reports the seconds left when a tap is skipped. A manual diagnostic runs independently. The kiosk retries at expiry while awake, or on the next wake-up. A fresh 4xx starts another ten minutes. A directory revision behind MQTT, other directory failures and MQTT client startup failures use increasing delays from five seconds to five minutes. After **Verified directory head and journal access** passes and the hold expires, lift and retap an active fob.
 
 ```sh
 sudo systemctl enable --now welcomepi.service
@@ -157,9 +173,17 @@ cd ~/WelcomePi
 sudo bash setup.sh watch-door
 ```
 
+The reader checks for a UID about every 160 ms. Present a test fob until the greeting appears, keep it in place and verify that it counts once. Lift it clear for at least half a second and tap again. Verify a separate tap advances the display. Test one unassigned NDEF information card as well.
+
+With today’s date visible on HDMI, tap a blank unassigned tag. The date should turn blue on detection and red on rejection. A lamp update should leave it red. The next full redraw should restore the normal date. Verify the LAN board keeps its usual colors. A valid fob or information card can replace the blue date almost immediately.
+
 At a door included by the kiosk's location settings, the observer should report **Received a fresh door check-in from a matching location**. From the generic board, confirm the large first-name greeting on HDMI. The observer prints the received MQTT topic and reports whether the document included a card UID. On an activity topic, the final segment identifies the sending reader. A name-only arrival shows the large first name immediately. When the check-in includes the card UID, or a fuller record of the same tap supplies it, confirm that the agenda opens for the member assigned to that card. A member can also open their agenda by tapping their active fob on the kiosk reader. A name-only arrival leaves an open private details page in place. In the selected log, look for the member's name and the local I²C/UART interface for the first tap, then the MQTT source and resolved location for the door scan. If you configured a location filter, a scan at an excluded door should be logged and update **Recent check-ins** without opening a welcome. Broker and database failures appear at **ERROR** with the driver reason. The observer omits member names and card IDs.
 
-For information cards, allow outbound HTTPS to the host and port in `RAILS_URI`. Tap an unassigned NDEF tag containing the Text record `rates` and compare the list with **Membership Options** on the portal signup page. Tap an `impact` tag to see the past seven days of community activity. With two or more positive totals, the top statistic changes every minute. Tap a different blank tag to return to the board. Test the [three activity cards](README.md#activity-cards), all ten information suffixes, `wild`, both reader transports in use and the 15-minute list timeout during commissioning. [Information-card commands](README.md#information-cards) · [Hardware checks](README.md#verification)
+For information cards, allow outbound HTTPS to the host and port in `RAILS_URI`. Tap an unassigned NDEF tag containing the Text record `rates` and compare the list with **Membership Options** on the portal signup page. Tap an `impact` tag to see the past seven days of community activity. With two or more positive totals, the top statistic changes every minute. Tap a different blank tag to return to the board. Test the [three activity cards](README.md#activity-cards), all ten information commands, `wild`, both reader transports in use and the 15-minute list timeout during commissioning. [Information-card commands](README.md#information-cards) · [Hardware checks](README.md#verification)
+
+Follow `sudo journalctl -b -u welcomepi.service -f` while tapping a test tag with the URI `https://example.org/home` and the Text value `RaTeS`. Check for both record previews, a Text match for `rates` and the launch of **Membership Options**. Change the URI to `https://example.org/tasks` and verify that **Available volunteer tasks** opens instead.
+
+For a MIFARE Classic 1K or 4K test, use an unassigned card formatted for public Classic NDEF with a Text record containing `wild`. Check for `Reading MIFARE Classic`, the NFC application sector, `NDEF TEXT matched command 'wild'` and the randomly chosen screen. Repeat on each installed PN532 transport. Then present a registered test fob and check that it follows the member flow without a Classic NDEF read.
 
 Before enabling Tool Discovery, [grant read-only access to locations](MQTT.MD#tool-discovery-database-grant) and rerun the setup check. Confirm **Tool discovery floorplans** and **Tool locations and member Slack links** both pass. If the catalog fails, verify the read grants. If art fails, verify all three floor SVGs and `rsvg-convert`. Run [Tool Discovery commissioning](README.md#tool-discovery-commissioning) at 720p in both orientations, including the 90-second countdown, retaps, test Slack delivery and an interrupted zoom.
 
@@ -183,6 +207,8 @@ sudo journalctl -b -u welcomepi-update.service --no-pager
 
 Enrollment saves the installed code as the first rollback copy, adopts the existing virtual environment and enables a timer. The timer polls about two minutes after boot, then about five minutes after each check finishes. Enrolled kiosks with an active root overlay also check before their first launch. Starting the update service checks immediately. An unchanged release should leave both the `readlink` result and the kiosk's `InvocationID` unchanged, including on repeated checks. Diagnostics in steps 6 and 7 follow the active release.
 
+**Updating the updater on an enrolled Pi** requires a one-time transfer of the current scripts using step 3. Run `sudo bash setup.sh enable-updates` again from `~/WelcomePi` on the Pi. This refreshes the updater and its units, preserves the selected release and enables the timer. The runtime ZIP excludes these host files. For a persistent change on a read-only root overlay, disable the overlay and reboot before maintenance.
+
 | Change reaching master | Expected result |
 | --- | --- |
 | Rails-only edit | The push skips the WelcomePi workflow. |
@@ -191,6 +217,21 @@ Enrollment saves the installed code as the first rollback copy, adopts the exist
 | `requirements.txt` | The Pi builds a separate native venv as the unprivileged `welcomepi-build` account. The working venv stays available during the build. After activation, repeat the local tap and door check. |
 
 GitHub publishes only the runtime ZIP and manifest, together in one commit. A daily comparison at 05:17 UTC also picks up changes from very large merges that can exceed GitHub's path-filter limits. The Pi fetches both files by that immutable commit. Normal polls keep their HTTP cache in `/run`. The archive is verified in memory, unchanged files are hard-linked, and the Pi retains the current and previous managed releases. The original installer venv remains at its commissioning path. The updater holds a lock shared with the installer and leaves a deliberately stopped display in maintenance.
+
+### Reading the update journal
+
+Run `sudo journalctl -b -u welcomepi-update.service --no-pager` on the Pi. Compare the entries for a single check.
+
+| Journal entry | What it means |
+| --- | --- |
+| `Installed WelcomePi` | The `sha256` is the directory name at the end of `readlink /opt/welcomepi/current`. |
+| `Latest WelcomePi` | The published runtime has this `sha256`. Compare `source` to the merge commit on `master`. The `deployment` commit belongs to `welcomepi-deploy` and identifies the release in retry and rejection records. |
+| `HTTP 304, cached` or `unchanged deployment` | The published revision is unchanged. Check the following line for an up-to-date kiosk or an outstanding hold. |
+| `Update skipped` | The message explains why. An inactive kiosk stays in maintenance. A failed dependency build shows the remaining wait in seconds. A pending first launch is handled by `welcomepi-update-verify.service`. |
+| `Update rejected` | Imports, startup or first launch verification failed. Check the error from that attempt and the `welcomepi.service` logs. Later checks repeat the failure stage while that deployment is held. |
+| `Activated WelcomePi` or `Restored the last working WelcomePi release` | The checksum identifies the selected runtime after activation or rollback. |
+
+If the channel or manifest cannot be read, the journal reports the latest release as unavailable. A failed archive check is retried. Older cached or held records can show `unknown` for metadata that was never saved.
 
 ### Recovery and maintenance
 
@@ -243,7 +284,7 @@ To commission camera overlays, configure the optional topic in `/etc/welcomepi.e
 | --- | --- |
 | Cannot reach the Pi | Check power at PWR IN, the 2.4 GHz SSID, wireless country, SSH settings and the DHCP lease. |
 | Package or Python import fails | Confirm the codename is `trixie` or `bookworm` and the architecture is `armhf`. Check package availability with `apt-cache policy python3-kms++ python3-pil` and confirm the venv interpreter under `/opt/welcomepi` is in use. Fix the package source or network and rerun `install`. |
-| Blank HDMI or wrong mode | Connect the powered monitor and select its input. Check `kmsprint`, the journal, and `grep -o 'video=HDMI-A-1:[^ ]*' /proc/cmdline`. The live kernel should report the 720p setting after reboot. For boot recovery, the workstation can copy the two `.welcomepi-backup` files back over their respective originals on the microSD boot partition. |
+| Blank HDMI or wrong mode | Connect the powered monitor and select its input. Check `sudo welcomepi-resolution`, `kmsprint`, the journal, and `grep -o 'video=HDMI-A-1:[^ ]*' /proc/cmdline`. The live kernel should report 720p after a standard install. Automatic mode selection removes that override. For boot recovery, the workstation can copy the two `.welcomepi-backup` files back over their respective originals on the microSD boot partition. |
 | **No Signal** after four idle hours | Tap an eligible fob once or check in at a welcome-enabled door. Allow a few seconds for the monitor to wake. If it stays dark, look for the accepted scan and **Welcome frame submitted** in the configured log. Check the cable and selected input if the journal reports a disconnected HDMI port. For a monitor that struggles to wake, set `WELCOMEPI_IDLE_DISPLAY=black` and restart `welcomepi.service`. |
 | I²C reader falls back to UART or MQTT-only | Check the breakout's mode and power, 3.3 V SDA/SCL wiring, `i2cdetect -l`, and `ls -l /dev/i2c-1`. On an existing installation, repeat steps 3 and 4 to install the updated service group permissions. A PN532 can stretch SCL during wake-up. If the hardware adapter times out, the serial fallback or a Linux `i2c-gpio` adapter on separate pins can be used. Set `WELCOMEPI_I2C_BUS` to the resulting device. [PN532 I²C driver](https://github.com/nfc-tools/libnfc/blob/master/libnfc/drivers/pn532_i2c.c) · [Pi overlay parameters](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README) |
 | UART reader fails or the fob does nothing | Check power, common ground, crossed TX/RX, HSU mode and `readlink -f /dev/serial0`. A UART listed in `/proc/consoles` is still a kernel console. For either transport, stop `welcomepi`, run `sudo bash setup.sh check`, then restart the service. If the handshake works, check the scan warning and member eligibility. [nfcpy serial reader setup](https://nfcpy.readthedocs.io/en/latest/topics/get-started.html) |
