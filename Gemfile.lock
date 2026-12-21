@@ -195,7 +195,7 @@ GEM
       signet (>= 0.16, < 2.a)
     hashie (5.1.0)
       logger
-    honeybadger (6.10.2)
+    honeybadger (6.10.3)
       logger
       ostruct
     http-accept (1.7.0)
@@ -231,11 +231,11 @@ GEM
       net-pop
       net-smtp
     marcel (1.2.1)
-    mime-types (3.7.0)
+    mime-types (3.7.1)
       logger
       mime-types-data (~> 3.2025, >= 3.2025.0507)
-    mime-types-data (3.2026.0701)
-    mini_magick (5.4.0)
+    mime-types-data (3.2026.1216)
+    mini_magick (5.4.1)
       logger
     mini_mime (1.1.5)
     minitest (6.1.0)
@@ -244,7 +244,7 @@ GEM
     mongo (2.26.2)
       base64
       bson (>= 4.14.1, < 6.0.0)
-    mongoid (8.1.13)
+    mongoid (8.1.14)
       activemodel (>= 5.1, < 8.1, != 7.0.0)
       concurrent-ruby (>= 1.0.5, < 2.0)
       mongo (>= 2.18.0, < 3.0.0)
@@ -469,7 +469,7 @@ GEM
     tzinfo-data (1.2026.3)
       tzinfo (>= 1.0.0)
     uber (0.1.0)
-    uri (1.1.3)
+    uri (1.1.4)
     useragent (0.16.11)
     valid_email2 (8.1.0)
       activemodel (>= 6.0)
@@ -523,7 +523,7 @@ DEPENDENCIES
   honeybadger (~> 6.10)
   json (~> 2.21)
   listen (~> 3.10)
-  mime-types (~> 3.5)
+  mime-types (~> 3.7)
   mini_magick (~> 5.4)
   minitest (~> 6)
   mongoid (~> 8.1)
@@ -624,7 +624,7 @@ CHECKSUMS
   google-logging-utils (0.2.2) sha256=ad2436ef22e918e2b1c3ad2bbaf5949f42f5389d49fd37e41b43bbdd3068e27c
   googleauth (1.17.10) sha256=c5b546ae7de156e32d6bc7830505c4fa7ccdad11c65ecf078d617f6c30f047b9
   hashie (5.1.0) sha256=c266471896f323c446ea8207f8ffac985d2718df0a0ba98651a3057096ca3870
-  honeybadger (6.10.2) sha256=87243bd4eeb9e960f887462bdf384a6084a812a3492ba8247ae287cafe6fda97
+  honeybadger (6.10.3) sha256=76b0ad51d57feaf3838fe46cc5f1c4121e4a4e9a5819055fc6c42b34b5a898d2
   http-accept (1.7.0) sha256=c626860682bfbb3b46462f8c39cd470fd7b0584f61b3cc9df5b2e9eb9972a126
   http-cookie (1.1.6) sha256=ba4b82be64de61dc281243dac70e3c382c45142f20268ed9276a3670c93feaa9
   i18n (1.15.2) sha256=00f9eb62412fe593b2a65a97daa75300d37abb8f7202ec748e94b6d46a9dd1b5
@@ -639,13 +639,13 @@ CHECKSUMS
   loofah (2.25.3) sha256=545f14eef0cc2a7de80df560530d593232b7c07e515c5c4e37532d9cb5b0185c
   mail (2.9.1) sha256=06574eca475253d6c18145dd70af80d0eb970182d55053497c5f4d797ea160e8
   marcel (1.2.1) sha256=1678e9360e32f9eafa917c80029e2f6d10b2715c66a4b87b6d0da9b9cd1f859f
-  mime-types (3.7.0) sha256=dcebf61c246f08e15a4de34e386ebe8233791e868564a470c3fe77c00eed5e56
-  mime-types-data (3.2026.0701) sha256=cd8811e1fb89d836499ba0582368a10ee74cef929ba956d1d5ddca045e6a730f
-  mini_magick (5.4.0) sha256=f120af581d9ed4ec52c57f35a67a605d112bb1d8f582d1415b147fda42d11d78
+  mime-types (3.7.1) sha256=9b985a987dc09f3ff2c6ad9ca61a8f4eea7b75ff33c55c101ae7251198590064
+  mime-types-data (3.2026.1216) sha256=23321585d9ac227920c65052adfca4ddab66e8efad189f00b8a99ad6701a4610
+  mini_magick (5.4.1) sha256=4f47de71c7aa285f37568c4742a586f467dc4df14d6a889ba344fae031a55cb2
   mini_mime (1.1.5) sha256=8681b7e2e4215f2a159f9400b5816d85e9d8c6c6b491e96a12797e798f8bccef
   minitest (6.1.0) sha256=ff373595aa8888631e8a5463986a76b3845346ae6d7fa46e139c1633d418076e
   mongo (2.26.2) sha256=e4b7d9df285eb778f806de9baafa32121e20ec1ff30a513c244bc4cc0618eef3
-  mongoid (8.1.13) sha256=f806b7328a251883e746a68999dcabf58c80ca8ad9a3e356d0c6d64985ee6fe0
+  mongoid (8.1.14) sha256=c0fbb2d9867014197065a78c88bdb7ffec1bc5446a06708b1e60bd3f96cfd652
   mongoid-compatibility (1.1.1) sha256=b09e04343240ee7a05fdd6f305080361521c39113c5c047b1e893a4c4db9493c
   mongoid-rspec (4.4.1) sha256=673f3e46f92bae8725ebc963a190dda46b0a039621a140b7b81c24e9a7b18816
   mongoid_search (0.6.0) sha256=094db5dd7cd0be73a6d38c4367398b327bbcfe15310f426b66fd5c3fb1ff23dc
@@ -741,7 +741,7 @@ CHECKSUMS
   tzinfo (2.0.6) sha256=8daf828cc77bcf7d63b0e3bdb6caa47e2272dcfaf4fbfe46f8c3a9df087a829b
   tzinfo-data (1.2026.3) sha256=478fbc5356f13c1004cf8372b1336f3dad4055c96340fc4c881a3738da8cf7f9
   uber (0.1.0) sha256=5beeb407ff807b5db994f82fa9ee07cfceaa561dad8af20be880bc67eba935dc
-  uri (1.1.3) sha256=7b986f923a60080ee7ca286604c8649f22a9f29a96792e1d18e72fab40cef1bc
+  uri (1.1.4) sha256=06e7fcaad4d0798128e6e083cd41f73fcfcc2e287b69bbcdabd8a61b01dc5099
   useragent (0.16.11) sha256=700e6413ad4bb954bb63547fa098dddf7b0ebe75b40cc6f93b8d54255b173844
   valid_email2 (8.1.0) sha256=1d521dc9d68d79a5b6c7bc9e5291596308ecd8231ebd0adfd81f4cbe12c1c881
   warden (1.2.9) sha256=46684f885d35a69dbb883deabf85a222c8e427a957804719e143005df7a1efd0
