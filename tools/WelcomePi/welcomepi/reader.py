@@ -158,6 +158,36 @@ def target_uid(target):
     return None
 
 
+def retry_type2(tag):
+    """Distinguish an unreadable Type 2 header from an absent NDEF mapping."""
+    from nfc.tag import TagCommandError
+
+    # nfcpy returns None both for failed READs and for missing NDEF mappings.
+    try:
+        # Never log the manufacturer pages, which include the card UID.
+        magic, version, size, access = tag.read(0)[12:16]
+    except TagCommandError as error:
+        NDEF_LOG.info("NDEF Type 2 header read failed (code %d)", error.errno)
+        return NDEF_INCOMPLETE
+    if magic != 0xe1:
+        NDEF_LOG.info("Type 2 tag missing NDEF capability container")
+    elif version >> 4 != 1:
+        NDEF_LOG.info("NDEF Type 2 unsupported mapping version 0x%02x", version)
+        return NDEF_INCOMPLETE
+    elif not size:
+        NDEF_LOG.info("NDEF Type 2 mapping declares zero capacity")
+    elif access >> 4:
+        NDEF_LOG.info("NDEF Type 2 mapping does not permit public reads")
+        return NDEF_INCOMPLETE
+    else:
+        message = tag.ndef
+        if message is None:
+            NDEF_LOG.info("NDEF Type 2 retry found no readable message in the %d-byte data area", size * 8)
+            return NDEF_INCOMPLETE
+        return message
+    return None
+
+
 class NdefReader:
     def read_uid(self):
         import nfc
@@ -169,36 +199,65 @@ class NdefReader:
             LOG.info("Incomplete Type A target response at %s", self.source)
             return None
 
-    def read_command(self, uid):
-        import ndef
+    def _ndef_target(self, uid, *, retry=False):
         import nfc
-        from struct import error as StructError
 
         # Identity lookup runs concurrently. Select the original UID again so
         # a quick card swap cannot lend another tag's records to this tap.
+        # For a retry, repeat the original poll without a UID filter, but
+        # still require an exact UID match before using the new selection.
+        target = self.frontend.sense(nfc.clf.RemoteTarget("106A", sel_req=None if retry else uid))
+        selected = target_uid(target)
+        if selected != uid:
+            NDEF_LOG.info("NDEF skipped at %s (%s)", self.source,
+                          "different card" if selected else "card no longer present or incomplete response")
+            return None
+        sak, atqa = target.sel_res, target.sens_res
+        NDEF_LOG.info("NDEF %starget SAK=%s ATQA=%s UID length=%d", "retry " if retry else "",
+                      "0x" + sak.hex() if sak and len(sak) == 1 else "unavailable",
+                      "0x" + atqa[::-1].hex() if atqa and len(atqa) == 2 else "unavailable", len(uid))
+        return target
+
+    def read_command(self, uid):
+        import ndef
+        import nfc
+        from nfc.tag.tt2 import Type2Tag
+        from struct import error as StructError
+
         try:
-            target = self.frontend.sense(nfc.clf.RemoteTarget("106A", sel_req=uid))
-            selected = target_uid(target)
-            if selected != uid:
-                NDEF_LOG.info("NDEF skipped at %s (%s)", self.source,
-                              "different card" if selected else "card no longer present or incomplete response")
-                return NDEF_INCOMPLETE
-            # nfcpy would classify Classic cards as Type2Tag, which looks for
-            # the NDEF message in a different memory layout.
-            if target.sel_res in (b"\x08", b"\x18") and len(uid) in (4, 7):
-                octets = read_classic_ndef(self.frontend.device.chipset, uid, target.sel_res[0])
-                return ndef_command(octets) if octets is not None else NDEF_INCOMPLETE
-            tag = nfc.tag.activate(self.frontend, target)
-            if tag is None:
-                NDEF_LOG.info("NDEF unavailable at %s (tag activation failed)", self.source)
-                return NDEF_INCOMPLETE
-            message = tag.ndef
-            if message is None:
-                NDEF_LOG.info("Found no NDEF data on %s", type(tag).__name__)
-                return None
-            elif not message.is_readable:
-                NDEF_LOG.info("NDEF data on %s is not readable", type(tag).__name__)
-            else:
+            for retry in (False, True):
+                target = self._ndef_target(uid, retry=retry)
+                if target is None:
+                    return NDEF_INCOMPLETE
+                # nfcpy would classify Classic cards as Type2Tag. Check the
+                # fresh selection every time, including after a failed read.
+                if target.sel_res in (b"\x08", b"\x18", b"\x88") and len(uid) in (4, 7):
+                    octets = read_classic_ndef(self.frontend.device.chipset, uid, target.sel_res[0])
+                    return ndef_command(octets) if octets is not None else NDEF_INCOMPLETE
+                if retry:
+                    if target.sel_res != b"\x00":
+                        NDEF_LOG.info("NDEF Type 2 retry skipped, tag type changed")
+                        return NDEF_INCOMPLETE
+                    # Skip optional vendor probes on the second pass.
+                    tag = Type2Tag(self.frontend, target)
+                    message = retry_type2(tag)
+                    if message is None or message is NDEF_INCOMPLETE:
+                        return message
+                else:
+                    tag = nfc.tag.activate(self.frontend, target)
+                    if tag is None:
+                        NDEF_LOG.info("NDEF unavailable at %s (tag activation failed)", self.source)
+                        return NDEF_INCOMPLETE
+                    message = tag.ndef
+                    if message is None and target.sel_res == b"\x00":
+                        NDEF_LOG.info("NDEF unavailable on %s, polling again once", type(tag).__name__)
+                        continue
+                    if message is None:
+                        NDEF_LOG.info("Found no NDEF data on %s", type(tag).__name__)
+                        return None
+                if not message.is_readable:
+                    NDEF_LOG.info("NDEF data on %s is not readable", type(tag).__name__)
+                    return NDEF_INCOMPLETE
                 return ndef_command(message.octets)
         except (ndef.DecodeError, nfc.tag.TagCommandError, nfc.clf.CommunicationError,
                 ValueError, IndexError, StructError) as error:

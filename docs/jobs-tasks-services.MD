@@ -238,8 +238,15 @@ each. These diagnostics stay out of the configured syslog feed. The kiosk report
 the matched command and, after verification, the screen opened or retained.
 For `wild` the launch message names the randomly selected screen.
 
-On UART and I²C, [the Classic reader](../tools/WelcomePi/welcomepi/classic.py)
-handles MIFARE Classic 1K and 4K cards after reselection confirms the full UID.
+On UART and I²C, [the reader](../tools/WelcomePi/welcomepi/reader.py) confirms
+the full UID on reselection and logs the PN532 SAK, ATQA and UID length to
+stderr without the UID. If a Type 2 selection with SAK `0x00` yields no NDEF
+data, it polls once without a UID filter. It rejects a missing or different
+card before reading data. It checks the new SAK for Classic and, for another
+Type 2 response, diagnoses the public NDEF mapping before retrying the read.
+
+[The Classic reader](../tools/WelcomePi/welcomepi/classic.py) handles MIFARE
+Classic 1K (SAK `0x08` or `0x88`) and 4K (SAK `0x18`) with 4- or 7-byte UIDs.
 It uses the PN532 to read the MIFARE Application Directory and only the NFC
 sectors it identifies, using the standard public read keys. It verifies each
 directory checksum, skips sector trailers and stops at the first complete NDEF
