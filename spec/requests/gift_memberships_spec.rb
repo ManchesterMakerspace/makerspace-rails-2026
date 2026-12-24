@@ -137,6 +137,12 @@ RSpec.describe 'Gift certificate renewals', type: :request do
       expect(GiftRedemption.held.count).to eq(1)
       redeem('LONG001AB', create(:member))
       expect(response.status).to eq(422)
+
+      post "/api/admin/members/#{member.id}/soft_delete", as: :json
+      expect(response.status).to eq(422)
+      expect(response.parsed_body['message']).to include('held gift certificate')
+      expect(member.reload.merged_at).to be_nil
+
       CardManagement.assign!({ uid: '00AA22', member_id: member.id }, admin)
       GiftMembership.release_held!(member.id)
       expect(GiftRedemption.held.count).to eq(0)

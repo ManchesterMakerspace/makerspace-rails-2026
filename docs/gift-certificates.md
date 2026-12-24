@@ -55,6 +55,11 @@ GiftMembership.release_held!(gift.member_id)
 gift.reload.applied_at
 ```
 
+**Delete Account** returns 422 while any gift is held for this member,
+including a gift held for review. This check runs before access removal
+even when staff confirm manual removal. Once the gift is applied, the
+usual membership and invoice checks still apply.
+
 ## Rollout and rollback
 
 Use a transaction-capable MongoDB replica set. Before enabling writes, run

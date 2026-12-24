@@ -162,9 +162,9 @@ class Admin::MembersController < AdminController
   # Marks a duplicate/abandoned ("ghost") account as deleted -- revokes its
   # access, hides it from normal member queries, and frees its email for
   # reuse. Refuses to run on a currently-active, unexpired, or subscribed
-  # member, or on one with an open invoice. Removes the member from Slack and
-  # the managed Google Drive folders and sets the status to inactive. Never
-  # notifies the member.
+  # member, or on one with an open invoice or held gift certificate. Removes
+  # the member from Slack and the managed Google Drive folders and sets the
+  # status to inactive. Never notifies the member.
   #
   # If a Slack or Drive removal fails, responds 422 with manual_removal_required: true
   # and the list of problems. The admin removes them by hand and repeats the request
@@ -179,7 +179,8 @@ class Admin::MembersController < AdminController
       status: :unprocessable_content and return
   rescue Service::MemberSoftDelete::OpenInvoicesError => e
     render json: { message: e.message, open_invoices: e.count }, status: :unprocessable_content and return
-  rescue Service::MemberSoftDelete::ActiveMembershipError, Service::MemberSoftDelete::AlreadyDeletedError => e
+  rescue Service::MemberSoftDelete::ActiveMembershipError, Service::MemberSoftDelete::HeldGiftError,
+         Service::MemberSoftDelete::AlreadyDeletedError => e
     render json: { message: e.message }, status: :unprocessable_content and return
   end
 

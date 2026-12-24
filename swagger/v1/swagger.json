@@ -14722,7 +14722,7 @@
         "tags": [
           "Members"
         ],
-        "description": "Hides the account from ordinary member lists and search, frees its email for reuse, removes the member from Slack and the managed Google Drive folders, cancels any subscription, sets the status to inactive (revoked and suspended are kept) and writes an audit entry. The member is never notified, and mail addressed to a soft-deleted member is dropped. Refused with 422 when the member has an active unexpired membership or live subscription, or an open invoice (not settled and not refunded, which includes a paid payment held for a fob). If a Slack or Drive removal fails, or was skipped for a member who has that access, it is refused with 422 and manual_removal_required: true; remove them by hand and repeat with manual_removal_confirmed=true.",
+        "description": "Hides the account from ordinary member lists and search, frees its email for reuse, removes the member from Slack and the managed Google Drive folders, cancels any subscription, sets the status to inactive (revoked and suspended are kept) and writes an audit entry. The member is never notified, and mail addressed to a soft-deleted member is dropped. Refused with 422 when the member has an active unexpired membership, a live subscription, a held gift certificate or an open invoice (unsettled and not refunded, including a payment held for a fob). If Slack or Drive removal fails or was skipped for a member who has that access, the response is 422 with manual_removal_required: true. Remove them by hand and repeat with manual_removal_confirmed=true.",
         "security": [
           {
             "sessionAuth": []
