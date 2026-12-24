@@ -1,8 +1,28 @@
 # MongoDB Collections
 
+## Gift certificates
+
+Two top-level collections retain [redemption history](gift-certificates.md).
+Neither has a TTL. Preserve both when archiving members or reversing a deployment.
+
+- `gift_redemptions` stores one local $0.00 transaction per uppercase
+  `GIFT-<reference>` string `_id`, with `member_id`, `actor_id`, `months`,
+  `amount` (always zero), `suffix`, `created_at`, optional `applied_at` and `hold_reason`. A missing
+  application timestamp reserves the reference while held. Build the nonunique
+  indexes `{suffix: 1}`, `{member_id: 1, applied_at: 1, created_at: -1}` and
+  `{created_at: -1}` with `GiftRedemption.create_indexes` before rollout.
+- `gift_reference_guards` uses only the built-in unique string `_id` index.
+  A transactional revision increment per final five characters (or shorter
+  complete reference) serializes concurrent claims. Different full references
+  may share a suffix. Aborted claims roll back the increment.
+
+Applied gifts set `members.expiration_reason` to `gift_certificate`, use
+`gift:GIFT-<reference>` in the existing paid-credit ledger and record the
+transaction ID in audit snapshots. There is no embedded gift or processor invoice.
+
 ### Fob expiration attribution
 
-The existing members collection stores optional `expiration_reason` and `reason_expiry` (milliseconds since epoch). Trust the reason only for that exact expiration. New paid expirations store `subscription`, `braintree_prepaid` or `cash_check`. The report resolves older `paid` values from invoice history without rewriting members. Older documents can omit both fields. A manual edit writes a `membership_expiration_changed` event to the existing audit log, with the reason and optional private Other description in the after snapshot. No new collection, index or migration is required.
+The existing members collection stores optional `expiration_reason` and `reason_expiry` (milliseconds since epoch). Trust the reason only for that exact expiration. New paid expirations store `subscription`, `braintree_prepaid`, `cash_check` or `gift_certificate`. The report resolves older `paid` values from invoice history without rewriting members. Older documents can omit both fields. A manual edit writes a `membership_expiration_changed` event to the existing audit log, with the reason and optional private Other description in the after snapshot. Attribution itself requires no additional indexes.
 
 ## Tool galleries
 

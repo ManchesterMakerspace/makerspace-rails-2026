@@ -16,6 +16,7 @@ describe 'Billing::Transactions API', type: :request do
     get 'Gets a list of transactions' do
       tags 'Transactions'
       operationId "listTransactions"
+      description 'Own transactions including gift redemptions, even without a Braintree account if a gift exists. Gift status filters are Held and Redeemed.'
       consumes 'application/json'
       parameter name: :startDate, in: :query, type: :string, required: false
       parameter name: :endDate, in: :query, type: :string, required: false
@@ -27,6 +28,21 @@ describe 'Billing::Transactions API', type: :request do
 
       parameter name: :transactionStatus, in: :query, schema: { type: :array, items: { type: :string } }, required: false
       parameter name: :paymentMethodToken, in: :query, schema: { type: :array, items: { type: :string } }, required: false
+
+      response '422', 'invalid transaction filters' do
+        before { sign_in customer }
+        let(:limit) { 0 }
+        run_test!
+      end
+
+      response '200', 'gift history without a processor account' do
+        before do
+          sign_in non_customer
+          GiftRedemption.create!(id: 'GIFT-AB123', suffix: 'AB123', months: 3, member: non_customer, actor: customer)
+        end
+        schema type: :array, items: { '$ref' => '#/components/schemas/Transaction' }
+        run_test! { expect(response.parsed_body.first['status']).to eq('held') }
+      end
 
       response '200', 'transactions found' do
         let(:t1) { build(:credit_card_transaction, member_id: customer, id: 'credit01') }
@@ -169,6 +185,11 @@ describe 'Billing::Transactions API', type: :request do
       operationId "deleteTransaction"
       parameter name: :id, in: :path, type: :string
 
+      response '422', 'gift redemptions cannot be refunded' do
+        before { sign_in customer }
+        let(:id) { 'GIFT-AB123' }
+        run_test!
+      end
       response '204', 'refund requested' do
         before { sign_in customer }
 

@@ -96,7 +96,7 @@ RSpec.describe Service::MemberSoftDelete do
       end
     end
 
-    describe 'open invoices' do
+    describe 'open invoices and held gifts' do
       let(:member) { create(:member, status: 'inactive', expirationTime: nil) }
 
       it 'refuses when the member has an unpaid invoice, and changes nothing' do
@@ -115,6 +115,28 @@ RSpec.describe Service::MemberSoftDelete do
 
         expect { described_class.delete!(member, actor: actor) }
           .to raise_error(Service::MemberSoftDelete::OpenInvoicesError)
+      end
+
+      it 'protects an invoice-free gift held for the first fob even with manual removal confirmed' do
+        member.set(status: 'activeMember')
+        gift = GiftRedemption.create!(id: 'GIFT-AB123', suffix: 'AB123', member: member, actor: actor, months: 3)
+
+        expect { described_class.delete!(member, actor: actor, manual_removal_confirmed: true) }
+          .to raise_error(Service::MemberSoftDelete::HeldGiftError, /held gift certificate/)
+
+        expect(Service::MemberAccess).not_to have_received(:full_deprovision)
+        expect(member.reload.merged_at).to be_nil
+        expect(member.status).to eq('activeMember')
+        expect(gift.reload.applied_at).to be_nil
+      end
+
+      it 'ignores applied gifts and gifts held for other members' do
+        GiftRedemption.create!(id: 'GIFT-AB123', suffix: 'AB123', member: member, actor: actor, months: 3, applied_at: Time.current)
+        GiftRedemption.create!(id: 'GIFT-CD456', suffix: 'CD456', member: create(:member), actor: actor, months: 1)
+
+        described_class.delete!(member, actor: actor)
+
+        expect(member.reload.merged_at).to be_present
       end
 
       it 'counts every open invoice in the message' do

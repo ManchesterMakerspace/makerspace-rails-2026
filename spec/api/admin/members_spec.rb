@@ -80,6 +80,7 @@ describe 'Admin::Members API', type: :request do
     put 'Updates a member' do
       tags 'Members'
       operationId "adminUpdateMember"
+      description 'Gift certificate redemptions require a unique reference. Invalid, duplicate and household redemptions return 422 without renewing.'
       consumes 'application/json'
       parameter name: :id, in: :path, type: :string
       parameter name: :updateMemberDetails, in: :body, schema: {
@@ -107,6 +108,24 @@ describe 'Admin::Members API', type: :request do
         run_test! do
           expect(member.reload.email).to eq(new_email.downcase)
         end
+      end
+
+      response '200', 'member updated', requires_transactions: true do
+        before { sign_in admin }
+        let(:id) { create(:member).id }
+        let(:updateMemberDetails) { { renew: 3, renewalReason: 'gift_certificate', renewalReasonDescription: 'ab123' } }
+        schema '$ref' => '#/components/schemas/Member'
+        run_test! do
+          expect(response.parsed_body['hasGiftRedemptions']).to be(true)
+          expect(GiftRedemption.find('GIFT-AB123').months).to eq(3)
+        end
+      end
+
+      response '422', 'invalid gift reference' do
+        before { sign_in admin }
+        let(:id) { create(:member).id }
+        let(:updateMemberDetails) { { renew: 1, renewalReason: 'gift_certificate', renewalReasonDescription: '?' } }
+        run_test!
       end
 
       response '422', 'missing reason, missing Other description or invalid member update' do

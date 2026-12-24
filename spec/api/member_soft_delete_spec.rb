@@ -21,9 +21,9 @@ RSpec.describe 'Member soft delete and restore', type: :request do
       description 'Hides the account from ordinary member lists and search, frees its email for reuse, removes the member from Slack and the ' \
                   'managed Google Drive folders, cancels any subscription, sets the status to inactive (revoked and suspended are kept) and ' \
                   'writes an audit entry. The member is never notified, and mail addressed to a soft-deleted member is dropped. Refused with 422 ' \
-                  'when the member has an active unexpired membership or live subscription, or an open invoice (not settled and not refunded, which ' \
-                  'includes a paid payment held for a fob). If a Slack or Drive removal fails, or was skipped for a member who has that access, it is ' \
-                  'refused with 422 and manual_removal_required: true; remove them by hand and repeat with manual_removal_confirmed=true.'
+                  'when the member has an active unexpired membership, a live subscription, a held gift certificate or an open invoice ' \
+                  '(unsettled and not refunded, including a payment held for a fob). If Slack or Drive removal fails or was skipped for a member ' \
+                  'who has that access, the response is 422 with manual_removal_required: true. Remove them by hand and repeat with manual_removal_confirmed=true.'
       security [sessionAuth: []]
       produces 'application/json'
       parameter name: :id, in: :path, type: :string, description: 'Member id'
@@ -77,6 +77,16 @@ RSpec.describe 'Member soft delete and restore', type: :request do
           before { create(:invoice, member: target, transaction_id: 'held_txn') }
           run_test! do |response|
             expect(JSON.parse(response.body)).to include('open_invoices' => 1)
+            expect(target.reload.merged_at).to be_nil
+          end
+        end
+
+        context 'a held gift certificate without an invoice' do
+          let(:manual_removal_confirmed) { true }
+          before { GiftRedemption.create!(id: 'GIFT-AB123', suffix: 'AB123', member: target, actor: admin, months: 3) }
+
+          run_test! do |response|
+            expect(JSON.parse(response.body)).to match('message' => /held gift certificate/)
             expect(target.reload.merged_at).to be_nil
           end
         end

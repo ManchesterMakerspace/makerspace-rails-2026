@@ -507,6 +507,7 @@ RSpec.configure do |config|
             earnedMembershipActive: { type: :boolean },
             householdRole: { type: :string, enum: %w[primary secondary], nullable: true },
             householdSetupNeeded: { type: :boolean, description: 'Admin and board only: billed on a household plan with no household yet' },
+            hasGiftRedemptions: { type: :boolean, description: 'Include gift history even without a processor customer ID.' },
             isFobIssuer: { type: :boolean, description: "Holds the fob-issuer checkout and may issue first key fobs" },
             referredByMemberName: { type: :string, 'x-nullable': true, description: 'Admin and board only: name of the member linked as the referrer' },
             activeRentals: {
@@ -530,8 +531,9 @@ RSpec.configure do |config|
       description: 'Admin or board. Changing expirationTime or using renew requires renewalReason. Send either a date or a term.',
       type: :object,
       properties: {
-        renewalReason: { type: :string, enum: %w[manual complimentary class nonmember correction other] },
-        renewalReasonDescription: { type: :string, description: 'Required nonblank explanation for other. Visible in the staff audit log.' },
+        renewalReason: { type: :string, enum: %w[manual complimentary class gift_certificate nonmember correction other],
+          description: 'gift_certificate requires an individual renewal of 1, 3, 6 or 12 months with no other edits. Credits paid months on application, held until first fob.' },
+        renewalReasonDescription: { type: :string, description: 'Required explanation for other. For gift_certificate send 1–64 ASCII letters or digits without GIFT-. Matches ignore case across all redemptions. Five-character references also match the end of longer ones in either order.' },
         renew: { type: :number, 'x-nullable': true },
         subscription: { type: :boolean, 'x-nullable': true },
         firstname: { type: :string },
@@ -1267,6 +1269,9 @@ RSpec.configure do |config|
     Transaction: {
       type: :object,
       properties: {
+        source: { type: :string, description: 'gift_certificate for a local $0.00 redemption. Gift IDs start with GIFT- and cannot be refunded.' },
+        months: { type: :integer, description: 'Membership term for a gift.' },
+        holdReason: { type: :string, 'x-nullable': true, description: 'Staff review reason for a held gift, if any.' },
         createdAt: { type: :string },
         customerDetails: { type: :object },
         disputes: { type: :array, items: { '$ref' => '#/components/schemas/Dispute' } },
@@ -1277,6 +1282,8 @@ RSpec.configure do |config|
           type: :string,
           enum: [
             "authorization_expired",
+            "held",
+            "redeemed",
             "authorized",
             "authorizing",
             "settlement_pending",
@@ -1309,6 +1316,7 @@ RSpec.configure do |config|
         invoice: { '$ref' => '#/components/schemas/Invoice', 'x-nullable': true },
         paymentMethodDetails: {
           anyOf: [
+            { type: :object, required: [:type], properties: { type: { type: :string, enum: ['gift_certificate'] } } },
             { '$ref' => '#/components/schemas/CreditCardSummary' },
             { '$ref' => '#/components/schemas/PayPalAccountSummary' }
           ]

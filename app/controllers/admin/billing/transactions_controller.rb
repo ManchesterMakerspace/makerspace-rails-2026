@@ -1,21 +1,25 @@
 class Admin::Billing::TransactionsController < Admin::BillingController
-  def index
-    transactions = ::BraintreeService::Transaction.get_transactions(
-      @gateway,
-      construct_query,
-      transaction_limit,
-      discount_filter
-    )
+  include GiftTransactionHistory
 
-    return render_with_total_items(transactions, { each_serializer: BraintreeService::TransactionSerializer, adapter: :attributes })
+  def index
+    member = history_member
+    render_history(member) do |limit|
+      ::BraintreeService::Transaction.get_transactions(@gateway, construct_query(member), limit, discount_filter)
+    end
   end
 
   def show
+    if GiftRedemption.gift_id?(params[:id])
+      gift = GiftRedemption.find(params[:id].upcase)
+      raise Error::NotFound.new unless gift
+      return render json: GiftTransaction.present(gift)
+    end
     transaction = ::BraintreeService::Transaction.get_transaction(@gateway, params[:id])
     render json: transaction, serializer: BraintreeService::TransactionSerializer, adapter: :attributes and return
   end
 
   def destroy
+    reject_gift_refund!
     ::BraintreeService::Transaction.refund(@gateway, params[:id])
 
     invoice = Invoice.find_by(transaction_id: params[:id])
@@ -36,14 +40,20 @@ class Admin::Billing::TransactionsController < Admin::BillingController
   end
 
   private
-  def construct_query
+  def history_member
+    if history_filters.key?(:member_id)
+      member = Member.find(history_filters[:member_id]) if BSON::ObjectId.legal?(history_filters[:member_id].to_s)
+    elsif history_filters.key?(:customer_id)
+      member = Member.find_by(customer_id: history_filters[:customer_id]) if history_filters[:customer_id].present?
+    else
+      return nil
+    end
+    member || raise(Error::NotFound.new)
+  end
+
+  def construct_query(member)
     Proc.new do |search|
-      unless transaction_query_params[:customer_id].nil?
-        member = Member.find_by(customer_id: transaction_query_params[:customer_id])
-        if member && member.customer_id
-          search.customer_id.is(member.customer_id)
-        end
-      end
+      search.customer_id.is(member.customer_id) if member
 
       if (transaction_query_params[:end_date] && transaction_query_params[:start_date])
         search.created_at.between(transaction_query_params[:start_date], transaction_query_params[:end_date])
@@ -73,21 +83,9 @@ class Admin::Billing::TransactionsController < Admin::BillingController
 
 
       unless transaction_query_params[:transaction_status].nil?
-        statuses = transaction_query_params[:transaction_status].collect { |status| "Braintree::Transaction::Status::#{status.capitalize}".constantize}
-
-        query_array(statuses, search.status)
+        query_array(transaction_query_params[:transaction_status], search.status)
       end
     end
-  end
-
-  def transaction_query_params
-    # The React client sends camelCase minAmount/maxAmount via a raw request
-    # helper that bypasses the generated API client's snake_case conversion.
-    # Accept both spellings so the filter doesn't silently no-op.
-    query_params = params.permit(:start_date, :end_date, :refund, :type, :customer_id, :min_amount, :max_amount, :minAmount, :maxAmount, :limit, :discount_id => [], :transaction_status => [])
-    query_params[:min_amount] ||= query_params.delete(:minAmount)
-    query_params[:max_amount] ||= query_params.delete(:maxAmount)
-    query_params
   end
 
   def transaction_limit

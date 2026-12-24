@@ -54,6 +54,12 @@ modal-outcome response target. See [daily announcements](reservations.MD#daily-c
 
 ## Continuous paid membership months
 
+Admin and Board can redeem an [individual gift certificate](gift-certificates.md)
+through Renew Membership. The term earns paid credit when applied. This does
+not grant permission to edit the balance directly. Members with billing access
+can see their own redemptions without a processor account. Staff transaction
+and audit views retain their existing permissions. Gifts cannot be refunded.
+
 GET `/api/members/:id/continuous_paid_membership` permits self, Admin and Board.
 Resource Manager/checkout-approver roles alone grant no other-profile access.
 React uses separate capabilities for viewing other balances and increasing them.

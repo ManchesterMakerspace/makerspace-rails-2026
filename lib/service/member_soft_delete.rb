@@ -13,9 +13,8 @@ module Service
   # signup -- the opposite of what soft-delete does. Soft-delete is only for
   # cleaning up a duplicate/abandoned account, and refuses to run at all on
   # a member with an active, unexpired membership or a live subscription
-  # (see Member#eligible_for_soft_delete?), or on a member with an open
-  # invoice (see .open_invoice_count), so it can't be used as a shortcut for
-  # revocation even by mistake.
+  # (see Member#eligible_for_soft_delete?), an open invoice (see
+  # .open_invoice_count), or a held gift certificate.
   #
   # Deleting also removes the member from Slack and from the Google Drive
   # folders the portal manages. If a removal fails (or could not be attempted
@@ -28,6 +27,7 @@ module Service
   # since those are deliberate blocks).
   module MemberSoftDelete
     class ActiveMembershipError < StandardError; end
+    class HeldGiftError < StandardError; end
     class AlreadyDeletedError < StandardError; end
     class NotDeletedError < StandardError; end
 
@@ -74,6 +74,12 @@ module Service
           "applied) and cannot be deleted. Settle, refund or cancel #{open_count == 1 ? 'it' : 'them'} first.",
           count: open_count
         )
+      end
+
+      # Gifts reserve paid time without creating an invoice or starting a term.
+      if GiftRedemption.held.where(member_id: member.id).exists?
+        raise HeldGiftError,
+          "#{member.fullname} has a held gift certificate and cannot be deleted. Review the gift in Payment History."
       end
 
       before = member.attributes.dup

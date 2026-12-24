@@ -1,5 +1,11 @@
 # Card assignment
 
+After assignment commits, [held gift certificates](gift-certificates.md)
+apply once in creation order before open invoices. Each release rechecks
+individual eligibility and commits expiration, paid credit and audit together.
+If a gift remains held for review, check the hold reason and use the documented
+retry. Do not repeat a successful card assignment.
+
 `POST /api/admin/cards` requires an active, unexpired administrator or board
 member for every assignment, including legacy reader imports. The optional
 `source` field is audit-only; it cannot change authorization or identifier

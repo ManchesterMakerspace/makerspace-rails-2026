@@ -59,6 +59,11 @@ class Card
 
   # Run only after the assignment transaction commits.
   def perform_assignment_effects!
+    begin
+      GiftMembership.release_held!(member_id)
+    rescue Mongo::Error => error
+      Rails.logger.error("[Card] held gift processing failed member_id=#{member_id} error=#{error.class}")
+    end
     settle_open_member_invoices
     enqueue_member_provisioning
     HouseholdSetupReminder.notify(member, trigger: :fob)
