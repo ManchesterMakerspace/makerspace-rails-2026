@@ -17,6 +17,12 @@ class Admin::MembersController < AdminController
   end
 
   def update
+    if (params[:renewal_reason] || params[:renewalReason]) == GiftRedemption::REASON
+      GiftMembership.redeem!(@member.id, actor: current_member, attributes: update_member_params,
+        reference: params[:renewal_reason_description] || params[:renewalReasonDescription])
+      return render json: @member.reload, serializer: MemberSerializer, adapter: :attributes, include_provisioning: true
+    end
+
     before = @member.attributes.dup
     previous_rm_shop_ids = rm_shop_ids_for(@member)
     date = @member.expirationTime

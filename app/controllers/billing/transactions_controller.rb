@@ -1,6 +1,8 @@
 class Billing::TransactionsController < BillingController
+    include GiftTransactionHistory
     include SlackService
     before_action :transaction_params, only: [:create]
+    before_action :reject_gift_refund!, only: :destroy
     before_action :verify_customer
 
     def create
@@ -51,9 +53,9 @@ class Billing::TransactionsController < BillingController
     def index
       # Can only view transactions for your own invoices
       # Transactions & Invoices are stored on different servers so we need to pull both in
-      transactions = ::BraintreeService::Transaction.get_transactions(@gateway, construct_query, transaction_limit)
-
-      return render_with_total_items(transactions, { each_serializer: BraintreeService::TransactionSerializer, adapter: :attributes })
+      render_history(current_member) do |limit|
+        ::BraintreeService::Transaction.get_transactions(@gateway, construct_query, limit)
+      end
     end
 
     def destroy
@@ -87,6 +89,7 @@ class Billing::TransactionsController < BillingController
     end
 
     def verify_customer
+      return if action_name == 'index' && current_member.customer_id.blank? && GiftRedemption.where(member_id: current_member.id).exists?
       raise Error::Braintree::MissingCustomer.new unless current_member.customer_id
     end
 
@@ -128,16 +131,6 @@ class Billing::TransactionsController < BillingController
         query_array(transaction_query_params[:transaction_status], search.status) unless transaction_query_params[:transaction_status].nil?
         query_array(transaction_query_params[:payment_method_token], search.payment_method_token) unless transaction_query_params[:payment_method_token].nil?
       end
-    end
-
-    def transaction_query_params
-      # The React client sends camelCase minAmount/maxAmount via a raw request
-      # helper that bypasses the generated API client's snake_case conversion.
-      # Accept both spellings so the filter doesn't silently no-op.
-      query_params = params.permit(:start_date, :end_date, :refund, :type, :min_amount, :max_amount, :minAmount, :maxAmount, :limit, :transaction_status => [], :payment_method_token => [])
-      query_params[:min_amount] ||= query_params.delete(:minAmount)
-      query_params[:max_amount] ||= query_params.delete(:maxAmount)
-      query_params
     end
 
     def transaction_limit

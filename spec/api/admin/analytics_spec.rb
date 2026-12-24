@@ -16,7 +16,7 @@ describe 'Analytics API', type: :request do
             properties: { date: { type: :string, format: :date }, activeMember: { type: :integer }, nonMember: { type: :integer } } } },
           reasons: { type: :array, items: { type: :object, required: %w[reason count estimated],
             properties: {
-              reason: { type: :string, description: 'Payment reasons are subscription, braintree_prepaid (one-time Braintree) and cash_check (offline payment).' },
+              reason: { type: :string, description: 'Payment reasons are subscription, braintree_prepaid (one-time Braintree), cash_check (offline payment) and gift_certificate.' },
               count: { type: :integer }, estimated: { type: :integer }
             } } }
         }

@@ -1,5 +1,26 @@
 # Production jobs, tasks, and services
 
+## Gift certificate renewals
+
+`Admin::MembersController#update` invokes `GiftMembership.redeem!` synchronously
+for the [gift renewal reason](gift-certificates.md). It serializes against card
+assignment and calls `GiftRedemption.claim!` in a retryable paid-credit transaction.
+Invalid terms, household membership, reused references and failed audit writes
+abort the operation. A held gift reserves its ID and records an audit event.
+On application, the expiration, `gift_certificate` attribution in `ActiveFobs`,
+`MembershipPaidCredit.credit_gift!` ledger entry and audit commit together.
+Normal renewal Slack notifications follow commit and omit the reference.
+
+After card assignment commits, `Card#perform_assignment_effects!` runs
+`GiftMembership.release_held!` before settling open invoices. A failed application
+stays held for [manual review and retry](gift-certificates.md#applied-and-held-gifts).
+No recurring work or new admin job is needed.
+
+The `GiftTransactionHistory` controller concern combines `GiftTransaction` rows
+with scoped processor results, applying filters and a shared result limit.
+Gift details are local. Both refund paths reject the prefix before contacting
+the processor. Billing access and existing session gates still apply.
+
 ## Active fobs and expiration changes
 
 On demand, `ActiveFobs` selects active cards once for both analytics distributions. Its holder lookup applies the same eligibility and Eastern day boundaries to Members. Reason filtering classifies each eligible fob with the same evidence as the snapshot, including estimates, before deduplicating member IDs. `FobExpirationReasons` reads projected member and household records, matching payment coverage and audit history in batches. It prefers recorded reasons for that expiration, then exact events, then estimates from payment history, active earned membership, subscription or nonmember validity. A shared expiration follows the primary. Applied subscription invoices count as `subscription`. Other applied invoices count as `braintree_prepaid` when they have a transaction ID and `cash_check` otherwise. A historical offline invoice without a confirmation marker counts as estimated. Older `paid` reasons use matching invoice history. Missing payment methods without invoice evidence remain unrecorded. Ambiguous or missing evidence can remain unrecorded. These reads never update access or billing.

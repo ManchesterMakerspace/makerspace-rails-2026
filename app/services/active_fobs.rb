@@ -7,7 +7,7 @@ class ActiveFobs
   end
 
   REASONS = (MembershipExpirationChange::REASONS +
-    %w[subscription braintree_prepaid cash_check earned legacy_manual unrecorded]).freeze
+    %w[subscription braintree_prepaid cash_check gift_certificate earned legacy_manual unrecorded]).freeze
 
   def holders(date = nil, reason: nil)
     scope = date.nil? ? @cards : expiring_on(date)

@@ -32,6 +32,15 @@ class MemberSerializer < MemberSummarySerializer
   # to the member themself or to staff).
   attribute :is_fob_issuer
 
+  attribute :has_gift_redemptions, if: :include_gift_history? do
+    GiftRedemption.where(member_id: object.id).exists?
+  end
+
+  def include_gift_history?
+    viewer = instance_options[:viewer]
+    include_provisioning? || viewer&.id == object.id
+  end
+
   def is_fob_issuer
     object.fob_issuer?
   end

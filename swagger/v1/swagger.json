@@ -1317,6 +1317,10 @@
                 "type": "boolean",
                 "description": "Admin and board only: billed on a household plan with no household yet"
               },
+              "hasGiftRedemptions": {
+                "type": "boolean",
+                "description": "Include gift history even without a processor customer ID."
+              },
               "isFobIssuer": {
                 "type": "boolean",
                 "description": "Holds the fob-issuer checkout and may issue first key fobs"
@@ -1367,14 +1371,16 @@
               "manual",
               "complimentary",
               "class",
+              "gift_certificate",
               "nonmember",
               "correction",
               "other"
-            ]
+            ],
+            "description": "gift_certificate requires an individual renewal of 1, 3, 6 or 12 months with no other edits. Credits paid months on application, held until first fob."
           },
           "renewalReasonDescription": {
             "type": "string",
-            "description": "Required nonblank explanation for other. Visible in the staff audit log."
+            "description": "Required explanation for other. For gift_certificate send 1–64 ASCII letters or digits without GIFT-. Matches ignore case across all redemptions. Five-character references also match the end of longer ones in either order."
           },
           "renew": {
             "type": "number",
@@ -3327,6 +3333,19 @@
       "Transaction": {
         "type": "object",
         "properties": {
+          "source": {
+            "type": "string",
+            "description": "gift_certificate for a local $0.00 redemption. Gift IDs start with GIFT- and cannot be refunded."
+          },
+          "months": {
+            "type": "integer",
+            "description": "Membership term for a gift."
+          },
+          "holdReason": {
+            "type": "string",
+            "x-nullable": true,
+            "description": "Staff review reason for a held gift, if any."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -3356,6 +3375,8 @@
             "type": "string",
             "enum": [
               "authorization_expired",
+              "held",
+              "redeemed",
               "authorized",
               "authorizing",
               "settlement_pending",
@@ -3421,6 +3442,20 @@
           },
           "paymentMethodDetails": {
             "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "gift_certificate"
+                    ]
+                  }
+                }
+              },
               {
                 "$ref": "#/components/schemas/CreditCardSummary"
               },
@@ -5930,7 +5965,7 @@
                         "properties": {
                           "reason": {
                             "type": "string",
-                            "description": "Payment reasons are subscription, braintree_prepaid (one-time Braintree) and cash_check (offline payment)."
+                            "description": "Payment reasons are subscription, braintree_prepaid (one-time Braintree), cash_check (offline payment) and gift_certificate."
                           },
                           "count": {
                             "type": "integer"
@@ -6482,7 +6517,17 @@
           "Transactions"
         ],
         "operationId": "adminListTransaction",
+        "description": "Combines processor transactions with local gift redemptions. Gift status filters are Held and Redeemed.",
         "parameters": [
+          {
+            "name": "memberId",
+            "in": "query",
+            "required": false,
+            "description": "Scope to this member, including those without a customer ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "startDate",
             "in": "query",
@@ -6576,6 +6621,12 @@
           "200": {
             "description": "transactions found"
           },
+          "404": {
+            "description": "unknown member for transaction history"
+          },
+          "422": {
+            "description": "invalid transaction filters"
+          },
           "401": {
             "description": "User not authenticated"
           },
@@ -6606,6 +6657,9 @@
           "200": {
             "description": "transaction found"
           },
+          "404": {
+            "description": "unknown gift redemption"
+          },
           "401": {
             "description": "User not authenticated"
           },
@@ -6631,6 +6685,9 @@
           }
         ],
         "responses": {
+          "422": {
+            "description": "gift redemptions cannot be refunded"
+          },
           "204": {
             "description": "refund requested"
           },
@@ -7670,6 +7727,7 @@
           "Members"
         ],
         "operationId": "adminUpdateMember",
+        "description": "Gift certificate redemptions require a unique reference. Invalid, duplicate and household redemptions return 422 without renewing.",
         "parameters": [
           {
             "name": "id",
@@ -9449,6 +9507,7 @@
           "Transactions"
         ],
         "operationId": "listTransactions",
+        "description": "Own transactions including gift redemptions, even without a Braintree account if a gift exists. Gift status filters are Held and Redeemed.",
         "parameters": [
           {
             "name": "startDate",
@@ -9532,6 +9591,9 @@
           }
         ],
         "responses": {
+          "422": {
+            "description": "invalid transaction filters"
+          },
           "200": {
             "description": "transactions found"
           },
@@ -9615,6 +9677,9 @@
           }
         ],
         "responses": {
+          "422": {
+            "description": "gift redemptions cannot be refunded"
+          },
           "204": {
             "description": "refund requested"
           },
@@ -14842,6 +14907,7 @@
                 "subscription",
                 "braintree_prepaid",
                 "cash_check",
+                "gift_certificate",
                 "earned",
                 "legacy_manual",
                 "unrecorded"

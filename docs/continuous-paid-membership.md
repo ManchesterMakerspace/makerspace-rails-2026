@@ -11,7 +11,10 @@ start at zero.
 
 Invoice duration application credits the purchased quantity immediately,
 including prepaid terms and confirmed cash/check settlement. Payments held until
-the first fob count when released. Admin Renew, earned membership, joining a
+the first fob count when released. A [Gift Certificate](gift-certificates.md)
+renewal credits its full term once on application, even at $0.00. The application
+uses the ledger source `gift:GIFT-<reference>` and has no refundable amount.
+Other manual renewals, earned membership, joining a
 household, and other unpaid extensions add no months. Every expiration update
 checks the previous persisted expiration first; a late extension cannot restore
 an old balance. Revocation resets in the status-write transaction. Suspension

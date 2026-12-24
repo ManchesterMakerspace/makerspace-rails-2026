@@ -127,6 +127,13 @@ callbacks do not write this field.
 
 ### Membership payments (invoice processing)
 
+The [gift certificate](gift-certificates.md) branch of
+`PUT/PATCH /api/admin/members/:id` calls `Member#reactivate_for_payment!`
+on redemption. `GiftMembership.release_held!` calls it again after card
+assignment or a manual retry, once eligibility has been rechecked. These
+paths follow the same table below, including activation before a held term
+starts. Failed claims roll back any status changes.
+
 `Invoice#execute_invoice_operation` runs when a membership payment is processed,
 and again for held payments when a member's first card is issued. For an invoice
 with `resource_class: "member"` it first calls `Member#reactivate_for_payment!`:

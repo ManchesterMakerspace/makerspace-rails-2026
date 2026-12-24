@@ -248,6 +248,22 @@ class MembershipPaidCredit
       end
     end
 
+    # The member save already handled lapse/reset rules. A gift has no
+    # processor invoice, but is a paid application for ledger replay.
+    def credit_gift!(gift, previous_expiry)
+      document = document!(gift.member_id)
+      revoked = document['status'] == 'revoked'
+      delta = revoked ? 0 : gift.months
+      streak = document['continuous_paid_membership_streak_id'] || SecureRandom.uuid
+      start = previous_expiry && Time.at(previous_expiry.to_r / 1000)
+      entry!(document, source_key: "gift:#{gift.id}", action: 'application', action_key: 'applied',
+        streak_id: revoked ? "revoked:#{SecureRandom.uuid}" : streak,
+        months: gift.months, balance_delta: delta, paid_amount: gift.amount, currency: 'USD',
+        occurred_at: gift.applied_at, coverage_start: [start, gift.applied_at].compact.max,
+        coverage_end: Time.at(document['expirationTime'].to_r / 1000))
+      write_balance!(document, balance(document) + delta, streak: streak)
+    end
+
     def recipients_for(invoice, resource)
       if resource.is_a?(Group)
         (resource.household_member_ids + [resource.member&.id]).compact.uniq
@@ -304,6 +320,7 @@ class MembershipPaidCredit
     # Historical PayPal/deleted-invoice credits still have stable source IDs.
     # Record a confirmed refund without inventing an invoice or changing expiry.
     def refund_source!(source_key:, refund_id:, amount:, currency: 'USD', at: Time.current)
+      raise Error::UnprocessableEntity.new('Gift redemptions cannot be refunded.') if source_key.to_s.start_with?('gift:')
       amount = decimal(amount)
       unless source_key.to_s.present? && refund_id.to_s.strip.present? && amount.finite? && amount.positive?
         raise Error::UnprocessableEntity.new('A source, stable refund identity, and positive amount are required.')

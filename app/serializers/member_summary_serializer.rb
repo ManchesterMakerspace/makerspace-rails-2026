@@ -159,6 +159,7 @@ class MemberSummarySerializer < ActiveModel::Serializer
   def paid_pending_start
     return false if object.expirationTime.present?
     return true if object.subscription_id.present?
+    return true if GiftRedemption.held.where(member_id: object.id).exists?
 
     Invoice.where(
       resource_class: 'member',
