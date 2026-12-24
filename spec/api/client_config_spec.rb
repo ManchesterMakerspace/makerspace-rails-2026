@@ -13,10 +13,17 @@ RSpec.describe 'Public runtime configuration', type: :request do
             firebase_api_key: { type: :string }, firebase_project_id: { type: :string },
             firebase_auth_domain: { type: :string }, firebase_auth_type: { type: :string },
             wiki_url: { type: :string }, app_domain: { type: :string }, turnstile_site_key: { type: :string },
+            background_hue: { type: :integer, minimum: 0, maximum: 359, description: 'Optional portal background hue in degrees. Omitted for neutral or unsupported colors.' },
             volunteer_task_max_credit: { type: :number, description: 'Effective maximum when creating an ordinary volunteer task; existing task edits and volunteer events remain uncapped.' }
           }
-        before { allow(VolunteerTask).to receive(:max_credit_value).and_return(1.5) }
-        run_test! { |response| expect(response.parsed_body['volunteer_task_max_credit']).to eq(1.5) }
+        before do
+          allow(VolunteerTask).to receive(:max_credit_value).and_return(1.5)
+          allow(ENV).to receive(:[]).and_call_original
+          allow(ENV).to receive(:[]).with('BGCOLOR').and_return('#ff0000')
+        end
+        run_test! do |response|
+          expect(response.parsed_body).to include('volunteer_task_max_credit' => 1.5, 'background_hue' => 0)
+        end
       end
     end
   end

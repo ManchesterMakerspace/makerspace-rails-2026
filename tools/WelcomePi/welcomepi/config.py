@@ -161,6 +161,8 @@ class Settings:
     reservation_shops: tuple = ()
     reservation_token: str = field(default="", repr=False)
     rails_http_headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    iotplotter_feed_id: str = field(default="", repr=False)
+    iotplotter_api_key: str = field(default="", repr=False)
 
     @property
     def reservation_scope(self):
@@ -269,6 +271,8 @@ class Settings:
                    mqtt_cafile=env.get("MQTT_CAFILE") or None, insets=insets, font_stroke=stroke,
                    rails_uri=rails_base_url(env.get("RAILS_URI", "")),
                    rails_http_headers=parse_rails_headers(env.get("WELCOMEPI_RAILS_HTTP_HEADERS", "")),
+                   iotplotter_feed_id=env.get("IOTPLOTTER_FEED_ID", "").strip(),
+                   iotplotter_api_key=env.get("IOTPLOTTER_API_KEY", "").strip(),
                    reservation_hours=hours, reservation_tools=reservation_names(env.get("RESERVATIONS_TOOLS", "")),
                    reservation_shops=reservation_names(env.get("RESERVATIONS_SHOPS", "")),
                    reservation_token=env.get("WELCOMEPI_RAILS_TOKEN", "").strip(),

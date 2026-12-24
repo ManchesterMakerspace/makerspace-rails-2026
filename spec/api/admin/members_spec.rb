@@ -98,6 +98,7 @@ describe 'Admin::Members API', type: :request do
           firstname: "first",
           lastname: "last",
           email: new_email,
+          renewalReason: 'correction',
           expirationTime: Time.now.to_i * 1000,
           memberContractOnFile: true
         }}
@@ -108,7 +109,14 @@ describe 'Admin::Members API', type: :request do
         end
       end
 
-      response '422', 'invalid email rejected' do
+      response '422', 'missing reason, missing Other description or invalid member update' do
+        before { sign_in admin }
+        let(:id) { create(:member).id }
+        let(:updateMemberDetails) { { renew: 1, renewalReason: 'other' } }
+        run_test!
+      end
+
+      response '422', 'missing reason, missing Other description or invalid member update' do
         before do
           sign_in admin
           allow(ENV).to receive(:[]).and_call_original
@@ -129,6 +137,7 @@ describe 'Admin::Members API', type: :request do
           firstname: "first",
           lastname: "last",
           email: invalid_email,
+          renewalReason: 'correction',
           expirationTime: Time.now.to_i * 1000,
           memberContractOnFile: true
         }}
@@ -201,6 +210,7 @@ describe 'Admin::Members API', type: :request do
           firstname: "first",
           lastname: "last",
           email: "foo@foo.com",
+          renewalReason: 'correction',
           expirationTime: Time.now.to_i * 1000,
           memberContractOnFile: true
         }}
@@ -214,6 +224,7 @@ describe 'Admin::Members API', type: :request do
           firstname: "first",
           lastname: "last",
           email: "foo@foo.com",
+          renewalReason: 'correction',
           expirationTime: Time.now.to_i * 1000,
           memberContractOnFile: true
         }}
@@ -228,6 +239,7 @@ describe 'Admin::Members API', type: :request do
           firstname: "first",
           lastname: "last",
           email: "foo@foo.com",
+          renewalReason: 'correction',
           expirationTime: Time.now.to_i * 1000,
           memberContractOnFile: true
         }}

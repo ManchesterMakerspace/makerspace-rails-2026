@@ -15,6 +15,9 @@ from .state import INFORMATION_TITLES
 LOG = logging.getLogger(__name__)
 UID_POLL_SECONDS = 0.160
 NDEF_COMMANDS = (*INFORMATION_TITLES, "wild")
+# None means a completed inspection with no command. A failed read cannot
+# establish that the original tag was blank or unrelated.
+NDEF_INCOMPLETE = object()
 NDEF_RECORD_LOG_LIMIT = 16
 
 
@@ -165,19 +168,22 @@ def retry_type2(tag):
         magic, version, size, access = tag.read(0)[12:16]
     except TagCommandError as error:
         NDEF_LOG.info("NDEF Type 2 header read failed (code %d)", error.errno)
-        return None
+        return NDEF_INCOMPLETE
     if magic != 0xe1:
         NDEF_LOG.info("Type 2 tag missing NDEF capability container")
     elif version >> 4 != 1:
         NDEF_LOG.info("NDEF Type 2 unsupported mapping version 0x%02x", version)
+        return NDEF_INCOMPLETE
     elif not size:
         NDEF_LOG.info("NDEF Type 2 mapping declares zero capacity")
     elif access >> 4:
         NDEF_LOG.info("NDEF Type 2 mapping does not permit public reads")
+        return NDEF_INCOMPLETE
     else:
         message = tag.ndef
         if message is None:
             NDEF_LOG.info("NDEF Type 2 retry found no readable message in the %d-byte data area", size * 8)
+            return NDEF_INCOMPLETE
         return message
     return None
 
@@ -222,26 +228,26 @@ class NdefReader:
             for retry in (False, True):
                 target = self._ndef_target(uid, retry=retry)
                 if target is None:
-                    return None
+                    return NDEF_INCOMPLETE
                 # nfcpy would classify Classic cards as Type2Tag. Check the
                 # fresh selection every time, including after a failed read.
                 if target.sel_res in (b"\x08", b"\x18", b"\x88") and len(uid) in (4, 7):
                     octets = read_classic_ndef(self.frontend.device.chipset, uid, target.sel_res[0])
-                    return ndef_command(octets) if octets is not None else None
+                    return ndef_command(octets) if octets is not None else NDEF_INCOMPLETE
                 if retry:
                     if target.sel_res != b"\x00":
                         NDEF_LOG.info("NDEF Type 2 retry skipped, tag type changed")
-                        return None
+                        return NDEF_INCOMPLETE
                     # Skip optional vendor probes on the second pass.
                     tag = Type2Tag(self.frontend, target)
                     message = retry_type2(tag)
-                    if message is None:
-                        return None
+                    if message is None or message is NDEF_INCOMPLETE:
+                        return message
                 else:
                     tag = nfc.tag.activate(self.frontend, target)
                     if tag is None:
                         NDEF_LOG.info("NDEF unavailable at %s (tag activation failed)", self.source)
-                        return None
+                        return NDEF_INCOMPLETE
                     message = tag.ndef
                     if message is None and target.sel_res == b"\x00":
                         NDEF_LOG.info("NDEF unavailable on %s, polling again once", type(tag).__name__)
@@ -251,12 +257,12 @@ class NdefReader:
                         return None
                 if not message.is_readable:
                     NDEF_LOG.info("NDEF data on %s is not readable", type(tag).__name__)
-                    return None
+                    return NDEF_INCOMPLETE
                 return ndef_command(message.octets)
         except (ndef.DecodeError, nfc.tag.TagCommandError, nfc.clf.CommunicationError,
                 ValueError, IndexError, StructError) as error:
             NDEF_LOG.info("Unreadable NDEF at %s (%s)", self.source, type(error).__name__)
-        return None
+        return NDEF_INCOMPLETE
 
 
 class I2cReader(NdefReader):

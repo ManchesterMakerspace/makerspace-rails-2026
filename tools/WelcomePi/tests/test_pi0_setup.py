@@ -71,13 +71,13 @@ class BootProfile(unittest.TestCase):
                                 b'test="keep  console=ttyS0 here" video=DSI-1:800x480 '
                                 b'consoleblank=600 video=HDMI-A-1:1920x1080@60 console=ttyS0\r\n')
             originals = {p: p.read_bytes() for p in (config, cmdline)}
-            configure_boot.configure(root)
+            configure_boot.configure(root, connector="HDMI-A-1", mode="1280x720@60")
             self.assertIn("\n[all]\ndtoverlay=vc4-kms-v3d\nenable_uart=1\ndisable_fw_kms_setup=1\n", config.read_text())
             self.assertEqual(cmdline.read_text(),
                 'console=tty1 root=PARTUUID=abcd-02 rootwait test="keep  console=ttyS0 here" '
                 'video=DSI-1:800x480 video=HDMI-A-1:1280x720@60 consoleblank=0\n')
             first = {p: p.read_bytes() for p in originals}
-            configure_boot.configure(root)
+            configure_boot.configure(root, connector="HDMI-A-1", mode="1280x720@60")
             for path, original in originals.items():
                 self.assertEqual(path.read_bytes(), first[path])
                 self.assertEqual(path.with_suffix(".txt.welcomepi-backup").read_bytes(), original)

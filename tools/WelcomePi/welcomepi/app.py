@@ -17,7 +17,7 @@ from pymongo.errors import PyMongoError
 
 from urllib.error import HTTPError
 
-from . import feeds, polling
+from . import feeds, iotplotter, polling
 from .directory import DirectoryReader, directory_http_error
 from .attendance import Attendance
 from .data import RailsData, database_provider
@@ -37,13 +37,14 @@ from .data import PersonalSchedule
 from .state import ApprovalScope, CardMatch, Directory, EASTERN, INFORMATION_TITLES, PERSONAL_SECONDS, SLEEP_SECONDS, Screen, UTC, uid_key
 from .tool_tour import Tour
 from .web import WebState, serve, system_statistics
-from .web_board import FULL_HD, DisplayedBoard, WebBoard
+from .web_board import DisplayedBoard, WebBoard
 
 
 LOG = logging.getLogger(__name__)
 # Coalesce bursts, leaving time for the query and repaint within 30 seconds.
 CHANGE_REFRESH_SECONDS = 15
 IMPACT_SPOTLIGHT_SECONDS = 60
+TAP_BADGE_SECONDS = 2
 DIRECTORY_HOLD_SECONDS = 10 * 60
 
 
@@ -53,6 +54,7 @@ class LocalTap:
     at: float
     read_ndef: Event
     retap_visit: int | None = None
+    hour: int | None = None
 
 
 class Kiosk:
@@ -109,11 +111,15 @@ class Kiosk:
         self.latest_uid = self.preview_sequence = None
         self.local_tap = None
         self.visible_date = None
+        self.tap_badge = None
+        self.tap_badge_started = 0
+        self.tap_badge_phase = 0
         self.date_scan = None
         self.day = wall().astimezone(EASTERN).date()
         self.last_local_scan = float("-inf")
         self.last_reminder_activity = float("-inf")
         self.reader_connected = False
+        self.reporter = None
         self.reminder_requested = False
         self.visible_reminder = None
         self.drawn_generation = -1
@@ -413,9 +419,15 @@ class Kiosk:
         for uid in uids:
             self.accept(None, self.waiting.pop(uid_key(uid), ()), reason)
 
-    def accept(self, member, scans, reason="card or membership is ineligible", *, unidentified=False, ndef_pending=False):
-        for seq, local, at, source, record in scans:
+    def accept(self, member, scans, reason="card or membership is ineligible", *, unidentified=False,
+               ndef_pending=False, registered=False):
+        for seq, local, at, source, record, hour in scans:
             now = self.wall()
+            if hour is not None and self.clock() - at < PERSONAL_SECONDS:
+                if member and member.valid(now):
+                    self.reporter.count("cards_member", hour)
+                elif registered or member:
+                    self.reporter.count("cards_invalid", hour)
             if (local and self.screen.page == "tool" and self.tour and self.tour.claim == seq
                     and self.screen.visit == self.tour.visit and seq >= self.last_accepted):
                 self.clear_attendance()
@@ -507,6 +519,10 @@ class Kiosk:
         if not tap or tap.read_ndef is not request or uid != tap.uid or not request.is_set():
             return
         if (command != "wild" and command not in INFORMATION_TITLES) or self.directory_hold_until:
+            # Only the original authorized reader request can report a completed miss.
+            if (command is None and tap.hour is not None and not self.directory_hold_until
+                    and self.clock() - tap.at < PERSONAL_SECONDS):
+                self.reporter.count("cards_unregistered", tap.hour)
             self.cancel_ndef()
             return
         if not verified and (not self.trusted or self.legacy_barriers or self.clock() >= self.next_snapshot):
@@ -519,6 +535,8 @@ class Kiosk:
             return
         self.local_tap = None
         self.date_scan = None
+        if tap.hour is not None:
+            self.reporter.count(command, tap.hour)
         matched = command
         wild = command == "wild"
         if wild:
@@ -533,8 +551,8 @@ class Kiosk:
             if self.screen.visit != tap.retap_visit or self.screen.info_uid != uid:
                 return
             if not wild:
-                if command == self.screen.page == "skills" and self.screen.skills_days < 30:
-                    self.screen.skills_days = 7 if self.screen.skills_days == 1 else 30
+                if command == self.screen.page == "skills" and (days := self.screen.next_skills_days):
+                    self.screen.skills_days = days
                     self.screen.generation += 1
                 elif command == self.screen.page == "tool" and self.tour:
                     self.tour.advance(at)
@@ -559,6 +577,8 @@ class Kiosk:
             return
         error = future.exception()
         if isinstance(error, CancelledError):
+            if name == "cloud_image":
+                return  # A superseded layout needs no database retry.
             if name != "snapshot" or tag == self.epoch:
                 self.deferred(name)
             return
@@ -739,6 +759,7 @@ class Kiosk:
                           CardMatch.ABSENT: "No matching member card"}[match]
                 self.accept(member, self.waiting.pop(uid), reason,
                             unidentified=match is not CardMatch.LINKED,
+                            registered=match is not CardMatch.ABSENT,
                             ndef_pending=pending)
         elif tag[:2] == self.screen_tag():
             if name == "palette":
@@ -760,12 +781,22 @@ class Kiosk:
                 self.dirty = True
                 return
             if name == "information" and self.screen.page == "skills":
+                session = self.screen.skills
+                if session.reading != session.revision:
+                    return  # A newer MQTT notice already requires another read.
                 self.data["skills_error"] = bool(error)
+                self.dirty = True
                 if not error:
+                    # Each row is one visible tool. Only widen the opening read, never a refresh.
+                    fallback = {1: 7, 7: 30}.get(self.screen.skills_days)
+                    if fallback and "information" not in self.data and len(value) < 4:
+                        self.screen.skills_days = fallback
+                        self.load_skills(self.data["skills_end"])
+                        return
+                    session.accept(value)
                     self.data["information"] = value
                     if self.data.pop("cloud_error", False):
                         self.data.pop("cloud_tag", None)
-                self.dirty = True
                 return
             if name == "cloud_image":
                 if tag == self.data.get("cloud_tag"):
@@ -848,8 +879,14 @@ class Kiosk:
         self.rails.attendance_enabled = self.attendance.online = enabled
         self.set_board_rows("attendance_enabled", enabled)
 
-    def information_changed(self, collection, received):
+    def information_changed(self, collection, received, operation=None, checkout=None):
         self.feed_changed(collection)
+        if self.screen.skills and collection == "tool_checkouts":
+            if received >= self.screen.entered and self.screen.skills.change(operation, checkout):
+                if self.cloud_cancel is not None:
+                    self.cloud_cancel.set()
+                self.data.pop("cloud_tag", None)
+            return
         if self.screen.page in ("agenda", "welcome") and self.screen.member:
             if collection in ("reservations", "shops", "tools"):
                 self.agenda_changes.add("reservations")
@@ -955,6 +992,11 @@ class Kiosk:
 
     def scan(self, uid, local, at, source, record=None, *, after_paint=False, ndef_request=None):
         uid = uid_key(uid)
+        hour = None
+        if ndef_request is not None and self.reporter:
+            # PN532 timestamps are monotonic. Freeze the original hour before asynchronous work.
+            hour = iotplotter.hour_start(self.wall().timestamp() - (self.clock() - at))
+            self.reporter.count("cards_read", hour)
         self.local_tap = None
         self.date_scan = None
         if local:
@@ -977,9 +1019,11 @@ class Kiosk:
                         return
                     if not self.screen.wild and self.screen.page not in ("skills", "tool"):
                         if self.screen.page == "reservations":
-                            self.local_tap = LocalTap(uid, at, ndef_request)
+                            self.local_tap = LocalTap(uid, at, ndef_request, hour=hour)
                             self.resolve_retapped_information(uid)
                         else:
+                            if hour is not None:
+                                self.reporter.count(self.screen.page, hour)
                             NDEF_LOG.info("NDEF skipped, same information card retained current screen %r", self.screen.page)
                         return
                     retap_visit = self.screen.visit
@@ -988,7 +1032,7 @@ class Kiosk:
                         and self.tour.collect(self.sequence + 1, at)):
                     self.screen.show("board", at)
             if ndef_request is not None:
-                self.local_tap = LocalTap(uid, at, ndef_request, retap_visit)
+                self.local_tap = LocalTap(uid, at, ndef_request, retap_visit, hour)
         self.sequence += 1
         # A new card supersedes older lookups, even if it supplies no display name.
         # Consecutive local taps on the same card still run in their original order.
@@ -996,7 +1040,7 @@ class Kiosk:
             self.last_accepted = self.sequence
         self.latest_uid = uid
         self.preview_sequence = self.sequence if after_paint else None
-        self.waiting[uid].append((self.sequence, local, at, source, record))
+        self.waiting[uid].append((self.sequence, local, at, source, record, hour))
         if after_paint:
             self.uids_after_paint.add(uid)
         else:
@@ -1077,6 +1121,8 @@ class Kiosk:
                 self.cancel_ndef()
         elif kind == "reader_connected":
             self.reader_connected, = args
+            if self.reporter:
+                self.reporter.reader(self.reader_connected, self.wall().timestamp())
             if not self.reader_connected:
                 if self.local_tap and self.local_tap.read_ndef.is_set():
                     NDEF_LOG.info("NDEF read interrupted by reader disconnect")
@@ -1169,6 +1215,13 @@ class Kiosk:
         if self.screen.scope and self.screen.local and self.presented_agenda == self.screen_tag():
             self.submit("request_queue", self.screen_tag(), self.rails.approvable_requests, self.screen.scope, self.wall())
 
+    def load_skills(self, now):
+        session = self.screen.skills
+        session.reading = session.revision
+        self.data["skills_end"] = now
+        self.submit("information", self.screen_tag(), self.rails.skills, self.screen.skills_days, now,
+                    tuple(session.candidates))
+
     def refresh(self, now):
         tag, member = self.screen_tag(), self.screen.member
         if self.screen.local and member.reads_approver_assignment:
@@ -1196,7 +1249,7 @@ class Kiosk:
             end = self.data["busy_end"] - timedelta(days=self.data["busy_days"])
             self.submit("information", tag, self.rails.busy_slice, end)
         elif self.screen.page == "skills":
-            self.submit("information", tag, self.rails.skills, self.screen.skills_days, now)
+            self.load_skills(now)
             self.submit("palette", tag, portal.shop_colors, self.settings.rails_uri, self.settings.rails_http_headers)
         elif self.screen.page == "workshopactivity":
             rows = self.occupancy.activity(self.clock())
@@ -1231,6 +1284,7 @@ class Kiosk:
         if visit != self.visible_visit or (view == "board" and
                                            at - self.layout_started >= self.settings.layout_interval_minutes * 60):
             self.visible_visit = visit
+            self.tap_badge = None
             self.variant = self.next_variant[view]
             self.next_variant[view] = (self.variant + 1) % VARIANT_COUNT
             self.layout_started = at
@@ -1254,7 +1308,10 @@ class Kiosk:
         return self.data.get("layout_pages")
 
     def cloud_image(self, *layout):
-        tag = (*self.screen_tag(), *layout)
+        session = self.screen.skills
+        if session.loaded != session.revision:
+            return None
+        tag = (*self.screen_tag(), session.loaded, *layout)
         if self.data.get("cloud_tag") != tag:
             if self.cloud_cancel is not None:
                 self.cloud_cancel.set()
@@ -1291,8 +1348,12 @@ class Kiosk:
             if recovered:
                 self.dirty = True
             output = self.display.output
+            if output:
+                self.web_board.observe_rotation(getattr(output, "angle", None))
             if not output or idle or self.screen.page == "tool":
                 self.visible_date = None
+            if recovered or not output or self.display.lost_signal or not self.screen.local:
+                self.tap_badge = None
             if output and self.screen.page == "tool" and self.tour:
                 self.visible_reminder = None
                 if self.display.lost_signal:
@@ -1310,6 +1371,12 @@ class Kiosk:
                         self.screen.greeting = False
                         self.dirty = True
                 self.update_appearance(at)
+            # Flip only the badge while the rest of the member page is unchanged.
+            phase = int((at - self.tap_badge_started) // TAP_BADGE_SECONDS) % 2 if self.tap_badge else 0
+            if self.tap_badge and phase != self.tap_badge_phase and not (self.dirty or self.photo_dirty):
+                frames, position = self.tap_badge
+                output.present_strip(frames[phase], position)
+                self.tap_badge_phase = phase
             if not output or not (self.dirty or self.strip_dirty or self.photo_dirty or show_reminder):
                 return
             strip = lamp_strip(output.size, self.screen, self.variant, self.dimmed, self.settings.insets, self.lamps)
@@ -1335,12 +1402,12 @@ class Kiosk:
                 data = self.board_data if board else self.data
                 if self.screen.page == "skills":
                     data = {**data, "shop_colors": self.shop_colors, "draw_cloud": self.cloud_image}
-                bounds, dates = [], []
+                bounds, dates, badges = [], [], []
                 image, self.page_count = render(output.size, self.screen, now, data, self.page,
                                                 variant=self.variant, dimmed=self.dimmed,
                                                 insets=self.settings.insets, stroke=self.settings.font_stroke,
                                                 information_layout=self.information_layout, strip=strip, qr_bounds=bounds,
-                                                date_labels=dates)
+                                                date_labels=dates, tap_badges=badges)
                 if show_reminder:
                     panel = scan_reminder(output.size, self.settings.insets, self.settings.font_stroke,
                                           self.settings.scan_nfc_reminder_coverage_percent)
@@ -1355,13 +1422,25 @@ class Kiosk:
                     qr_visible = (x >= qr_x + side or x + prompt.width <= qr_x or
                                   y >= qr_y + side or y + prompt.height <= qr_y)
                 photo = self.composite_photo(image, bounds[0]) if qr_visible else None
-                if board and not self.dimmed and output.size == FULL_HD and (photo or not self.public_photo_token):
+                if board and not self.dimmed and output.size == self.web_board.size and (photo or not self.public_photo_token):
                     reusable_board = image
+                badge = badges[0] if badges and not self.display.lost_signal else None
+                if badge:
+                    frames, position = badge
+                    if panel:
+                        overlay, (x, y) = panel
+                        for frame in frames:
+                            frame.paste(overlay, (x - position[0], y - position[1]))
+                    if phase:
+                        image.paste(frames[phase], position)
                 if panel:
                     if reusable_board is not None:
                         image = image.copy()
                     image.paste(*panel)
                 output.present(image)
+                if badge and not self.tap_badge:
+                    self.tap_badge_started = self.clock()
+                self.tap_badge, self.tap_badge_phase = badge, phase
                 self.visible_date = (output, self.day, dates[0]) if dates else None
                 if (self.screen.local and self.screen.page == "agenda" and not self.screen.greeting
                         and not self.display.lost_signal and agenda_complete(data)
@@ -1555,6 +1634,10 @@ class Kiosk:
                 interval = float("inf") if self.screen.page in ("agenda", "welcome") else 15
             self.refresh(now)
             self.next_refresh = at + interval
+        elif (self.screen.skills and self.screen.skills.reading != self.screen.skills.revision
+              and ("information", self.screen_tag()) not in self.jobs):
+            # Coalesce a burst behind one active read without delaying the scheduled palette refresh.
+            self.load_skills(now)
         self.refresh_feeds(at, now)
 
     def wait_seconds(self):
@@ -1568,6 +1651,8 @@ class Kiosk:
         if self.cloud_cancel is not None:
             self.cloud_cancel.set()
         self.discard_scans(list(self.waiting), "kiosk stopped before verification")
+        if self.reporter:
+            self.reporter.close()
         self.work.shutdown(wait=False, cancel_futures=True)
         self.identity_work.shutdown(wait=False, cancel_futures=True)
         self.snapshot_work.shutdown(wait=True, cancel_futures=True)
@@ -1596,6 +1681,7 @@ def run(settings, display, stop, art_revision=lambda: 0):
     broker = Thread(target=listen_mqtt, args=(settings, kiosk.emit, stop, kiosk.stats), daemon=True, name="MQTT")
     web = Thread(target=serve, args=(kiosk.stats, stop), daemon=True, name="HTTP")
     try:
+        kiosk.reporter = iotplotter.start(settings, kiosk.stats)
         broker.start()
         web.start()
         kiosk.tick()

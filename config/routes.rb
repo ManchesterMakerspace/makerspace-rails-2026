@@ -349,6 +349,7 @@ Rails.application.routes.draw do
             get :member_growth
             get :member_losses
             get :active_members
+            get :active_fobs
             get :volunteer_summary
           end
         end

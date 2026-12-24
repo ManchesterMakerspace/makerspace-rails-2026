@@ -58,7 +58,7 @@ cd ~/WelcomePi
 sudo bash setup.sh install
 ```
 
-The installer installs the full KMS bindings and `kmsprint`, Pillow, PyMongo and DNS support, Paho MQTT, QR generation, I²C tools, serial and USB libraries, fonts, CA certificates, time-zone data and Python venv support. It creates the service account, installs the unit with I²C and UART access, and creates a mode-0600 `/etc/welcomepi.env` on first install. MongoDB, ChangeStream2MQTT and the broker run on their existing hosts.
+The installer installs the full KMS bindings, `kmsprint` and `edid-decode`, Pillow, PyMongo and DNS support, Paho MQTT, QR generation, I²C tools, serial and USB libraries, DejaVu Sans, CA certificates, time-zone data and Python venv support. It creates the service account, installs the unit with I²C and UART access, and creates a mode-0600 `/etc/welcomepi.env` on first install. MongoDB, ChangeStream2MQTT and the broker run on their existing hosts. It tries to install Roboto separately. If this fails a warning appears and DejaVu Sans remains available.
 
 **For an I²C reader**, run `sudo raspi-config nonint do_i2c 0` before the reboot in step 5. After reboot the default header bus appears as `/dev/i2c-1`. WelcomePi gets the chip's firmware identity at Linux address `0x24`. Some breakout manuals print the equivalent wire bytes `0x48` (write) and `0x49` (read). Linux configuration takes the 7-bit address. A UART-only or door-only installation can leave I²C disabled. [Raspberry Pi interface settings](https://www.raspberrypi.com/documentation/computers/configuration.html#i2c) · [NXP PN532 manual](https://www.nxp.com/docs/en/user-guide/141520.pdf)
 
@@ -77,7 +77,9 @@ The venv inherits the Pi distribution's **python3-pil** (Pillow) and **python3-k
 /opt/welcomepi/.venv/bin/python -c 'import sys, PIL, pykms, nfc; print(sys.prefix, PIL.__version__)'
 ```
 
-For the next boot, the installer enables the GPIO UART and full KMS, gives HDMI mode selection to the kernel, removes the GPIO serial login console and sets `video=HDMI-A-1:1280x720@60 consoleblank=0`. It keeps the first copies of `config.txt` and `cmdline.txt` beside the originals in `/boot/firmware`, with suffix `.welcomepi-backup`. On a stock Zero W, `enable_uart=1` stabilizes the mini UART clock and Bluetooth keeps its existing assignment. [KMS display mode](https://www.raspberrypi.com/documentation/computers/configuration.html#set-the-kms-display-mode) · [Primary UART configuration](https://www.raspberrypi.com/documentation/computers/configuration.html#configure-uarts)
+For the next boot, the installer enables the GPIO UART and full KMS, gives HDMI mode selection to the kernel, removes the GPIO serial login console and normally sets `video=HDMI-A-1:1280x720@60 consoleblank=0`. It keeps the first copies of `config.txt` and `cmdline.txt` beside the originals in `/boot/firmware`, with suffix `.welcomepi-backup`. On a stock Zero W, `enable_uart=1` stabilizes the mini UART clock and Bluetooth keeps its existing assignment. [KMS display mode](https://www.raspberrypi.com/documentation/computers/configuration.html#set-the-kms-display-mode) · [Primary UART configuration](https://www.raspberrypi.com/documentation/computers/configuration.html#configure-uarts)
+
+Run `sudo welcomepi-resolution` to see the panel's native resolution and the active resolution if different. To try the monitor's own mode, run `sudo welcomepi-resolution --reset-to-native`. To restore 720p60, run `sudo welcomepi-resolution --use-welcomepi-preferred`. Reboot when prompted and verify the new mode. Reinstalling reapplies 720p60 even on a headless Zero W. A combined setting such as a resolution with rotation may require review. [HDMI selection, backups and warnings](README.md#check-and-change-hdmi-resolution)
 
 ## 5. Configure the site connections and reboot
 
@@ -94,10 +96,11 @@ Replace the sample hostnames and every `REPLACE` value with site-provisioned set
 | `MLAB_URI` | Read-only Rails MongoDB URI. Include the database watched by ChangeStream2MQTT in the URI path, commonly `/makerauth`. |
 | `LEDGER_URI` | Read-only MongoDB URI with the actual Ledger database in its path. Include the correct `authSource` and TLS options where required in each URI. Percent-encode reserved characters in URI usernames and passwords. |
 | `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS`, `MQTT_USERNAME`, `MQTT_PASSWORD` | Broker and subscribe-only credentials for this Pi. The example uses TLS on port 8883 with the OS trust store. |
+| `IOTPLOTTER_FEED_ID`, `IOTPLOTTER_API_KEY` | Optional [hourly reader counts](README.md#hourly-reader-counts). Use a separate feed per Pi. Leave either value empty to disable. The installed unit supplies `RUNTIME_DIRECTORY` for restart recovery. An existing directory in `XDG_RUNTIME_DIR` takes precedence. |
 | `MQTT_CAFILE` | For a private CA, set the path to its public PEM certificate or CA bundle on the Pi, readable by `welcomepi`. [MQTT configuration](MQTT.MD#configure-the-pi) |
 | `MQTT_INSECURE`, `SNAPSHOT_INSECURE` | Use `1`, `yes`, or `true` (case-insensitive) to skip certificate and hostname verification for the corresponding connection. Other values and unset resolve to false and appear in the startup log. |
 | `WELCOMEPI_LOCATION_PATTERNS` | To welcome only selected doors, set a JSON list of case-insensitive regexes, e.g. `WELCOMEPI_LOCATION_PATTERNS='["^Main Entrance$"]'`. Matching uses `where`, then `reader`, then `blank:`. Leave unset to welcome all locations. An empty list disables door welcomes. A fresh check-in from any location dismisses an information card. |
-| `WELCOMEPI_NFC_PORT`, `WELCOMEPI_ROTATION` | Use `/dev/serial0` and `auto` for the initial setup. If the pixels need rotating for the physical mount, choose `left` or `right`. |
+| `WELCOMEPI_NFC_PORT`, `WELCOMEPI_ROTATION` | Use `/dev/serial0` and `auto` for the initial setup. If the pixels need rotating for the physical mount, choose `left` or `right`. Either direction also lays out the LAN board upright at 1080 × 1920. |
 | `WELCOMEPI_IDLE_DISPLAY` | Defaults to `black`, which displays solid black and keeps HDMI active after four idle hours. Set `standby` for HDMI standby. The installer disables console blanking on Lite. A Pi with a desktop also has a [desktop screen blanking setting](README.md#raspberry-pi-os-screen-blanking). |
 | `WELCOMEPI_INFORMATION_REFRESH_SECONDS` | Positive whole seconds between ordinary information-card reads. Defaults to 300 (five minutes). Tasks shares the hourly volunteer feed. A relevant MQTT change starts an earlier refresh within 30 seconds. |
 | `WELCOMEPI_RAILS_TOKEN` | Enter the token issued for this kiosk in Portal Settings to use protected volunteer feeds and the cached Eventbrite agenda. [Feed lifetimes and recovery](README.md#volunteer-board-and-eventbrite-agenda) |
@@ -123,6 +126,7 @@ timedatectl status
 i2cdetect -l
 readlink -f /dev/serial0
 cat /sys/class/drm/card*-HDMI-A-1/status
+sudo welcomepi-resolution
 kmsprint
 sudo bash setup.sh check
 ```
@@ -280,7 +284,7 @@ To commission camera overlays, configure the optional topic in `/etc/welcomepi.e
 | --- | --- |
 | Cannot reach the Pi | Check power at PWR IN, the 2.4 GHz SSID, wireless country, SSH settings and the DHCP lease. |
 | Package or Python import fails | Confirm the codename is `trixie` or `bookworm` and the architecture is `armhf`. Check package availability with `apt-cache policy python3-kms++ python3-pil` and confirm the venv interpreter under `/opt/welcomepi` is in use. Fix the package source or network and rerun `install`. |
-| Blank HDMI or wrong mode | Connect the powered monitor and select its input. Check `kmsprint`, the journal, and `grep -o 'video=HDMI-A-1:[^ ]*' /proc/cmdline`. The live kernel should report the 720p setting after reboot. For boot recovery, the workstation can copy the two `.welcomepi-backup` files back over their respective originals on the microSD boot partition. |
+| Blank HDMI or wrong mode | Connect the powered monitor and select its input. Check `sudo welcomepi-resolution`, `kmsprint`, the journal, and `grep -o 'video=HDMI-A-1:[^ ]*' /proc/cmdline`. The live kernel should report 720p after a standard install. Automatic mode selection removes that override. For boot recovery, the workstation can copy the two `.welcomepi-backup` files back over their respective originals on the microSD boot partition. |
 | **No Signal** after four idle hours | Tap an eligible fob once or check in at a welcome-enabled door. Allow a few seconds for the monitor to wake. If it stays dark, look for the accepted scan and **Welcome frame submitted** in the configured log. Check the cable and selected input if the journal reports a disconnected HDMI port. For a monitor that struggles to wake, set `WELCOMEPI_IDLE_DISPLAY=black` and restart `welcomepi.service`. |
 | I²C reader falls back to UART or MQTT-only | Check the breakout's mode and power, 3.3 V SDA/SCL wiring, `i2cdetect -l`, and `ls -l /dev/i2c-1`. On an existing installation, repeat steps 3 and 4 to install the updated service group permissions. A PN532 can stretch SCL during wake-up. If the hardware adapter times out, the serial fallback or a Linux `i2c-gpio` adapter on separate pins can be used. Set `WELCOMEPI_I2C_BUS` to the resulting device. [PN532 I²C driver](https://github.com/nfc-tools/libnfc/blob/master/libnfc/drivers/pn532_i2c.c) · [Pi overlay parameters](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README) |
 | UART reader fails or the fob does nothing | Check power, common ground, crossed TX/RX, HSU mode and `readlink -f /dev/serial0`. A UART listed in `/proc/consoles` is still a kernel console. For either transport, stop `welcomepi`, run `sudo bash setup.sh check`, then restart the service. If the handshake works, check the scan warning and member eligibility. [nfcpy serial reader setup](https://nfcpy.readthedocs.io/en/latest/topics/get-started.html) |

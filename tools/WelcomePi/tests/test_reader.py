@@ -359,12 +359,12 @@ class ReaderTests(unittest.TestCase):
         auth = b"\x60\x01" + MAD_KEY + uid
         chip.classic = {auth: b"\x14"}  # PN532 reports a sector authentication error.
         with self.assertLogs("welcomepi.reader.ndef", "INFO"):
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
         self.assertEqual([data[1:] for cmd, data in chip.commands if cmd == 0x40], [auth])
         chip.classic = {auth: b"\x00", b"\x30\x01": b"\x00\xff" + MAD1_SECTOR_2[1:16],
                         b"\x30\x02": b"\x00" + MAD1_SECTOR_2[16:]}
         with self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
         self.assertIn("CRC", "\n".join(log.output))
 
     def test_classic_uart_rejects_uid_swap_then_reads_mad2_and_a_large_sector(self):
@@ -390,7 +390,7 @@ class ReaderTests(unittest.TestCase):
             chip.read_register.return_value = 0x11
             chip.in_data_exchange.side_effect = lambda data, timeout: (bytearray(replies[bytes(data)]), False)
             self.assertEqual(device.read_uid(), uid)
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
             chip.in_data_exchange.assert_not_called()
             self.assertEqual(device.read_command(uid), "wild")
             activate.assert_not_called()
@@ -452,7 +452,7 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(chip.commands.count(read_all), 1)
         chip.type1_rid = b"\x11\x48\x09\x08\x07\x06"
         chip.targets.extend([b"\0", jewel])
-        self.assertIsNone(device.read_command(uid))
+        self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
         self.assertEqual(chip.commands.count(read_all), 1)
 
     def test_uart_uses_type_1_rid_and_rejects_incomplete_targets(self):
@@ -470,7 +470,7 @@ class ReaderTests(unittest.TestCase):
             self.assertIsNone(device.read_uid())
             self.assertIsNone(device.read_uid())
             self.assertEqual(device.read_uid(), uid)
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
             activate.assert_not_called()
             activate.return_value.ndef.octets = b"".join(ndef.message_encoder([ndef.TextRecord("rates")]))
             self.assertEqual(device.read_command(uid), "rates")
@@ -484,11 +484,11 @@ class ReaderTests(unittest.TestCase):
                 patch("nfc.ContactlessFrontend") as frontend, patch("nfc.tag.activate") as activate:
             device = reader.SerialReader("/dev/serial0")
             frontend.return_value.sense.side_effect = [other, None, card, card]
-            self.assertIsNone(device.read_command(uid))
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
             activate.assert_not_called()
             activate.return_value.ndef.octets = b"\xd1\x01\x40U"  # declared payload is missing
-            self.assertIsNone(device.read_command(uid))
+            self.assertIs(device.read_command(uid), reader.NDEF_INCOMPLETE)
             activate.return_value.ndef.octets = b"".join(ndef.message_encoder([ndef.TextRecord("CHECKINS")]))
             self.assertEqual(device.read_command(uid), "checkins")
             self.assertTrue(all(args[0].sel_req == uid for args, _ in frontend.return_value.sense.call_args_list))
@@ -515,7 +515,8 @@ class ReaderTests(unittest.TestCase):
 
                 device.frontend.exchange.side_effect = exchange
                 with self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
-                    self.assertEqual(device.read_command(uid), "wild" if replacement is card else None)
+                    expected = "wild" if replacement is card else reader.NDEF_INCOMPLETE
+                    self.assertEqual(device.read_command(uid), expected)
                 output = "\n".join(log.output)
                 self.assertIn("SAK=0x00 ATQA=0x0044 UID length=7", output)
                 self.assertNotIn(uid.hex(), output.lower())
@@ -526,11 +527,12 @@ class ReaderTests(unittest.TestCase):
     def test_type2_failure_distinguishes_missing_mapping_and_unreadable_memory(self):
         uid = bytes.fromhex("deadbeef")
         card = nfc.clf.RemoteTarget("106A", sens_res=b"\x04\x00", sel_res=b"\x00", sdd_res=uid)
-        for header, reason in [(bytes(16), "missing NDEF capability container"),
-                               (bytes(12) + b"\xe1\x20\x12\x00", "unsupported mapping"),
-                               (bytes(12) + b"\xe1\x10\x00\x00", "zero capacity"),
-                               (bytes(12) + b"\xe1\x10\x12\xf0", "does not permit public reads"),
-                               (nfc.clf.TimeoutError(), "header read failed")]:
+        for header, reason, expected in [
+                (bytes(16), "missing NDEF capability container", None),
+                (bytes(12) + b"\xe1\x20\x12\x00", "unsupported mapping", reader.NDEF_INCOMPLETE),
+                (bytes(12) + b"\xe1\x10\x00\x00", "zero capacity", None),
+                (bytes(12) + b"\xe1\x10\x12\xf0", "does not permit public reads", reader.NDEF_INCOMPLETE),
+                (nfc.clf.TimeoutError(), "header read failed", reader.NDEF_INCOMPLETE)]:
             device = reader.NdefReader()
             device.source = "local PN532 UART"
             device.frontend = Mock()
@@ -540,7 +542,7 @@ class ReaderTests(unittest.TestCase):
             else:
                 device.frontend.exchange.return_value = header
             with self.subTest(reason=reason), self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
-                self.assertIsNone(device.read_command(uid))
+                self.assertIs(device.read_command(uid), expected)
                 self.assertIn(reason, "\n".join(log.output))
                 # On retry we must stop at the header for an invalid mapping.
                 self.assertEqual(device.frontend.exchange.call_args.args[0], b"\x30\x00")
@@ -563,7 +565,8 @@ class ReaderTests(unittest.TestCase):
                 device.frontend.sense.return_value = target
                 activate.return_value = tag
                 with self.subTest(reason=reason), self.assertLogs("welcomepi.reader.ndef", "INFO") as log:
-                    self.assertIsNone(device.read_command(uid))
+                    expected = None if reason == "no NDEF data" else reader.NDEF_INCOMPLETE
+                    self.assertIs(device.read_command(uid), expected)
                 output = "\n".join(log.output)
                 self.assertIn(reason, output)
                 self.assertNotIn(uid.hex(), output.lower())

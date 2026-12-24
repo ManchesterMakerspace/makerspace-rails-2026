@@ -1,5 +1,11 @@
 # Production jobs, tasks, and services
 
+## Active fobs and expiration changes
+
+On demand, `ActiveFobs` selects active cards once for both analytics distributions. Its holder lookup applies the same eligibility and Eastern day boundaries to Members. Reason filtering classifies each eligible fob with the same evidence as the snapshot, including estimates, before deduplicating member IDs. `FobExpirationReasons` reads projected member and household records, matching payment coverage and audit history in batches. It prefers recorded reasons for that expiration, then exact events, then estimates from payment history, active earned membership, subscription or nonmember validity. A shared expiration follows the primary. Applied subscription invoices count as `subscription`. Other applied invoices count as `braintree_prepaid` when they have a transaction ID and `cash_check` otherwise. A historical offline invoice without a confirmation marker counts as estimated. Older `paid` reasons use matching invoice history. Missing payment methods without invoice evidence remain unrecorded. Ambiguous or missing evidence can remain unrecorded. These reads never update access or billing.
+
+`MembershipExpirationChange` validates admin renewal and date edits before saving. A missing reason or blank Other explanation returns 422. The member write and dedicated audit event share a MongoDB transaction and roll back together on failure. The explanation stays in the audit snapshot, outside Slack field changes. The paid lifecycle stores the reason alongside the expiration and clears stale attribution on changes. Applied invoices and earned renewals provide their own reason. No recurring job or backfill is needed.
+
 ## Virtual makerspace tour
 
 [TourController](../app/controllers/tour_controller.rb) invokes
@@ -120,10 +126,27 @@ reservation polls resolve display names from its cached members. Dimmed and slee
 kiosks continue LAN rendering from RAM.
 A background worker encodes the current public page
 at full brightness after HDMI presentation when a monitor is showing the board.
+The board is upright at 1080 × 1920 for either quarter-turn and 1920 × 1080
+otherwise. Automatic rotation retains the last detected orientation through
+standby and cable loss. A matching full-brightness public frame can be reused.
 An encoding failure keeps the last complete image available and retries after
 five seconds. If the port is occupied, the display continues operating and the
 listener retries after 30 seconds. Restarting the service clears the image and
 receipt statistics. [LAN viewer and statistics](../tools/WelcomePi/README.md#view-the-board-and-daemon-statistics-on-the-lan)
+
+[WelcomePi HDMI setup](../tools/WelcomePi/README.md#check-and-change-hdmi-resolution)
+installs `edid-decode`, attempts Roboto with DejaVu Sans as fallback, and installs
+`welcomepi-resolution` separately from runtime updates. Run it on the Pi to compare
+the selected monitor's EDID with active KMS dimensions. `--hdmi-port 0` or
+`--hdmi-port 1` overrides the configured selection for one run. With sudo,
+`--use-welcomepi-preferred` reapplies the installer policy of 720p60 on Zero W
+and automatic KMS selection on Pi 4B/5. `--reset-to-native` removes a simple
+resolution override on any board. Both use the installer lock, back up the original
+`cmdline.txt`, and warn when reboot is needed. A missing display reading does
+not block a known socket's boot setting. Ambiguous selection or conflicting
+options leave the mode intact and fail a standalone change. Installation warns
+and continues in those cases. A boot write failure stops either operation.
+The command reports directly to the terminal and never restarts the service.
 
 The standalone [WelcomePi systemd service](../tools/WelcomePi/welcomepi.service)
 runs `python -m welcomepi` on the entrance Pi. Install, start, stop, and inspect
@@ -188,8 +211,12 @@ before reserving weekday slots and limiting the results. Local taps advance the
 personal pages. The attached reader starts its own tap sequence. Most members see their
 open tool and group requests beside their current checkouts on tap two and Ledger details
 on tap three. Admins, Resource Managers and assigned reviewers reach details on tap two.
-The **Tap Again** box counts these screens until the final one. After a local agenda
-reaches HDMI, a worker reads actionable individual-tool requests within the member's
+When another personal screen follows, the **Tap Again** box starts with the
+current count (such as **1/2** or **2/3**) and alternates every two seconds
+with a bright red **Tap for More**. The final screen has no box.
+Only the box redraws, leaving the inactivity timer and eight-second content
+paging unchanged. After a local agenda reaches HDMI,
+a worker reads actionable individual-tool requests within the member's
 assigned shops and tools. Missing or failed results leave volunteer opportunities visible.
 Assignment changes invalidate cached results. Admins have maroon local screens and see
 host uptime, IPv4 addresses on active non-loopback interfaces and the installed script timestamp on their agenda.
@@ -243,7 +270,11 @@ The [Tool Discovery card](../tools/WelcomePi/README.md#tool-discovery) runs insi
 
 `tool_delivery` reads the public Rails tool page and selected photo, falls back to the Rails shortcode SVG and finally encodes the long public URL locally. A valid fob during the collectible requests a Slack DM with the visible image. The worker verifies ownership and the unique Slack link, checks checkout status for that member and tool, opens the DM, uploads a PNG and confirms sharing with Slack. It rechecks the owner and link before sharing. A successful receipt leads to **Card collected!** and the next tool. Errors leave the original deadline in force. There is no automatic retry or persistent receipt. Operators can [run the offline preview and Pi benchmark](../tools/WelcomePi/README.md#tool-discovery-commissioning).
 
-The `skills` card groups recent new sign-offs by public tool. Distinct taps expand its single-screen cloud of tools clustered and colored by workshop from 24 hours to seven and 30 days. The kiosk reads the palette over public HTTPS and uses its last successful colors or the bundled palette offline. The `busytimes` card reads only door timestamps, one 24-hour window at a time. It preserves completed slices on read failure and retries the missing slice on refresh. The `workshopactivity` card collects twelve ten-minute peaks per workshop from live MQTT and refreshes its view once a minute. All three run inside the existing kiosk daemon. [Activity card operation](../tools/WelcomePi/README.md#activity-cards)
+The `skills` card groups new sign-offs by public tool. Its opening read checks 24 hours, expanding to seven days and then 30 days while fewer than four distinct tools qualify. Each retap selects the next longer period among 3, 30, 60 and 90 days. Refreshes keep that period. A read failure shows **Sign-off data temporarily unavailable** and the kiosk retries on refresh. The single-screen cloud groups tools by workshop. The kiosk reads the palette over public HTTPS and uses its last successful colors or the bundled palette offline.
+
+For Skills, MongoDB sums 10 points per sign-off through 15 minutes, 4 through two hours, 2 through 24 hours and 1 thereafter. These display scores leave weekly impact totals unchanged. Fresh `tool_checkouts` MQTT events trigger an immediate background read while Skills is open. The last eligible insert received takes first place by one point through retaps and refreshes. A newer qualifying approval replaces it. Revoking or deleting the winning checkout clears its lead, and a new visit starts without a winner. The kiosk discards superseded reads and renders. [Live checkout updates](../tools/WelcomePi/MQTT.MD#what-crosses-the-broker)
+
+The `busytimes` card reads only door timestamps, one 24-hour window at a time. It preserves completed slices on read failure and retries the missing slice on refresh. The `workshopactivity` card collects twelve ten-minute peaks per workshop from live MQTT and refreshes its view once a minute. All three run inside the existing kiosk daemon. [Activity card operation](../tools/WelcomePi/README.md#activity-cards)
 
 The `impact` card combines makerauth sign-offs, net volunteer points, hosted events,
 verified tour tasks and new members with Ledger group quest completions and kudos.
@@ -315,6 +346,12 @@ queued batches without waiting between acknowledgements. A head older
 than 60 seconds yields HTTP 503. A missing revision or replaced generation yields
 410. Both workers can restart independently of legacy forwarding. See the
 [rollout and rollback procedure](../tools/WelcomePi/MQTT.MD#directory-rollout).
+
+The optional [IoTPlotter worker](../tools/WelcomePi/README.md#hourly-reader-counts) starts with the kiosk when both feed settings are valid. It reports local PN532 taps, eligible and ineligible member cards, unmatched tags and each display command to the station's feed via HTTPS. It sends only counts and hour-start timestamps, even during display sleep. Full quiet hours produce zeros. Incomplete hours with no taps leave gaps. After a two-minute verification allowance, the worker batches completed hours with any backlog. A five-second request timeout, network error, HTTP 408, 429 or server error triggers exponential retries from one minute to one hour. Other rejections retry hourly. HTTP 200 clears the submitted rows. Delivery failures, recovery, expiry and cache failures go to the kiosk log.
+
+The worker atomically saves current counts and up to 24 hours of pending history per feed in the first existing runtime directory (`XDG_RUNTIME_DIR`, then `RUNTIME_DIRECTORY`). Without one or on write failure the worker runs in memory. The installed systemd service preserves its private `/run/welcomepi` directory across restarts until a full stop or reboot. Existing stations need the updated host unit for this default. No Rails job or database write is involved.
+
+The worker updates **IOTPlotter** on `/stats.html` in memory. When configured, the latest attempt time links to the feed. Failures show a timeout or network reason, or the HTTP status and up to 1 KiB of response text with the API key redacted. An empty or unavailable body falls back to the HTTP reason. The next attempt clears the prior error. The LAN handler reads this state without contacting IoTPlotter. Restarting resets the displayed result and leaves the retry cache subject to the retention rules above.
 
 Reader discovery probes the enabled I²C adapter for PN532
 firmware, then tries UART. If neither responds it logs a warning and retries
@@ -908,7 +945,7 @@ job wrapper records `job_status_<admin key>` with a completion time and
 | `slack_profile_sync` | `slack:sync_profiles` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'SlackProfileSyncJob.perform_now'`. | Performs an expiration-only incremental sync. It selects members whose `expirationTime` is after the saved `slack_profile_sync_last_run_at` checkpoint and at or before the run time, randomizes that materialized list to distribute calls across members, then attempts to write `Expired` to their Slack custom-profile field. A Slack 429 response pauses the affected update for its `Retry-After` duration and is retried up to five times. On the first run, the lower bound is the Unix epoch. It does **not** reconcile active members or unrelated member-status changes. `slack_profile_sync_enabled` can skip the work. The API-displayed `slack:sync_profiles` task does not exist. See the partial-success warning below before relying on its count or status. |
 | `slack_channel_cache` | `slack:refresh_public_channel_cache` | `RAILS_ENV=production bundle exec rake slack:refresh_public_channel_cache` | Rebuilds Redis lookups for active public Slack channels, atomically promotes the staged cache, removes stale live entries, and stores cache metadata. The task calls the job synchronously, so it records status. |
 | `member_review` | `member_review` | `RAILS_ENV=production bundle exec rake member_review` | On Sunday in production, compiles membership exceptions (orientation, no purchase, PayPal, missing contracts, and members whose membership has ended but who still have an active rental, via `RentalLapseNotifier`), notifies affected members where applicable, queues contract emails, and posts a report to Member Relations. On other production days it exits successfully without a report. Only the job wrapper records status. |
-| `invoice_review` | `invoice_review` | `RAILS_ENV=production bundle exec rake invoice_review` | On Sunday in production, reports weekly invoice creation/settlement plus past-due, pending-settlement, and pending-refund cases to the treasurer. On other production days it exits successfully without a report. Only the job wrapper records status. |
+| `invoice_review` | `invoice_review` | `RAILS_ENV=production bundle exec rake invoice_review` | Posts the [weekly invoice review](#weekly-invoice-review) to the treasurer's Slack channel on Sundays in production. On other production days it exits successfully without a report, including when queued with **Run Now**. Only `InvoiceReviewJob` records status. |
 | `garbage_collect` | `gc` | `RAILS_ENV=production bundle exec rake gc` | Deletes invoicing Redis cache entries older than 30 days and reports success or failure to the logs channel. This does not invoke Ruby's memory garbage collector. Only the job wrapper records status. |
 | `db_backup` | `db:backup` | `RAILS_ENV=production bundle exec rake backup` | Runs `mongodump` against `MLAB_URI`, writes a dated archive below `dump/`, uploads it to the configured Google Drive backup folder, removes the temporary MongoDB config file, and reports to the logs channel. The API-displayed and Whenever-scheduled name `db:backup` does not currently exist; the working task is `backup`. Only the job wrapper records status. |
 | `card_expiration_check` | `card_on_file_expiration_check` | `RAILS_ENV=production bundle exec rake card_on_file_expiration_check` | Finds active subscribers whose Braintree cards expire in the current Eastern-time month, caches the affected count and card types in Redis until next month, DMs members who have Slack identities, and reports every affected member to Member Relations. Only the job wrapper records status. |
@@ -921,6 +958,22 @@ job wrapper records `job_status_<admin key>` with a completion time and
 | `rental_vacating_check` | `rental_vacating_check` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'RentalVacatingCheckJob.perform_now'`. | Reminds staff, in one Members Relations post, about rentals still `vacating` after their end date and rentals a member says they have vacated (`awaiting_verification`). It never changes a rental and posts nothing when none are waiting. Records its run status. |
 | `weekly_membership_report` | `weekly_membership_report` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'WeeklyMembershipReportJob.perform_now'` (any day), or add `(scheduled: true)` for the Saturday-only form. | Posts the [weekly membership report](#weekly-membership-report) to the membership and Members Relations channels, only while `weekly_membership_report_enabled` is on (off by default). Run now posts on any day but also needs the switch. Records its run status, except for a scheduled run on a day other than Saturday, which does nothing. |
 | `weekly_usage_report` | `weekly_usage_report` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'WeeklyUsageReportJob.perform_now'` (any day), or add `(scheduled: true)` for the Wednesday-only form. | Posts the [weekly usage report](#weekly-usage-report) to the membership channel, only while `weekly_usage_report_enabled` is on (off by default, separate from the membership report's switch). Run now posts on any day but also needs the switch. Records its run status, except for a scheduled run on a day other than Wednesday, which does nothing. |
+
+### Weekly invoice review
+
+The `invoice_review` task sends one **Weekly Invoice Review** to `slack_channel_treasurer` (default
+`treasurer`). **Created** and **Settled** count invoices by their respective dates in the last seven days.
+**Past due** includes older outstanding invoices for current members in good standing. All three totals
+appear even when zero. **Paid, awaiting settlement** and **Refund requests awaiting response** appear
+only when there are matching invoices, regardless of age.
+
+Each issue shows the invoice count and dollar total, followed by linked members with their counts and
+subtotals, largest first and then alphabetically. The final line combines deleted accounts by distinct
+member ID without displaying those IDs. Invoices with no member ID appear separately. As in invoice
+analytics, an invoice with a missing amount counts once and contributes $0.00. An invoice can appear
+in more than one section. The task reports errors to the logs channel and re-raises them.
+
+Hold the [Portal Settings wiki update](wiki-invoice-review.patch) until the report is deployed.
 
 ### Weekly membership report
 
@@ -1146,6 +1199,16 @@ dry run. Run production commands only when the task's effect is wanted.
 
 ## Supporting services
 
+[`PortalBackground.hue`](../app/services/portal_background.rb) runs synchronously
+for the React HTML shell and `GET /api/config`. It derives the rounded HSL hue
+(0–359) of [`BGCOLOR`](environment-vars.MD) using ChunkyPNG. Missing, invalid or
+achromatic colors return `nil`, so both responses omit the hue. This service has
+no database writes, network calls, scheduled work or status records.
+
+The [content security policy initializer](../config/initializers/content_security_policy.rb)
+generates a nonce per request for the shell's shortcode and appearance scripts.
+Rails shares it within the response. This adds no new policy directives or jobs.
+
 `Service::SlackConnector::ChannelErrorLogging` covers the Slack SDK's HTTP
 requests and channel-name lookup for both `SlackConnector.client` and
 `admin_client`, including direct SDK calls. Each `channel_not_found` error,
@@ -1199,6 +1262,7 @@ synchronous diagnostic invocation where one is useful.
 | `Service::GoogleDrive.upload_backup` | Do not call alone; use `RAILS_ENV=production bundle exec rake backup`. | Uploads the archive created by the backup task to Google Drive. Calling it directly requires an existing archive filename and does not create a database dump. |
 | `Service::MembershipExpirationNotice.run!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::MembershipExpirationNotice.run!'` | Performs the daily membership-expiration-notice scan and email sends described above. Outside production, it logs each candidate date window and the comma-delimited names (or `nil`) in the expiring-soon and expired lists. Prefer the job if admin-visible status is required. |
 | `Service::MemberReminders.run!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::MemberReminders.run!'` | Performs the fob-reminder and signup-reminder scans and sends the emails and Slack DMs described above, returning the number sent for each (`{ fob: n, signup: n }`); a reminder whose flag is off is skipped. Prefer the job if admin-visible status is required. |
+| `Service::InvoiceReviewReport.new.lines` | Called by `invoice_review`. | Builds the [weekly invoice review](#weekly-invoice-review) from invoice analytics and a bulk member lookup. Returns Slack text lines with decimal sums formatted to two places. It performs no writes or sends and propagates errors to the task. |
 | `Service::WeeklyMembershipReport.run!` | `RAILS_ENV=production bundle exec rails runner 'Service::WeeklyMembershipReport.run!'` | Builds and posts the [weekly membership report](#weekly-membership-report) to the membership and Members Relations channels and returns the number of messages sent (0 when there is nothing to show). A failed channel does not stop the other; `DeliveryError` is raised afterwards. It ignores the switch and the Saturday guard; prefer the job. Read-only apart from the Slack posts. |
 | `Service::WeeklyUsageReport.run!` | `RAILS_ENV=production bundle exec rails runner 'Service::WeeklyUsageReport.run!'` | Counts the active check-in names and posts the [weekly usage report](#weekly-usage-report) to the membership channel, returning the count. It ignores the switch and the Wednesday guard; prefer the job. Reads `checkins` only. |
 | `Service::MemberSoftDelete.delete!` and `.restore!` | Request-time only (**Delete Account** / **Restore Account** on a member profile: `POST /api/admin/members/:id/soft_delete` and `/restore`); no manual command. | Soft-deletes a duplicate or abandoned account: sets `merged_at`, which hides it from ordinary member queries and frees its email. It refuses a member with an active unexpired membership or live subscription, and one with an open invoice (no settlement date and not refunded, which includes a paid payment held for a fob). It then calls `Service::MemberAccess.full_deprovision(member, alert: false)`, which cancels the subscription, removes the member from Slack (`users.admin.setInactive`) and from the Resources and Transfer Share Drive folders (including a share under `google_previous_email`), turns on `silence_emails` and rotates the session token. If a Slack or Drive removal errors, or was skipped for a member who has that access, the delete stops with HTTP 422 and `manual_removal_required: true`; the admin removes them by hand and repeats the request with `manual_removal_confirmed=true`, which is recorded in the audit entry. On success the status becomes `inactive` (`revoked` and `suspended` are kept) and a `member_soft_deleted` audit entry is written and posted to the logs channel. Restore clears `merged_at` only; it does not change the status or re-provision access. Mail to a soft-deleted member is dropped by `ApplicationMailer` (see `email.MD`). |

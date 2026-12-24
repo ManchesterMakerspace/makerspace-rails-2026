@@ -197,6 +197,9 @@ class DoorFeed:
             if shared_feed and document is None:
                 return ("feed_change", collection)
             return ("resync",) if directory else None
+        if collection == "tool_checkouts" and ObjectId.is_valid(identifier):
+            # A grant needs a verifiable ID. Other notices can still invalidate the screen below.
+            return ("information_change", collection, monotonic, operation, ObjectId(identifier))
         if not directory:
             # The display worker re-reads its authoritative feed. Keep record fields off the queue.
             return ("information_change", collection, monotonic)

@@ -49,6 +49,19 @@ class LocationSettings(unittest.TestCase):
 
 
 class SyslogTests(unittest.TestCase):
+    def test_iotplotter_key_is_private_in_settings_and_both_log_destinations(self):
+        config = settings(IOTPLOTTER_API_KEY="  private-key  ", WELCOMEPI_SYSLOG_HOST="192.0.2.1",
+                          WELCOMEPI_SYSLOG_PORT="514")
+        self.assertNotIn("private-key", repr(config))
+        output = StringIO()
+        with patch("welcomepi.logs.SysLogHandler") as syslog, redirect_stderr(output), kiosk_logging(config):
+            logging.getLogger("welcomepi.config").warning("credential private-key")
+            formatter = syslog.return_value.setFormatter.call_args.args[0]
+        self.assertIn("credential [redacted]", output.getvalue())
+        lines = [formatter.format(c.args[0]) for c in syslog.return_value.handle.call_args_list]
+        self.assertIn("credential [redacted]", "\n".join(lines))
+        self.assertNotIn("private-key", output.getvalue() + str(lines))
+
     def test_rails_header_values_are_redacted_from_logs(self):
         config = settings(WELCOMEPI_RAILS_HTTP_HEADERS="X-Access-Secret:client-secret,X-Id:client-id")
         output = StringIO()
