@@ -21,6 +21,8 @@ from . import feeds, iotplotter, polling
 from .directory import DirectoryReader, directory_http_error
 from .attendance import Attendance
 from .data import RailsData, database_provider
+from .floorplan import FloorPlan, body_fields
+from .floorplan_render import draw_floorplan
 from .impact import WeeklyImpact, read_impact
 from .inputs import INFORMATION_SCREENS_BY_COLLECTION, listen_mqtt
 from .ledger import Details, LedgerData, Suggestion
@@ -28,7 +30,7 @@ from .logs import AVATAR_LOG, NDEF_LOG, SNAPSHOT_LOG, driver_detail
 from .occupancy import Artwork, Occupancy
 from . import portal
 from .cloud import draw_cloud
-from .reader import read_nfc
+from .reader import NDEF_COMMANDS, read_nfc
 from .recent import RecentCheckins
 from .render import VARIANT_COUNT, agenda_complete, agenda_ready, attendance_panel, information_pages, lamp_strip, render, scan_reminder, snapshot_tile
 from .snapshot import Snapshot, camera_name, load_snapshot
@@ -67,6 +69,7 @@ class Kiosk:
         self.events = Queue()
         self.snapshot_slot = Lock()
         self.snapshot_work = ThreadPoolExecutor(1, "camera-snapshot")
+        self.map_work = ThreadPoolExecutor(1, "floorplan-snapshot")
         self.pending_photo = self.active_photo = self.public_photo_token = None
         self.snapshot_source = self.photo_wait_reason = None
         self.pending_until = self.active_until = 0
@@ -75,6 +78,7 @@ class Kiosk:
         self.identity_work = ThreadPoolExecutor(2, "directory")
         self.jobs = {}
         self.screen = Screen(clock())
+        self.floorplan = FloorPlan(settings, self.screen.last_activity)
         self.tour = None
         hours = settings.reservation_hours
         self.screen.reservation_heading = f"Reservations in the next {hours:g} hour{'s' if hours != 1 else ''}"
@@ -176,12 +180,20 @@ class Kiosk:
         if event[0] == "camera_snapshot":
             _, message, payload = event
             source = f"Snapshot #{message.order} on {message.topic!r}"
-            if not self.snapshot_slot.acquire(blocking=False):
-                SNAPSHOT_LOG.info("%s ignored (another snapshot is still processing or waiting for a QR)", source)
+            mapped = bool(self.settings.snapshot_topics) and any(
+                self.floorplan.target(message.topic, body_fields(payload)[0]))
+            shared = self.snapshot_slot.acquire(blocking=False)
+            if mapped:
+                self.events.put(("map_camera", message, payload, shared))
+            if not shared:
+                if mapped:
+                    SNAPSHOT_LOG.info("%s routed to floor plan only (QR slot busy)", source)
+                else:
+                    SNAPSHOT_LOG.info("%s ignored (another snapshot is still processing or waiting for a QR)", source)
                 return
             self.snapshot_source = source
             try:
-                self.snapshot_work.submit(self.fetch_photo, message, payload)
+                self.snapshot_work.submit(self.fetch_photo, message, payload, mapped)
             except RuntimeError:  # Broker shutdown can overlap executor shutdown.
                 SNAPSHOT_LOG.info("%s ignored (snapshot worker is shutting down)", source)
                 self.release_snapshot()
@@ -193,15 +205,28 @@ class Kiosk:
         self.snapshot_source = None
         self.snapshot_slot.release()
 
-    def fetch_photo(self, message, payload):
+    def fetch_photo(self, message, payload, mapped, *, qr=True):
+        source = self.snapshot_source if qr else f"Map snapshot #{message.order} on {message.topic!r}"
+        thumbnail = None
         try:
-            image, caption = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, self.snapshot_source,
-                                           insecure=self.settings.snapshot_insecure)
+            image, caption = load_snapshot(payload, message.when, self.settings.snapshot_max_bytes, source,
+                                            insecure=self.settings.snapshot_insecure)
+            if mapped:
+                # Never resize the public QR image in place.
+                thumbnail = image.copy() if qr else image
+                thumbnail.thumbnail((640, 480))
         except Exception as error:
-            self.stats.unparsed(message, payload, str(error) or type(error).__name__)
-            self.release_snapshot()
+            thumbnail = None
+            if qr:
+                self.stats.unparsed(message, payload, str(error) or type(error).__name__)
+                self.release_snapshot()
+            else:
+                SNAPSHOT_LOG.warning("%s unavailable (%s)", source, type(error).__name__)
         else:
-            self.emit("photo_ready", Snapshot(image, caption, camera_name(message.topic)), self.clock() + 30)
+            if qr:
+                self.emit("photo_ready", Snapshot(image, caption, camera_name(message.topic)), self.clock() + 30)
+        if mapped:
+            self.emit("map_photo", message.order, thumbnail, qr)
 
     def report_photo_wait(self, at):
         if self.pending_photo is None:
@@ -518,7 +543,7 @@ class Kiosk:
         tap = self.local_tap
         if not tap or tap.read_ndef is not request or uid != tap.uid or not request.is_set():
             return
-        if (command != "wild" and command not in INFORMATION_TITLES) or self.directory_hold_until:
+        if command not in NDEF_COMMANDS or self.directory_hold_until:
             # Only the original authorized reader request can report a completed miss.
             if (command is None and tap.hour is not None and not self.directory_hold_until
                     and self.clock() - tap.at < PERSONAL_SECONDS):
@@ -561,7 +586,14 @@ class Kiosk:
         if self.screen.info_uid == uid and not (wild and self.screen.wild):
             NDEF_LOG.info("NDEF command %r retained current screen %r", matched, self.screen.page)
             return
+        if command == "floorplan" and self.floorplan.artwork is None:
+            NDEF_LOG.warning("Room map unavailable, ignoring floorplan card")
+            return
         self.screen.show_information(command, uid, at)
+        if command == "floorplan":
+            self.floorplan.tap(tap.at)
+            NDEF_LOG.info("NDEF command %r launching screen 'floorplan' (Room activity)", matched)
+            return
         self.screen.wild = wild
         title = self.screen.reservation_heading if command == "reservations" else INFORMATION_TITLES[command]
         NDEF_LOG.info("NDEF command %r launching screen %r (%s)", matched, command, title)
@@ -1007,6 +1039,9 @@ class Kiosk:
                     self.dirty = True
                 self.attendance.begin(uid, at)
             self.last_local_scan = at
+            self.floorplan.last_scan = max(self.floorplan.last_scan, at)
+            if self.screen.page == "floorplan" and self.screen.info_uid is None:
+                self.screen.show("board", at)
             self.last_reminder_activity = max(at, self.last_reminder_activity)
             self.reminder_requested = False
             self.last_display_activity = max(at, self.last_display_activity)
@@ -1018,6 +1053,8 @@ class Kiosk:
                     if ndef_request is None:
                         return
                     if not self.screen.wild and self.screen.page not in ("skills", "tool"):
+                        if self.screen.page == "floorplan":
+                            self.floorplan.tap(at)
                         if self.screen.page == "reservations":
                             self.local_tap = LocalTap(uid, at, ndef_request, hour=hour)
                             self.resolve_retapped_information(uid)
@@ -1070,7 +1107,8 @@ class Kiosk:
         self.local_tap = None
         self.date_scan = None
         self.clear_attendance()
-        if self.screen.info_uid is not None:
+        self.floorplan.last_scan = max(self.floorplan.last_scan, at)
+        if self.screen.info_uid is not None or self.screen.page == "floorplan":
             self.screen.show("board", at)
         if not can_greet:
             LOG.warning("Check-in at %s has no card UID or display name for a greeting", source)
@@ -1102,7 +1140,14 @@ class Kiosk:
 
     def handle(self, event):
         kind, *args = event
-        if kind == "photo_ready":
+        if kind == "map_camera":
+            self.floorplan.camera(*args)
+        elif kind == "map_photo":
+            order, image, shared = args
+            if not shared:
+                self.floorplan.downloading = False
+            self.floorplan.complete(order, image, self.clock())
+        elif kind == "photo_ready":
             self.pending_photo, self.pending_until = args
             self.photo_wait_reason = None
             if self.screen.page in ("board", "agenda") and not self.display.lost_signal:
@@ -1140,8 +1185,9 @@ class Kiosk:
                 if (self.reader_connected and self.screen.page == "board" and
                         message.tick - self.last_reminder_activity >= self.settings.min_scan_nfc_reminder_interval):
                     self.reminder_requested = True
-            accepted = self.occupancy.receive(message, payload, parsed_location)
-            if not accepted:
+            mapped = self.floorplan.sensor(message, payload)
+            accepted = self.occupancy.receive(message, payload, parsed_location or mapped)
+            if not accepted and not mapped:
                 self.stats.unparsed(message, payload)
             self.update_lamps(accepted)
         elif kind == "legacy_change":
@@ -1354,6 +1400,19 @@ class Kiosk:
                 self.visible_date = None
             if recovered or not output or self.display.lost_signal or not self.screen.local:
                 self.tap_badge = None
+            if output and self.screen.page == "floorplan":
+                self.visible_date = self.visible_reminder = None
+                plan = self.floorplan
+                photos = plan.photos_visible(self.screen)
+                if self.display.lost_signal:
+                    return
+                if self.dirty or plan.dirty or (photos and plan.layers and at >= plan.next_frame):
+                    output.present(draw_floorplan(output.size, self.settings.insets, plan, photos, at))
+                    plan.next_frame = at + max(1, plan.fade / 100)
+                    plan.dirty = False
+                self.dirty = self.photo_dirty = self.strip_dirty = False
+                self.retry_paint_at = 0
+                return
             if output and self.screen.page == "tool" and self.tour:
                 self.visible_reminder = None
                 if self.display.lost_signal:
@@ -1493,6 +1552,12 @@ class Kiosk:
     def tick(self):
         at, now = self.clock(), self.wall()
         self.screen.tick(at, now)
+        plan = self.floorplan
+        plan.tick(self.screen, at)
+        if plan.pending and not plan.downloading:
+            message, payload = plan.pending.pop(next(iter(plan.pending)))
+            plan.downloading = True
+            self.map_work.submit(self.fetch_photo, message, payload, True, qr=False)
         if self.tour and self.tour.visit != self.screen.visit:
             self.tour.close()
             self.tour = None
@@ -1535,6 +1600,7 @@ class Kiosk:
         self.expire_photos(at)
         if at >= self.next_decay:
             self.next_decay = at + self.settings.floorplan_decay_interval_seconds
+            plan.decay(at)
             if self.occupancy.decay(at):
                 self.update_lamps(True)
         if self.screen.member and not self.screen.member.valid(now):
@@ -1623,7 +1689,7 @@ class Kiosk:
         if self.recent_seed_due is not None and (self.connected or at >= self.recent_seed_due):
             self.recent_seed_due = None
             self.submit("recent", (), self.rails.recent, now)
-        if (at >= self.next_refresh and self.screen.page not in ("sleep", "board", "tool")
+        if (at >= self.next_refresh and self.screen.page not in ("sleep", "board", "tool", "floorplan")
                 and ("information", self.screen_tag()) not in self.jobs):
             if self.screen.info_uid is not None:
                 self.last_information_refresh = at
@@ -1656,6 +1722,7 @@ class Kiosk:
         self.work.shutdown(wait=False, cancel_futures=True)
         self.identity_work.shutdown(wait=False, cancel_futures=True)
         self.snapshot_work.shutdown(wait=True, cancel_futures=True)
+        self.map_work.shutdown(wait=True, cancel_futures=True)
         if self.snapshot_source is not None:
             SNAPSHOT_LOG.info("%s not displayed (kiosk is shutting down)", self.snapshot_source)
         self.web_board.close()

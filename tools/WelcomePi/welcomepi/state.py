@@ -308,7 +308,8 @@ class Screen:
             if self.page != "sleep":
                 self.show("sleep", at)
         elif ((self.page in ("welcome", "agenda", "checkouts", "details") and idle >= PERSONAL_SECONDS)
-              or (self.info_uid is not None and self.page != "tool" and at - self.entered >= INFORMATION_SECONDS)
+              or (self.info_uid is not None and self.page not in ("tool", "floorplan")
+                  and at - self.entered >= INFORMATION_SECONDS)
               or (self.member and not self.member.valid(now))):
             self.show("board", at)
         elif self.pending and at >= self.entered + HANDOFF_SECONDS:

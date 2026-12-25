@@ -263,7 +263,47 @@ To trace a delivery on the Pi, run `sudo journalctl -b -u welcomepi.service -f`.
 - **is unparsable** names the URL check that failed, such as a missing host or an invalid percent escape.
 - **parsed, fetch failed** gives the HTTP status, timeout or other download error. **parsed and fetched** gives the byte count. If the image then fails validation or decoding, **was fetched but cannot be displayed** gives the reason.
 - **display deferred** identifies what is keeping the photo off HDMI, such as a personalized page without a QR, a sleeping display or a disconnected cable. The next entry reports a change in that condition, the first successful display, or expiry after 30 seconds.
-- An **ignored** entry identifies an empty payload, a topic ending in `test`, or a delivery that arrived while the preceding photo was still being processed or waiting for a QR.
+- An **ignored** entry identifies an empty payload, a topic ending in `test`, or a busy QR slot with no matching room. **Routed to floor plan only** means the map can process the image while the QR slot is busy.
+
+## Room activity floor plan
+
+Tap a verified unassigned `floorplan` card to open **Room activity** on the physical screen. A second distinct tap refreshes the five-minute occupancy timer. Holding a card in place counts once. Fresh local sensor readings, camera motion and snapshot events also extend the visit. A different card or a fresh door check-in interrupts the map. The map closes when local occupancy expires, even on a card visit. The four-hour sleep rule still applies.
+
+To open the map automatically, set `LOCATION_NAME` to the station's local room names and enable the idle option in `/etc/welcomepi.env`. For example, a station in the Garage could use these settings.
+
+```sh
+LOCATION_NAME=Garage
+WELCOMEPI_FLOORPLAN_ON_IDLE=true
+WELCOMEPI_FLOORPLAN_IDLE_SNAPSHOTS=false
+WELCOMEPI_FLOORPLAN_IDLE_MINUTES=10
+WELCOMEPI_FLOORPLAN_OCCUPANCY_MINUTES=5
+WELCOMEPI_FLOORPLAN_SNAPSHOT_FADE_MINUTES=5
+```
+
+Restart `welcomepi.service` after editing. Both switches default to false. All three intervals take positive whole minutes. The automatic map can replace the awake public board after ten minutes without a fresh check-in or local card tap. Motion keeps the room occupied without restarting that delay. For example, a check-in at 2:00 followed by one local motion event at 2:08 displays the map from 2:10 to 2:13.
+
+Room colors use the workshop lamp rules below. For images, configure [camera snapshots](#camera-snapshots). The dedicated card shows available photos. Enable `WELCOMEPI_FLOORPLAN_IDLE_SNAPSHOTS` only where people passing the screen may see camera views. The switch controls visibility on the idle map. The Pi continues to receive and fetch images in the background. The LAN viewer keeps the public board and its usual QR photo behavior.
+
+The newest image covers overlapping areas, fades to white and then clears. A failed download immediately restores the affected room's activity color. See [room matching and snapshot timing](MQTT.MD#room-activity-map).
+
+### Edit the room map
+
+WelcomePi reads [floorplan.svg](welcomepi/floorplan.svg) once at startup, before connecting to MQTT. To keep a station's edits across software updates, copy that file to a location readable by the `welcomepi` service account and set `WELCOMEPI_FLOORPLAN_SVG_PATH=/etc/welcomepi/floorplan.svg` in `/etc/welcomepi.env` using the path to your copy. An empty setting uses the packaged map. Relative paths resolve beside the packaged file.
+
+After saving the SVG, run `sudo systemctl restart welcomepi.service`. A display rotation, MQTT reconnect or service reload reuses the map loaded at startup. The separate `FLOORPLAN_SVG_PATH` setting and reload command control the workshop strip.
+
+- Start with the existing SVG. Each floor has a group marked `data-rooms="true"`. Give each room a unique `id` and draw it as a `polygon` or `rect` directly in that group. Use plain numeric coordinates in the root `viewBox`. Apply any transforms to the coordinates before saving. Keep decorative paths and walls outside the room group.
+- Set `data-aliases` to additional space-separated MQTT names. Keep existing IDs and aliases when renaming a display label. Add a `text` element with `data-room` equal to the room ID in the same floor's labels group. Its `x` and `y` mark the center. The kiosk fits and outlines the text over live images. Omit the text for a camera zone that shares a label with another zone.
+- Set `data-portrait-viewbox` on the root for a different portrait canvas. Each top-level group's `data-portrait-offset` moves its shapes, labels and walls together by the specified X and Y distances. Omit both attributes to reuse one layout. The legend's `data-hint` places the photo status line.
+
+For example, add this shape to the room group and its text to the labels group of the same floor.
+
+```xml
+<rect id="Forge" x="20" y="30" width="44" height="26" data-aliases="Kiln1 Kiln2" />
+<text data-room="Forge" x="42" y="43">Hot shop</text>
+```
+
+Verify a test topic and both orientations after restarting. If the file is missing or fails validation, check `sudo journalctl -b -u welcomepi.service` for **Cannot load room map**. WelcomePi tries the bundled map. If both fail, the kiosk continues without the map.
 
 ## Workshop occupancy lamps
 
@@ -350,7 +390,8 @@ For **MIFARE Classic 1K or 4K**, use an NDEF writer that supports Classic. The k
 | Command | Information on screen |
 | --- | --- |
 | `tool` | [Tool Discovery](#tool-discovery) shows one tool, its floor and a collectible card. |
-| `wild` | Each distinct tap picks one of the ten information screens at random. This can pick the same screen twice. |
+| `floorplan` | [Room activity](#room-activity-floor-plan) shows the floor plan and recent camera images until local occupancy expires. |
+| `wild` | Each distinct tap picks one of the ten original information screens at random. The same screen can appear twice. The floor plan is excluded. |
 | `eventbrite` | Ongoing and upcoming Eventbrite and Google events in the portal’s 31-day public feed. Each row shows its name and time. Eventbrite rows also show ticket availability. A venue of “silent reminder” hides the occurrence. |
 | `tasks` | Available volunteer tasks, with task number, title, description, credit value, shop and prerequisite tools where applicable. |
 | `checkins` | Recorded door check-ins in the past 24 hours, newest first, including repeat visits. Each row shows the first name, last initial when known, and Manchester-local date and time. |
@@ -469,10 +510,12 @@ On each target model, verify the following using test accounts and fobs.
 6. On a commissioning kiosk, set `WELCOMEPI_LAYOUT_INTERVAL_MINUTES=1` and `WELCOMEPI_DIM_AFTER_MINUTES=1` in `/etc/welcomepi.env` and restart `welcomepi.service`. On the awake public board watch the QR visit each corner, compare the light and dark layouts, and scan the QR with a phone at room distance on both the bright and dim board. Where there is room, check that the QR extends past the colored title bar and that nearby labels remain fully visible. On a multipage board, keep the phone aimed at the QR through a page change and confirm it stays in place. Use eligible test taps to revisit the greeting, agenda and private details in both orientations. Check that the layout changes across visits, stays at normal brightness while reading, and preserves the required rows across the eight-second page cycle.
 7. Let the board dim again between trials. Try a fresh check-in from a history-only door, then a new local presentation of an unrecognized fob. Each should brighten the same page. Repeat with an eligible fob and confirm that the greeting appears at normal brightness. A held fob and replayed arrivals should allow the board to dim. Restore the installation's chosen values and restart the service after the check.
 
-8. On each commissioned reader transport (I²C and UART), use unassigned NDEF test tags. Try all ten information commands and `wild`, including a mixed-case URI and a text-only tag. With both record types on one tag, verify a recognized URI wins and an unrecognized URI allows an exact Text match. Check that a prefixed Text value fails. Compare the journal’s matched command and launched screen with HDMI, including for `wild`. Repeat with a blank tag and an assigned test fob. Confirm a long list pages and compare events and rates with the public portal. With at least two positive impact totals, watch the top statistic change after 60 seconds on the installed display.
+8. On each commissioned reader transport (I²C and UART), use unassigned NDEF test tags. Try all eleven information commands and `wild`, including a mixed-case URI and a text-only tag. With both record types on one tag, verify a recognized URI wins and an unrecognized URI allows an exact Text match. Check that a prefixed Text value fails. Compare the journal’s matched command and launched screen with HDMI, including for `wild`. Repeat with a blank tag and an assigned test fob. Confirm a long list pages and compare events and rates with the public portal. With at least two positive impact totals, watch the top statistic change after 60 seconds on the installed display.
 9. From a list screen try a different command tag, an eligible fob, a blank tag, and fresh check-ins from included and excluded doors. In standby or black-screen mode, tap a command tag and verify the list opens. In a quiet 15-minute session, remove and retap that same tag partway through. Check the board returns at the original deadline.
 10. On a commissioning kiosk with the information-card MQTT grants, open the tasks card. Edit a visible test task's description and verify the kiosk reloads it within 30 seconds of the change reaching the broker. To check the ordinary information-card timer, set `WELCOMEPI_INFORMATION_REFRESH_SECONDS=20` and restart the service. With the broker disconnected, open the Reservations card and verify that an edit to a visible test booking appears on its next refresh. Restore the connection and the usual interval afterward.
 
 11. On a commissioning Pi Zero, start without HDMI and open the LAN viewer. Reconnect the monitor and reload the viewer during a local greeting, a card session, and after dimming. Confirm the web image always shows the full-brightness public board. During a board page change, repeat the warm-cache fob test in step 3 and check the 500 ms greeting target while the Pi encodes the full-HD image. After a real door scan, compare the two scan times and the MQTT receipt times on `/stats.html`.
 
-The [wiki release patch](wiki-release.patch) updates **Check-In Activity**, **Troubleshooting** and **WelcomePi updates**. Release these pages once the entrance display runs all ten information screens with the updated Skills ranges and live scoring, the wildcard, the NDEF diagnostics, the **Tap for More** prompt, the board updates and the LAN viewer, the matching setup script and updater are deployed, and the cached Rails feeds are running on the pilot kiosk. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.
+For the floor plan, verify landscape and portrait HDMI with test feeds. Check that a fresh floor plan tap reveals images on a station with idle photos disabled. Try a second camera during a QR wait, a failed image, a check-in and an MQTT reconnect. Check that the LAN viewer stays on its board and the Pi remains responsive as images fade.
+
+The [wiki release patch](wiki-release.patch) updates **Check-In Activity**, **Troubleshooting** and **WelcomePi updates**. Release these pages once the entrance display runs the Room activity floor plan and the ten original information screens with the updated Skills ranges and live scoring, the wildcard, the NDEF diagnostics, the **Tap for More** prompt, the board updates and the LAN viewer, the matching setup script and updater are deployed, and the cached Rails feeds are running on the pilot kiosk. In a current WikiPages checkout, fetch `master`, apply the patch on a branch with `git apply --check` then `git apply`, and open the normal wiki pull request.

@@ -20,7 +20,7 @@ HOUR = 3600
 NOW = int(datetime(2026, 11, 1, 1, tzinfo=EASTERN, fold=0).timestamp())
 GRAPHS = {"cards_read", "cards_member", "cards_invalid", "cards_unregistered", "eventbrite", "tasks",
           "checkins", "rates", "reservations", "impact", "skills", "busytimes", "workshopactivity",
-          "tool", "wild"}
+          "tool", "wild", "floorplan"}
 
 
 def settings(feed=" 123 ", key=" private-key "):

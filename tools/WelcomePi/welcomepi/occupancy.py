@@ -177,6 +177,23 @@ class Lamp:
     opacity: float = 0
     history: bytearray = field(default_factory=lambda: bytearray([255] * 12))
 
+    def record(self, message, color, opacity):
+        if opacity:
+            self.readings[message.topic] = Reading(color, opacity, message.tick, message.order)
+        else:
+            self.readings.pop(message.topic, None)
+        self.update_appearance()
+
+    def decay(self, at):
+        previous = self.color, self.opacity
+        for topic, reading in list(self.readings.items()):
+            if at - reading.tick >= 60:
+                reading.opacity -= 30
+                if reading.opacity <= 0:
+                    del self.readings[topic]
+        self.update_appearance()
+        return previous != (self.color, self.opacity)
+
     def update_appearance(self):
         readings = self.readings.values()
         strongest = max(readings, key=Reading.color_priority, default=None)
@@ -228,11 +245,7 @@ class Occupancy:
                         if slot >= 0:
                             peak = lamp.history[slot]
                             lamp.history[slot] = max(0 if peak == 255 else peak, round(opacity))
-                    if opacity:
-                        lamp.readings[topic] = Reading(color, opacity, message.tick, message.order)
-                    else:
-                        lamp.readings.pop(topic, None)
-                    lamp.update_appearance()
+                    lamp.record(message, color, opacity)
                     return True
                 reason = "unparsable payload"
                 break
@@ -246,16 +259,7 @@ class Occupancy:
     def decay(self, at):
         changed = False
         for lamp in self.lamps.values():
-            previous = lamp.color, lamp.opacity
-            stale = [topic for topic, reading in lamp.readings.items() if at - reading.tick >= 60]
-            for topic in stale:
-                reading = lamp.readings[topic]
-                reading.opacity -= 30
-                if reading.opacity <= 0:
-                    del lamp.readings[topic]
-            if stale:
-                lamp.update_appearance()
-                changed |= previous != (lamp.color, lamp.opacity)
+            changed |= lamp.decay(at)
         return changed
 
     def snapshot(self):

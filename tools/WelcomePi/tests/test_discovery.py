@@ -101,6 +101,7 @@ class MapAndCard(unittest.TestCase):
                  *(ROOT / "welcomepi").glob("*.svg")]
         packed = release.pack({p.relative_to(ROOT).as_posix(): p.read_bytes() for p in paths})
         files = release.unpack(packed, release.digest(packed))
+        self.assertEqual(files["welcomepi/floorplan.svg"], (ROOT / "welcomepi/floorplan.svg").read_bytes())
         for floor in FLOORS:
             name = f"floor-{floor}.svg"
             self.assertEqual(files["welcomepi/" + name].replace(b"\r\n", b"\n"),

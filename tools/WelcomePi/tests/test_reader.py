@@ -174,6 +174,7 @@ class ReaderTests(unittest.TestCase):
             ([uri("https://example.org/WILD")], "wild"),
             ([uri("https://example.org/kiosk/BusyTimes")], "busytimes"),
             ([text("workshopactivity")], "workshopactivity"),
+            ([text("FloorPlan")], "floorplan"),
             ([text("checkins"), uri("https://example.org/home"), uri("https://example.org/TaSks"),
               uri("urn:rates")], "tasks"),
             ([text("checkins"), uri("https://example.org/tasks/")], "checkins"),
