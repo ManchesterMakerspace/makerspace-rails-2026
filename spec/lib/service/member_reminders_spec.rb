@@ -61,6 +61,31 @@ RSpec.describe Service::MemberReminders do
   end
 
   describe "fob reminder" do
+    it "uses the recipient's held gift date for the fob reminder and skips the signup reminder" do
+      member = pending_member(signed_up_days_ago: 20)
+      GiftRedemption.create!(id: 'GIFT-GC-1001', gift_certificate_id: 1001, member: member,
+                             actor: member, months: 3, created_at: days_ago(8))
+
+      expect(described_class.run!(at: at)).to eq(fob: 1, signup: 0)
+      expect(MemberMailer).to have_received(:fob_reminder).with(member.id.as_json, days_ago(8).to_date.iso8601)
+      expect(MemberMailer).not_to have_received(:signup_reminder)
+    end
+
+    it "suppresses the signup reminder even before the held gift's fob reminder is due" do
+      member = pending_member(signed_up_days_ago: 12)
+      GiftRedemption.create!(id: 'GIFT-OLD123', member: member, actor: create(:member), months: 1, created_at: days_ago(2))
+
+      expect(described_class.run!(at: at)).to eq(fob: 0, signup: 0)
+    end
+
+    it "keeps the original cutoff when a member with an older held gift pays again" do
+      member = paid_member(paid_days_ago: 8)
+      GiftRedemption.create!(id: 'GIFT-GC-1001', gift_certificate_id: 1001, member: member,
+                             actor: member, months: 1, created_at: days_ago(31))
+
+      expect(described_class.run!(at: at)).to eq(fob: 0, signup: 0)
+    end
+
     it "emails and Slack-DMs a member who paid 8 days ago and has no fob, and records it" do
       member = paid_member(paid_days_ago: 8)
       allow_any_instance_of(Member).to receive(:slack_user).and_return(double(slack_id: 'U123'))

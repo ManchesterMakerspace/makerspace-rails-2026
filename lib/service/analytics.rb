@@ -68,14 +68,19 @@ module Service
         )
       end
 
-      # Members that are in good standing, do not have an expiration date, and have invoices pending settlement
+      # A held gift belongs to its recipient even when they have no invoices.
+      def self.pending_member_ids
+        ::Service::Analytics::Invoices.query_settlement_pending.distinct(:member_id) |
+          GiftRedemption.held.distinct(:member_id)
+      end
+      private_class_method :pending_member_ids
+
       def self.query_membership_not_started(base = query_no_expiration)
-        base.where({ :id.in => ::Service::Analytics::Invoices.query_settlement_pending.pluck(:member_id).uniq })
+        base.where(:id.in => pending_member_ids)
       end
 
-      # Members that are in good standing, do not have an expiration date, and have no invoices pending settlement
       def self.query_no_membership(base = query_no_expiration)
-        base.where({ :id.nin => ::Service::Analytics::Invoices.query_settlement_pending.pluck(:member_id).uniq })
+        base.where(:id.nin => pending_member_ids)
       end
       
       # Members that do not have an expiration, regardless of whether they are waiting for orientation or haven't purchased anything
@@ -255,7 +260,8 @@ module Service
       end
 
       def self.query_past_due_conditions
-        { "due_date" => { "$lt" => Time.now }, "settled_at" => nil, "transaction_id" => nil, "membership_paid_confirmed_at" => nil }
+        { "due_date" => { "$lt" => Time.now }, "settled_at" => nil, "transaction_id" => nil,
+          "membership_paid_confirmed_at" => nil, "resource_class" => { "$ne" => "gift_certificate" } }
       end
       private_class_method :query_past_due_conditions
 
@@ -281,7 +287,7 @@ module Service
       end
 
       def self.query_past_due(base = Mongoid::Criteria.new(Invoice)) #invoice review and controller
-        base.where(:due_date.lt => Time.now, settled_at: nil, transaction_id: nil, membership_paid_confirmed_at: nil, :member_id.in => ::Service::Analytics::Members.query_total_members.pluck(:id))
+        base.where(query_past_due_conditions).where(:member_id.in => ::Service::Analytics::Members.query_total_members.pluck(:id))
       end
 
       def self.query_refunds_pending(base = Mongoid::Criteria.new(Invoice)) #invoice review and controller
@@ -289,7 +295,7 @@ module Service
       end
 
       def self.query_settlement_pending(base = Mongoid::Criteria.new(Invoice)) # invoice review
-        base.where(settled_at: nil, :transaction_id.ne => nil)
+        base.where(settled_at: nil, :transaction_id.ne => nil, :resource_class.ne => "gift_certificate")
       end
 
       def self.query_all_settled(base = Mongoid::Criteria.new(Invoice))
