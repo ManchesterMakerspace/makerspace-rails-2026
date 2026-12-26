@@ -28,6 +28,59 @@ RSpec.describe Service::EmailTemplate do
     end
   end
 
+  describe 'member orientation links' do
+    let(:url) { 'https://example.org/start?a=1&b=2' }
+    before { allow(ENV).to receive(:[]).with('MEMBER_ORIENTATION_URL').and_return(url) }
+
+    %i[welcome_email member_registered signup_reminder member_review_orientation].each do |name|
+      it "renders only the opted-in link in cached #{name} documents" do
+        allow(ENV).to receive(:[]).with(described_class::TEMPLATE_ENV_KEYS.fetch(name)).and_return('doc-123')
+        export_html('<p>Complete {{member_orientation_link}}.</p>')
+        rendered = described_class.render(name)
+        if name == :member_review_orientation
+          expect(rendered).to eq('Complete <https://example.org/start?a=1&amp;b=2|Member Orientation>.')
+        else
+          expect(Nokogiri::HTML.fragment(rendered).at_css('a')['href']).to eq(url)
+        end
+        allow(ENV).to receive(:[]).with('MEMBER_ORIENTATION_URL').and_return('javascript:bad')
+        rendered = described_class.render(name)
+        expect(rendered).to include('Complete Member Orientation.')
+        expect(rendered).not_to include('href', '{{')
+        expect(described_class.send(:default_document_content, name)).to include('{{member_orientation_link}}')
+        export_html('<p>Custom message</p>')
+        expect(described_class.render(name, {}, force_refresh: true)).not_to include('Orientation')
+      end
+    end
+
+    it 'leaves built-in wording unlinked when neither source supplies a URL' do
+      allow(ENV).to receive(:[]).with('MEMBER_ORIENTATION_URL').and_return(nil)
+      allow(ENV).to receive(:[]).with('DOC_MEMBER_REVIEW_ORIENTATION_ID').and_return(nil)
+      message = described_class.render(:member_review_orientation, { full_name: 'Test', open_house_schedule: 'Monday' }, fallback: true)
+      expect(message).to include('Monday to complete your new member orientation and receive')
+      expect(described_class.orientation_link('your orientation')).to eq('your orientation')
+    end
+
+    it 'preserves the original Slack wording in the fallback' do
+      allow(ENV).to receive(:[]).with('DOC_MEMBER_REVIEW_ORIENTATION_ID').and_return(nil)
+      message = described_class.render(:member_review_orientation, { full_name: 'Test', open_house_schedule: 'Monday' }, fallback: true)
+      expect(message).to include('<https://example.org/start?a=1&amp;b=2|complete your new member orientation>')
+    end
+
+    it 'links orientation in the signup reminder fallback' do
+      allow(ENV).to receive(:[]).with('EMAIL_SIGNUP_REMINDER_ID').and_return(nil)
+      message = described_class.render(:signup_reminder, { first_name: 'Test', portal_url: 'https://example.org' }, fallback: true)
+      expect(message).to include('>your orientation</a>')
+    end
+
+    it 'links the welcome and registration emails even before the invitee has an account' do
+      allow(ENV).to receive(:[]).with('EMAIL_WELCOME_ID').and_return(nil)
+      allow(ENV).to receive(:[]).with('EMAIL_MEMBER_REGISTERED_ID').and_return(nil)
+      [MemberMailer.welcome_email('invitee@example.org'), MemberMailer.member_registered(create(:member).id)].each do |mail|
+        expect(Nokogiri::HTML(mail.body.decoded).css('a').map { |a| a['href'] }).to include(url)
+      end
+    end
+  end
+
   describe '.render' do
     it 'caches the last valid content and metadata in Redis and sanitizes values' do
       export_html('<html><body><p>Reminder: {{reservation_title}}</p></body></html>')

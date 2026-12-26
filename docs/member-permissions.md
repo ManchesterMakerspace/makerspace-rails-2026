@@ -2,6 +2,10 @@
 
 Admins and board members can view Active Fobs via `GET /api/admin/analytics/active_fobs` and filter `GET /api/members` by `fobExpiresOn=YYYY-MM-DD` or `fobReason` using the reason code from the snapshot. Both filters intersect the normal member scope and return each holder once. When combined, both must match the same fob. Resource Manager directory access alone does not grant either capability. Existing admin update permissions apply to renewal reasons. Only staff with audit access can read Other explanations.
 
+## Member Orientation setting
+
+Only admins can save or clear `member_orientation_url` in Portal Settings → Templates. Rails checks this on the setting update even for board members. The destination is member-visible. This setting grants no access and adds no permission record.
+
 ## Virtual makerspace tour
 
 The [tour](public-catalog.md#virtual-makerspace-tour) has the same public

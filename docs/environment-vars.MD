@@ -11,6 +11,10 @@ folder, spreadsheet, customer, project, and Slack channel/team IDs are treated
 as identifiers rather than credentials. An optional variable can still be
 required to use the feature or task named in its purpose.
 
+## Member Orientation
+
+`MEMBER_ORIENTATION_URL` is an optional, member-visible HTTP or HTTPS URL without credentials. Use a shareable address with no secrets. A valid nonblank `member_orientation_url` in Portal Settings overrides it. Clearing the setting restores this default. An absent or invalid default leaves orientation as plain text when there is no override.
+
 ## WelcomePi entrance kiosk
 
 | Setting | Where to set it | Purpose |
