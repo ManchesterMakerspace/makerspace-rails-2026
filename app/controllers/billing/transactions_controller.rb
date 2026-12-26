@@ -17,6 +17,7 @@ class Billing::TransactionsController < BillingController
       if transaction_params[:invoice_id]
         invoice = Invoice.find(transaction_params[:invoice_id])
         raise ::Mongoid::Errors::DocumentNotFound.new(Invoice, { id: transaction_params[:invoice_id] }) if invoice.nil? || invoice.member_id != current_member.id
+        invoice.guard_gift_purchase!
       else 
         invoice_option = InvoiceOption.find(transaction_params[:invoice_option_id])
         raise ::Mongoid::Errors::DocumentNotFound.new(InvoiceOption, { id: transaction_params[:invoice_option_id] }) if invoice_option.nil?
@@ -59,11 +60,19 @@ class Billing::TransactionsController < BillingController
     end
 
     def destroy
+      # Freeze an owned gift locally before any processor lookup. The
+      # request itself is enough to prevent a competing redemption.
+      gift = GiftCertificate.find_by(transaction_id: params[:id], purchaser_id: current_member.id)
+      if gift
+        GiftCertificates::Refund.request!(gift.id, current_member)
+        return head :no_content
+      end
       transaction = ::BraintreeService::Transaction.get_transaction(@gateway, params[:id])
       # Can only request refund for own invoices
       invoice = Invoice.find_by(transaction_id: transaction.id, member_id: current_member.id)
       raise ::Mongoid::Errors::DocumentNotFound.new(Invoice, { transaction_id: transaction.id }) if invoice.nil?
 
+      invoice.guard_gift_purchase!
       description = invoice.name || invoice.description
       invoice.request_refund
 

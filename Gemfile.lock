@@ -301,6 +301,7 @@ GEM
     paypal-sdk-rest (1.7.6)
       multi_json (~> 1.0)
       xml-simple
+    pdf-core (0.10.0)
     pp (0.6.4)
       prettyprint
     prettyprint (0.2.0)
@@ -533,6 +534,7 @@ DEPENDENCIES
   nokogiri (~> 1.19.4)
   parallel_tests
   paypal-sdk-rest (~> 1.7)
+  pdf-core (~> 0.10.0)
   puma (~> 8.2)
   rack (>= 3.2.9)
   rack-cors (~> 3.0)
@@ -673,6 +675,7 @@ CHECKSUMS
   parallel (2.3.0) sha256=f75a3e904101ce6a1ccb6b8dc800cbafd42166d83330192438dcf29395167a6f
   parallel_tests (5.9.0) sha256=593169873cfeefe54f233103238cb3b078320e6eac0155d0f1107b39233f98f8
   paypal-sdk-rest (1.7.6) sha256=7af231eed2f4827c60af719026096b1065f2a1a9b84d8b861fff92dd2c787036
+  pdf-core (0.10.0) sha256=0a5d101e2063c01e3f941e1ee47cbb97f1adfc1395b58372f4f65f1300f3ce91
   pp (0.6.4) sha256=dfcb0fce700c41456265922884f9fe195d7fbb0674a3578e6c0f69588e82b570
   prettyprint (0.2.0) sha256=2bc9e15581a94742064a3cc8b0fb9d45aae3d03a1baa6ef80922627a0766f193
   prism (2.3.0-aarch64-linux-gnu) sha256=ff27b3b05bed81018e58ea5f2ecf581105e1e674364317e917546146d559a4d6

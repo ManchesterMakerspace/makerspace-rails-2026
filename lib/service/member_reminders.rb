@@ -58,16 +58,21 @@ module Service
         recent_ids = Invoice.where(resource_class: 'member', :transaction_id.nin => [nil, ''], :created_at.gte => window_start)
                             .distinct(:resource_id)
         member_ids = recent_ids.filter_map { |id| BSON::ObjectId.from_string(id.to_s) if BSON::ObjectId.legal?(id.to_s) }
+        member_ids |= GiftRedemption.held.where(:created_at.gte => window_start).distinct(:member_id)
         return 0 if member_ids.empty?
 
         sent = 0
         eligible(Member.where(:id.in => member_ids, :status.in => MEMBER_STATUSES)).each do |member|
           paid = Invoice.where(resource_class: 'member', :resource_id.in => [member.id.to_s],
                                :transaction_id.nin => [nil, '']).to_a
-          # A payment that was refunded, or is being refunded, is not a reason to ask for a fob.
-          next if paid.all? { |invoice| invoice.refunded || invoice.refund_requested.present? }
+          # The recipient's clock starts at redemption, even for a gift
+          # bought months earlier. Ignore invoices if every payment is being refunded.
+          gift_at = GiftRedemption.held.where(member_id: member.id).asc(:created_at).first&.created_at
+          invoice_at = paid.map(&:created_at).min if paid.any? { |invoice| !invoice.refunded && invoice.refund_requested.blank? }
+          first_payment = [invoice_at, gift_at].compact.min
+          next unless first_payment
 
-          paid_on = paid.map(&:created_at).min.in_time_zone(ZONE).to_date
+          paid_on = first_payment.in_time_zone(ZONE).to_date
           next unless due?(count: member.fob_reminder_count, last_sent_at: member.fob_reminder_last_sent_at,
                            elapsed_days: (today - paid_on).to_i, first_wait: first_wait, today: today)
 
@@ -87,6 +92,7 @@ module Service
         candidates.each do |member|
           # Any invoice at all means they have started to pay, so this is no longer an unfinished signup.
           next if Invoice.where(resource_class: 'member', :resource_id.in => [member.id.to_s]).exists?
+          next if GiftRedemption.held.where(member_id: member.id).exists?
           # A second adult who joined a household (or has an open invitation to join one) has no payment of their own and is
           # waiting for the household and their fob, not walking away from a signup.
           next if member.household_role.present?

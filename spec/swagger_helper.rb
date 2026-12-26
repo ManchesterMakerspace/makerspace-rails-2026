@@ -225,16 +225,17 @@ RSpec.configure do |config|
         subscriptionId: { type: :string, 'x-nullable': true },
         transactionId: { type: :string, 'x-nullable': true },
         planId: { type: :string, 'x-nullable': true },
-        resourceClass: { '$ref' => '#/components/schemas/InvoiceableResource' },
+        resourceClass: { type: :string, enum: %w[member rental fee household gift_certificate] },
         resourceId: { type: :string },
         quantity: { type: :number },
         discountId: { type: :string, 'x-nullable': true },
         memberName: { type: :string },
         memberId: { type: :string },
         refunded: { type: :boolean },
+        giftCertificateId: { type: :integer, description: 'Public certificate number for a gift purchase.' },
         refundRequested: { type: :string, 'x-nullable': true },
         resource: {
-          type: :object,
+          type: :object, nullable: true,
           oneOf: [
             { '$ref' => '#/components/schemas/Member' },
             { '$ref' => '#/components/schemas/Rental' }
@@ -533,7 +534,7 @@ RSpec.configure do |config|
       properties: {
         renewalReason: { type: :string, enum: %w[manual complimentary class gift_certificate nonmember correction other],
           description: 'gift_certificate requires an individual renewal of 1, 3, 6 or 12 months with no other edits. Credits paid months on application, held until first fob.' },
-        renewalReasonDescription: { type: :string, description: 'Required explanation for other. For gift_certificate send 1–64 ASCII letters or digits without GIFT-. Matches ignore case across all redemptions. Five-character references also match the end of longer ones in either order.' },
+        renewalReasonDescription: { type: :string, description: 'Required explanation for other. For verified legacy gift_certificate send 1–64 ASCII letters or digits without GIFT-. Portal codes, numbers and matching sale references are reserved. Matches ignore case across all redemptions. Five-character references also match the end of longer ones in either order.' },
         renew: { type: :number, 'x-nullable': true },
         subscription: { type: :boolean, 'x-nullable': true },
         firstname: { type: :string },

@@ -85,14 +85,30 @@ class Invoice
 
   search_in :name, member: %i[firstname lastname email]
 
-  validates :resource_class, inclusion: { in: OPERATION_RESOURCES.keys }, allow_nil: false
+  # The gift purchase service is the only creator. Do not expose this as
+  # an InvoiceOption or a resource that can execute renew=.
+  scope :without_open_gifts, -> { where('$nor' => [{ resource_class: 'gift_certificate', settled_at: nil }]) }
+  attr_accessor :issuing_gift
+  def gift_purchase?
+    resource_class == 'gift_certificate'
+  end
+
+  def guard_gift_purchase!
+    raise Error::UnprocessableEntity.new('Manage this invoice through Gift Certificates.') if gift_purchase?
+  end
+
+  validates :resource_class, inclusion: { in: OPERATION_RESOURCES.keys }, allow_nil: false, unless: :gift_purchase?
+  validate :gift_origin
+  def gift_origin
+    errors.add(:resource_class, 'requires a gift purchase') if gift_purchase? && (new_record? || resource_class_changed?) && !issuing_gift
+  end
   validates :operation, inclusion: { in: OPERATION_FUNCTIONS }, allow_nil: false
   validates_numericality_of :amount, greater_than: 0
   validates_numericality_of :quantity, greater_than: 0
   validates :resource_id, presence: true
   validates :due_date, presence: true
   validate :one_active_invoice_per_resource, on: :create, if: Proc.new { (resource_class == "member") }
-  validate :resource_exists, on: :create
+  validate :resource_exists, on: :create, unless: :gift_purchase?
 
   belongs_to :member
 
@@ -146,6 +162,7 @@ class Invoice
   end
 
   def past_due
+    return false if gift_purchase?
     if (self.settled || self.transaction_id || membership_paid_confirmed_at)
       false
     else
@@ -154,6 +171,7 @@ class Invoice
   end
 
   def submit_for_settlement(gateway=nil, payment_method_id=nil, transaction_id=nil)
+    guard_gift_purchase!
     reservation = Reservation.where(id: reservation_id).first if reservation_id.present? && payment_method_id
     if reservation
       ReservationService.send(:with_shop_locks, [reservation.shop_id, "member-#{member_id}"], ttl: 120) do
@@ -205,6 +223,7 @@ class Invoice
   end
 
   def settle_invoice
+    guard_gift_purchase!
     execute_invoice_operation
   end
 
@@ -308,6 +327,7 @@ class Invoice
     invoice = Invoice.find(invoice_id)
 
     unless invoice.nil?
+      invoice.guard_gift_purchase!
       # Destroy invoices for this subscription that are still outstanding.
       # Explicitly excludes fee invoices — shop charges survive subscription cancellation.
       unless invoice.resource.nil?
@@ -315,7 +335,7 @@ class Invoice
         invoice.resource.reload
       end
       Invoice.where(subscription_id: invoice.subscription_id, settled_at: nil, transaction_id: nil,
-        membership_paid_confirmed_at: nil, :resource_class.ne => 'fee').destroy unless invoice.subscription_id.nil?
+        membership_paid_confirmed_at: nil, :resource_class.nin => %w[fee gift_certificate]).destroy unless invoice.subscription_id.nil?
       !skip_notification && invoice.send_cancellation_notification
     end
   end
@@ -338,13 +358,14 @@ class Invoice
   def self.force_cancel(invoice_id)
     invoice = Invoice.find(invoice_id)
     return if invoice.nil?
+    invoice.guard_gift_purchase!
 
     Invoice.where(
       subscription_id: invoice.subscription_id,
       settled_at: nil,
       transaction_id: nil,
       membership_paid_confirmed_at: nil,
-      :resource_class.ne => 'fee'
+      :resource_class.nin => %w[fee gift_certificate]
     ).destroy
 
     unless invoice.resource.nil?
@@ -398,7 +419,7 @@ class Invoice
   def self.oldest_active_invoice_for_member_matching_amount(member_id, amount)
     target_amount = BigDecimal(amount.to_s)
 
-    where(member_id: member_id, settled_at: nil, transaction_id: nil, membership_paid_confirmed_at: nil)
+    where(member_id: member_id, settled_at: nil, transaction_id: nil, membership_paid_confirmed_at: nil, :resource_class.ne => 'gift_certificate')
       .asc(:created_at)
       .detect { |invoice| BigDecimal(invoice.amount.to_s) == target_amount }
   rescue ArgumentError
@@ -437,6 +458,7 @@ class Invoice
     claimed = collection.find_one_and_update(
       {
         _id: invoice_id,
+        resource_class: { '$ne' => 'gift_certificate' },
         settled_at: nil,
         membership_paid_confirmed_at: nil,
         :$and => [
@@ -572,7 +594,7 @@ class Invoice
   # (resource_class: "fee") store resource_id == member_id too (see
   # ShopFee), so an unscoped query here would treat an unrelated unpaid
   # shop fee as a "duplicate membership" and block legitimate membership
-  # invoice creation. The :resource_class.ne => 'fee' pattern already used
+  # invoice creation. The :resource_class.nin => %w[fee gift_certificate] pattern already used
   # elsewhere in this file (see active_invoice_for_resource below) is the
   # established precedent for this exact scoping concern.
   def one_active_invoice_per_resource

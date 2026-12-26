@@ -2,8 +2,32 @@
 
 ## Gift certificates
 
-Two top-level collections retain [redemption history](gift-certificates.md).
-Neither has a TTL. Preserve both when archiving members or reversing a deployment.
+Preserve all [gift records](gift-certificates.md) across deployments and account
+changes. No TTL applies. Run `bundle exec rake db:gift_certificate_indexes`
+before enabling gifts.
+
+- `giftcertificate` is a top-level collection. Integer `_id` starts at 1001 using
+  the existing `counter` document named `giftcertificate` plus 1000. Never reset
+  this sequence. The invoice is created first, in the same transaction, with
+  resource class `gift_certificate` and the decimal serial as resource ID.
+  Store purchaser and invoice IDs, plan, months, USD cents, signer, purchase and
+  settlement times, processor references, encrypted code and keyed digests,
+  lifecycle status, refund/review fields, recipient `member_id`, actor, channel
+  and redemption time. The optional `applied_expiration_at` captures the new
+  membership expiration when the credit is applied so delayed Treasurer
+  messages report the correct date. Delivery events and in-flight claims
+  are embedded fields with separate entries for each Slack destination.
+  Unique indexes cover invoice ID, code digest, purchaser plus request ID and
+  string transaction IDs (partial). Lookup indexes cover sale reference,
+  sale suffix, keyed code suffix, status plus descending creation time, purchaser
+  plus descending creation time, member plus descending redemption time, last
+  check and queued delivery events. Keep pending/failed rows for reconciliation.
+- The existing `system_configs` collection stores `gift_certificate_purchase_enabled`
+  and `gift_certificate_redemption_enabled` as string booleans. Missing keys
+  mean off. These settings and the expiration field need no index or backfill.
+- `gift_redemptions.gift_certificate_id` has a unique partial index for numeric
+  values. A portal claim uses `GIFT-GC-<number>` and has no legacy suffix.
+  Older documents omit this link and need no backfill.
 
 - `gift_redemptions` stores one local $0.00 transaction per uppercase
   `GIFT-<reference>` string `_id`, with `member_id`, `actor_id`, `months`,
@@ -16,9 +40,14 @@ Neither has a TTL. Preserve both when archiving members or reversing a deploymen
   complete reference) serializes concurrent claims. Different full references
   may share a suffix. Aborted claims roll back the increment.
 
+While deleting an account, `members.gift_deletion_started_at` blocks purchase
+and redemption. The operation releases this marker even on refusal. After a
+process crash, verify no cleanup is running and review membership and access
+before an operator clears an abandoned marker. No TTL or new member index applies.
+
 Applied gifts set `members.expiration_reason` to `gift_certificate`, use
 `gift:GIFT-<reference>` in the existing paid-credit ledger and record the
-transaction ID in audit snapshots. There is no embedded gift or processor invoice.
+transaction ID in audit snapshots. Only the original purchase has a processor invoice.
 
 ### Fob expiration attribution
 

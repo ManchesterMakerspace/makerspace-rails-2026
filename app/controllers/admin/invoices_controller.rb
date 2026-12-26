@@ -60,6 +60,7 @@ class Admin::InvoicesController < AdminOrRmController
     end
 
     invoices = @queries.length > 0 ? Invoice.where(@queries.reduce(&:merge)) : Invoice.all
+    invoices = invoices.without_open_gifts
     invoices = fee_invoices_only(invoices) unless invoice_admin?
     invoices = query_resource(invoices) # Query with the usual sorting, paging and searching
 
@@ -231,6 +232,7 @@ class Admin::InvoicesController < AdminOrRmController
 
   def find_invoice
     @invoice = Invoice.find(params[:id])
+    @invoice&.guard_gift_purchase!
     raise ::Mongoid::Errors::DocumentNotFound.new(Invoice, { id: params[:id] }) if @invoice.nil?
   end
 

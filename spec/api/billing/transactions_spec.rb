@@ -183,6 +183,7 @@ describe 'Billing::Transactions API', type: :request do
 
       tags 'Transactions'
       operationId "deleteTransaction"
+      description 'A gift purchase request immediately freezes the original certificate. Redeemed and unavailable certificates cannot be refunded.'
       parameter name: :id, in: :path, type: :string
 
       response '422', 'gift redemptions cannot be refunded' do

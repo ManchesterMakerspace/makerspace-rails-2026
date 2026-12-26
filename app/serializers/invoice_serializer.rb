@@ -22,6 +22,12 @@ class InvoiceSerializer < ApplicationSerializer
 
   has_one :member, serializer: MemberSerializer
 
+  attribute :gift_certificate_id, if: -> { object.gift_purchase? }
+
+  def gift_certificate_id
+    object.resource_id.to_i
+  end
+
   def settled
     object.settled || object.membership_paid_confirmed_at.present?
   end

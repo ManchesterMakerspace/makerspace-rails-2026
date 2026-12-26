@@ -54,6 +54,7 @@ gem 'git', '~> 5.6'
 gem 'rswag-api', '~> 2.14'
 gem 'rswag-ui', '~> 2.14'
 # PDF generation
+gem 'pdf-core', '~> 0.10.0', require: 'pdf/core'
 gem 'wicked_pdf', '~> 2.8'
 gem 'wkhtmltopdf-binary', '~> 0.12.6'
 group :test do

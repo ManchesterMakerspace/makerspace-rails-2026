@@ -272,6 +272,9 @@ No automated actions have been taken at this time.")
       return
     end
 
+    if associated_invoice.gift_purchase?
+      GiftCertificates::Settlement.flag!(associated_invoice.resource_id.to_i, 'Dispute requires staff review')
+    end
     enque_message("Received dispute from #{get_member_profile(associated_invoice.member)} for #{associated_invoice.name} which was paid #{associated_invoice.settled_at}.
     Braintree transaction ID #{disputed_transaction.id} |  <#{Rails.configuration.x.app_base_url}/billing/transactions/#{associated_invoice.transaction_id}|Disputed Invoice>")
     if notification.kind === ::Braintree::WebhookNotification::Kind::DisputeOpened
@@ -289,6 +292,7 @@ No automated actions have been taken at this time.")
 
   def self.process_transaction(notification, claim_attempt = 0, notification_record = nil)
     last_transaction = notification.transaction
+    return if GiftCertificates::Settlement.handle_notification(last_transaction)
     if last_transaction.respond_to?(:refunded_transaction_id) && last_transaction.refunded_transaction_id.present?
       if notification.kind == Braintree::WebhookNotification::Kind::TransactionSettled
         ::BraintreeService::Transaction.record_membership_refund(last_transaction)

@@ -1,5 +1,18 @@
 # Public Resources
 
+## Gift signup links
+
+Public `GET /signup` serves the portal shell. A certificate QR opens
+`/signup#gift=<14 digits>`. The fragment stays in the browser and is cleared
+on capture. After account creation or sign-in, agreements and explicit
+confirmation, React submits the code in the authenticated redemption POST body.
+Only the purchaser can GET the private PDF for an available gift. There is no
+public validity lookup. When the feature is enabled, public `GET /api/config`
+returns `gift_certificates_enabled: true` and the boolean
+`gift_certificate_redemption_enabled` for ordinary signup, which defaults to
+false. Rails checks the signed-in actor separately on redemption.
+See [Gift certificates](gift-certificates.md).
+
 ## Member Orientation
 
 Authenticated `GET /api/home` includes `memberOrientationUrl` (web URL or null). The portal links it on signup completion and on later visits while awaiting activation. `GET /api/admin/system_configs` includes the effective `member_orientation_url` or null. Admins can `PUT /api/admin/system_configs/update_setting` with key `member_orientation_url` and a string value. Blank restores the environment default. Success returns the key and effective value (empty string if unset). Invalid addresses return 422 and a board member without admin access receives 403. Authentication and TOTP requirements are unchanged.

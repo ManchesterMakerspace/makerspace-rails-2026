@@ -104,7 +104,7 @@ first login, and admin member creation).
 | Entry point | Who/when | Possible transition |
 | --- | --- | --- |
 | `PATCH /api/admin/members/:id` or `PUT /api/admin/members/:id` (`Admin::MembersController#update`) | An authenticated admin or board member can include `status` in the request. The controller passes it to `Member#update!`, so the model's inclusion validation applies. Revocation and suspension also trigger their respective cleanup/session-invalidating behavior. | The current value to any supported value supplied by the caller. |
-| `POST /api/admin/members/:id/soft_delete` (`Admin::MembersController#soft_delete`) | An admin soft-deletes a duplicate or abandoned account (`Service::MemberSoftDelete.delete!`). A held gift certificate blocks deletion before any access or status changes. After the checks pass and the member has been removed from Slack and the managed Drive folders, the status is set to `inactive` so the member's cards go invalid. `revoked` and `suspended` are deliberate blocks and are kept. Restoring (`POST .../restore`) does not change the status; an admin reactivates the account. | Any status except `revoked` and `suspended` to `inactive`. |
+| `POST /api/admin/members/:id/soft_delete` (`Admin::MembersController#soft_delete`) | An admin soft-deletes a duplicate or abandoned account (`Service::MemberSoftDelete.delete!`). A held gift certificate or a pending or unclaimed gift purchase blocks deletion before any access or status changes. After the checks pass and the member has been removed from Slack and the managed Drive folders, the status is set to `inactive` so the member's cards go invalid. `revoked` and `suspended` are deliberate blocks and are kept. Restoring (`POST .../restore`) does not change the status; an admin reactivates the account. | Any status except `revoked` and `suspended` to `inactive`. |
 | `POST /api/admin/cards` (`Admin::CardsController#create`) | Creating a card runs the `Card#activate_pending_member` `after_create` callback. The callback does nothing unless the associated existing member is pending. | `pending` to `activeMember`. |
 
 The card transition belongs to the model callback, not only to the HTTP
@@ -131,7 +131,17 @@ callbacks do not write this field.
 
 ### Membership payments (invoice processing)
 
-The [gift certificate](gift-certificates.md) branch of
+The [portal gift](gift-certificates.md) endpoints
+`POST /api/billing/gift_certificates/redeem` and
+`POST /api/admin/billing/gift_certificates/redeem` call
+`GiftMembership.apply_certificate!`. The confirmed individual recipient may be
+`activeMember`, `inactive`, `pending` or `nonMember`. The last two require a
+signed membership agreement. Payment reactivation follows the table below.
+A first fob activates a pending member. A suspended or revoked recipient
+stays blocked even at release. Buying, settling, printing, refunding or
+reviewing the purchaser's gift does not change anyone's member status.
+
+The legacy [gift certificate](gift-certificates.md) branch of
 `PUT/PATCH /api/admin/members/:id` calls `Member#reactivate_for_payment!`
 on redemption. `GiftMembership.release_held!` calls it again after card
 assignment or a manual retry, once eligibility has been rechecked. These

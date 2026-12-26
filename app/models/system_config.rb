@@ -15,6 +15,10 @@ class SystemConfig
 
   index({ key: 1 }, { unique: true })
 
+  def self.gift_certificate_authorized_by
+    get('gift_certificate_authorized_by').to_s.strip.presence || 'Manchester Makerspace'
+  end
+
   def self.member_orientation_url
     [get('member_orientation_url'), ENV['MEMBER_ORIENTATION_URL']].map { |url| url.to_s.strip }
       .find { |url| valid_orientation_url?(url) }
@@ -31,6 +35,9 @@ class SystemConfig
   SLACK_SYNC_ENABLED = "slack_sync_enabled"
   SLACK_PROFILE_SYNC_ENABLED = "slack_profile_sync_enabled"
   SIGNUP_LOCKOUT_ENABLED = "signup_lockout_enabled"
+  GIFT_CERTIFICATE_PURCHASE_ENABLED = 'gift_certificate_purchase_enabled'
+  GIFT_CERTIFICATE_REDEMPTION_ENABLED = 'gift_certificate_redemption_enabled'
+  GIFT_CERTIFICATE_FLAGS = [GIFT_CERTIFICATE_PURCHASE_ENABLED, GIFT_CERTIFICATE_REDEMPTION_ENABLED].freeze
 
   # Member reminder emails (Service::MemberReminders). Both flags default to off, so the job
   # can be deployed and scheduled before it sends anything. The "days" settings are days after

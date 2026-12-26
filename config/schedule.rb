@@ -87,3 +87,7 @@ end
 every :day, at: '9:15am' do
   runner "FixTicketAssigneeExpirationJob.perform_later"
 end
+
+every 5.minutes do
+  runner "GiftCertificateReconciliationJob.perform_later"
+end

@@ -67,6 +67,22 @@ RSpec.describe Service::Analytics do
   end
 
   describe Service::Analytics::Members do
+    it "counts held gift recipients as awaiting membership and keeps gift buyers out of that group" do
+      buyer = create(:member, expirationTime: nil)
+      recipient = create(:member, status: "pending", expirationTime: nil)
+      paid = create(:member, expirationTime: nil)
+      Invoice.collection.insert_many([
+        { member_id: buyer.id, resource_class: "gift_certificate", transaction_id: "gift-sale" },
+        { member_id: paid.id, resource_class: "member", transaction_id: "member-sale" }
+      ])
+      GiftRedemption.create!(id: "GIFT-GC-1001", gift_certificate_id: 1001, member: recipient,
+                             actor: recipient, months: 1)
+
+      expect(Service::Analytics::Invoices.query_settlement_pending.pluck(:member_id)).to eq([paid.id])
+      expect(described_class.query_membership_not_started.pluck(:id)).to contain_exactly(recipient.id, paid.id)
+      expect(described_class.query_no_membership.pluck(:id)).to eq([buyer.id])
+    end
+
     describe ".query_lost_members" do
       it "only includes members whose expiration already passed within the timeframe" do
         travel_to Time.utc(2024, 6, 15, 12, 0, 0) do
@@ -148,6 +164,7 @@ RSpec.describe Service::Analytics do
     it "computes invoice summary counters in one aggregation" do
       member = create(:member, expirationTime: 1.month.from_now.to_i * 1000)
       Invoice.collection.insert_many([
+        { member_id: member.id, due_date: 1.day.ago, resource_class: "gift_certificate", settled_at: nil, transaction_id: nil },
         { member_id: member.id, due_date: 1.day.ago, settled_at: nil, transaction_id: nil },
         { member_id: member.id, due_date: 1.day.ago, settled_at: nil, transaction_id: nil, membership_paid_confirmed_at: Time.current },
         { member_id: member.id, due_date: 1.day.from_now, refunded: false, refund_requested: Time.current }

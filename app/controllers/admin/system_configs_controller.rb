@@ -9,6 +9,7 @@ class Admin::SystemConfigsController < AdminController
     'require_totp_board',
     'require_totp_rm',
     SystemConfig::SIGNUP_LOCKOUT_ENABLED,
+    *SystemConfig::GIFT_CERTIFICATE_FLAGS,
     SystemConfig::FOB_REMINDER_ENABLED,
     SystemConfig::SIGNUP_REMINDER_ENABLED,
     SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED,
@@ -18,6 +19,7 @@ class Admin::SystemConfigsController < AdminController
   # Keys that can be updated as plain string values
   SETTING_KEYS = [
     'member_orientation_url',
+    'gift_certificate_authorized_by',
     'checkout_expiration_notice_days',
     'ticket_open_limit',
     # Slack channels
@@ -66,6 +68,8 @@ class Admin::SystemConfigsController < AdminController
       require_totp_board:             SystemConfig.enabled?('require_totp_board'),
       require_totp_rm:                SystemConfig.enabled?('require_totp_rm'),
       signup_lockout_enabled:         SystemConfig.enabled?(SystemConfig::SIGNUP_LOCKOUT_ENABLED),
+      gift_certificate_purchase_enabled: SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED),
+      gift_certificate_redemption_enabled: SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_REDEMPTION_ENABLED),
       fob_reminder_enabled:           SystemConfig.enabled?(SystemConfig::FOB_REMINDER_ENABLED),
       signup_reminder_enabled:        SystemConfig.enabled?(SystemConfig::SIGNUP_REMINDER_ENABLED),
       weekly_membership_report_enabled: SystemConfig.enabled?(SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED),
@@ -140,6 +144,7 @@ class Admin::SystemConfigsController < AdminController
 
     render json: {
       member_orientation_url: SystemConfig.member_orientation_url,
+      gift_certificate_authorized_by: SystemConfig.gift_certificate_authorized_by,
       checkout: { checkout_expiration_notice_days: CheckoutExpirationNotice.advance_days, can_manage: is_admin? },
       flags:     flags,
       jobs:      jobs,
@@ -161,6 +166,13 @@ class Admin::SystemConfigsController < AdminController
 
     unless FLAG_KEYS.include?(key)
       render json: { error: "Unknown flag key: #{key}" }, status: :unprocessable_content and return
+    end
+
+    if SystemConfig::GIFT_CERTIFICATE_FLAGS.include?(key)
+      raise Error::Forbidden.new unless is_admin?
+      unless [true, false, 'true', 'false'].include?(value)
+        render json: { error: 'Choose on or off.' }, status: :unprocessable_content and return
+      end
     end
 
     old_value = SystemConfig.enabled?(key).to_s
@@ -226,6 +238,7 @@ class Admin::SystemConfigsController < AdminController
     )
 
     value = SystemConfig.member_orientation_url.to_s if key == 'member_orientation_url'
+    value = SystemConfig.gift_certificate_authorized_by if key == 'gift_certificate_authorized_by'
     render json: { key: key, value: value }, status: :ok
   end
 
@@ -304,6 +317,14 @@ class Admin::SystemConfigsController < AdminController
   end
 
   def valid_setting_value?(key, value)
+    if key == 'gift_certificate_authorized_by'
+      raise Error::Forbidden.new unless is_admin?
+      printable = value.encode('Windows-1252', undef: :replace, replace: '').bytesize == value.length
+      return true if params[:value].is_a?(String) && value.length <= 80 && !params[:value].match?(/[[:cntrl:]]/) && printable
+
+      render json: { error: 'Use one line of up to 80 printable Western European characters.' }, status: :unprocessable_content
+      return false
+    end
     if key == 'member_orientation_url'
       raise Error::Forbidden.new unless is_admin?
       return true if value.empty? || SystemConfig.valid_orientation_url?(value)

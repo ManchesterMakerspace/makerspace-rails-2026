@@ -1,6 +1,6 @@
 <% type = @invoice.resource_class %>
 <% isMembership = type == "member" %>
-<% friendly_type = isMembership ? 'membership' : 'rental' %>
+<% friendly_type = type == 'gift_certificate' ? 'gift certificate' : (isMembership ? 'membership' : 'rental') %>
 
 <div style="width: 100%">
   <h3> Disputed <%= friendly_type %> payment to Manchester Makerspace</h3>

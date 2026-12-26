@@ -1,5 +1,20 @@
 # Environment variables
 
+## Portal gift certificates
+
+| Variable | Purpose and default |
+| --- | --- |
+| `GIFT_CERTIFICATES_ENABLED` | Exact `true` exposes the feature and runs reconciliation. Off by default. Ordinary member access also requires the corresponding [Maintenance switch](gift-certificates.md#maintenance-controls). |
+| `GIFT_CERTIFICATE_SALES_PAUSED` | Exact `true` stops new purchases for everyone, including admins and Board members, while existing gifts remain serviceable. Off by default. |
+| `GIFT_CERTIFICATE_LOOKUP_KEY` | Secret. Independent random 32 bytes encoded as strict Base64 for keyed code lookups and checkout fingerprints. No default. |
+| `GIFT_CERTIFICATE_ENCRYPTION_KEY` | Secret. Different random 32 bytes encoded as strict Base64 for authenticated encryption and PDF reprints. No default. |
+| `GIFT_CERTIFICATE_PLAN_1` | Regular individual one-month plan ID. Defaults to `membership-one-month-recurring`. |
+| `GIFT_CERTIFICATE_PLAN_3` | Regular individual three-month plan ID. Defaults to `membership-three-month-recurring`. |
+| `GIFT_CERTIFICATE_SLACK_CHANNEL` | Purchase and redemption success channel. Blank or absent uses `interface-log`. Additional notices use the existing Treasurer Channel in Portal Settings. |
+
+Use an HTTPS `APP_DOMAIN` for the QR and email links. Never expose either
+secret in client configuration. See [rollout and recovery](gift-certificates.md#deployment-and-recovery).
+
 <!-- markdownlint-disable MD013 -->
 
 This inventory is derived from executable environment access in `app/`,

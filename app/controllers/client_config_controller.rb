@@ -28,6 +28,10 @@ class ClientConfigController < ApplicationController
       volunteer_task_max_credit: VolunteerTask.max_credit_value
     }
 
+    if GiftCertificate.enabled?
+      config[:gift_certificates_enabled] = true
+      config[:gift_certificate_redemption_enabled] = GiftCertificates::Policy.redemption_enabled?
+    end
     turnstile_site_key = ENV["TURNSTILE_SITE_KEY"].to_s.strip
     config[:turnstile_site_key] = turnstile_site_key if turnstile_site_key.present?
 

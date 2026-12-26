@@ -609,7 +609,14 @@
             "x-nullable": true
           },
           "resourceClass": {
-            "$ref": "#/components/schemas/InvoiceableResource"
+            "type": "string",
+            "enum": [
+              "member",
+              "rental",
+              "fee",
+              "household",
+              "gift_certificate"
+            ]
           },
           "resourceId": {
             "type": "string"
@@ -630,12 +637,17 @@
           "refunded": {
             "type": "boolean"
           },
+          "giftCertificateId": {
+            "type": "integer",
+            "description": "Public certificate number for a gift purchase."
+          },
           "refundRequested": {
             "type": "string",
             "x-nullable": true
           },
           "resource": {
             "type": "object",
+            "nullable": true,
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Member"
@@ -1380,7 +1392,7 @@
           },
           "renewalReasonDescription": {
             "type": "string",
-            "description": "Required explanation for other. For gift_certificate send 1–64 ASCII letters or digits without GIFT-. Matches ignore case across all redemptions. Five-character references also match the end of longer ones in either order."
+            "description": "Required explanation for other. For verified legacy gift_certificate send 1–64 ASCII letters or digits without GIFT-. Portal codes, numbers and matching sale references are reserved. Matches ignore case across all redemptions. Five-character references also match the end of longer ones in either order."
           },
           "renew": {
             "type": "number",
@@ -6674,6 +6686,7 @@
           "Transactions"
         ],
         "operationId": "adminDeleteTransaction",
+        "description": "Freeze an unredeemed gift before starting a full refund. Keep uncertain outcomes frozen for review.",
         "parameters": [
           {
             "name": "id",
@@ -7465,7 +7478,7 @@
             "name": "settled",
             "in": "query",
             "required": false,
-            "description": "Includes confirmed cash/check receipts held until first-fob issuance as paid.",
+            "description": "Includes confirmed cash/check receipts held until first-fob issuance as paid. Unsettled gift purchases appear only in Gift Certificates.",
             "schema": {
               "type": "boolean"
             }
@@ -9087,6 +9100,504 @@
         }
       }
     },
+    "/billing/gift_certificates/options": {
+      "get": {
+        "summary": "Read eligibility and one-time prices based on standard subscriptions",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "giftCertificateOptions",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "memberId",
+            "in": "query",
+            "required": false,
+            "description": "Board and admins only. Recipient eligibility without pricing.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gift options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "options",
+                    "canPurchase",
+                    "canRedeem",
+                    "redemptionEnabled",
+                    "subscriber"
+                  ],
+                  "properties": {
+                    "redemptionEnabled": {
+                      "type": "boolean",
+                      "description": "Whether this actor may redeem during maintenance, before checking the recipient."
+                    },
+                    "canPurchase": {
+                      "type": "boolean"
+                    },
+                    "canRedeem": {
+                      "type": "boolean"
+                    },
+                    "subscriber": {
+                      "type": "boolean"
+                    },
+                    "nextPaymentDate": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "months": {
+                            "type": "integer"
+                          },
+                          "amountCents": {
+                            "type": "integer"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "priceVersion": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cannot check another recipient"
+          }
+        }
+      }
+    },
+    "/billing/gift_certificates": {
+      "post": {
+        "summary": "Buy a gift using a saved payment method",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "buyGiftCertificate",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Check status for settlement before downloading"
+          },
+          "409": {
+            "description": "Quote changed or request ID conflict"
+          },
+          "422": {
+            "description": "Invalid purchase details"
+          },
+          "403": {
+            "description": "Purchaser ineligible or purchases disabled"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "months",
+                  "paymentMethodId",
+                  "requestId",
+                  "priceVersion"
+                ],
+                "properties": {
+                  "months": {
+                    "type": "integer",
+                    "enum": [
+                      1,
+                      3
+                    ]
+                  },
+                  "paymentMethodId": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{12,96}$"
+                  },
+                  "priceVersion": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List my purchases",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "myGiftCertificates",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "perPage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching certificates",
+            "headers": {
+              "Total-Items": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          }
+        }
+      }
+    },
+    "/billing/gift_certificates/redeem": {
+      "post": {
+        "summary": "Redeem for my signed-in account",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "redeemGiftCertificate",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Certificate consumed, membership applied or held"
+          },
+          "403": {
+            "description": "Wrong account, redemption disabled for this actor or insufficient staff privileges"
+          },
+          "422": {
+            "description": "Unavailable certificate or ineligible membership"
+          },
+          "429": {
+            "description": "Too many attempts"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "requestId",
+                  "memberId"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{14}$",
+                    "writeOnly": true,
+                    "description": "Full 14 digits including Luhn check digit. Never send in a URL."
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{12,96}$"
+                  },
+                  "memberId": {
+                    "type": "string",
+                    "description": "Confirmed target. Self-service must match the signed-in account."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/billing/gift_certificates": {
+      "get": {
+        "summary": "List certificates for board and admins, defaulting to outstanding",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "adminGiftCertificates",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "perPage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "purchaserId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memberId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching certificates",
+            "headers": {
+              "Total-Items": {
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "Available-Items": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Staff access required"
+          }
+        }
+      }
+    },
+    "/admin/billing/gift_certificates/redeem": {
+      "post": {
+        "summary": "Redeem for an eligible individual as board or admin",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "adminRedeemGiftCertificate",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Certificate consumed, membership applied or held"
+          },
+          "403": {
+            "description": "Wrong account, redemption disabled for this actor or insufficient staff privileges"
+          },
+          "422": {
+            "description": "Unavailable certificate or ineligible membership"
+          },
+          "429": {
+            "description": "Too many attempts"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "requestId",
+                  "memberId"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{14}$",
+                    "writeOnly": true,
+                    "description": "Full 14 digits including Luhn check digit. Never send in a URL."
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{12,96}$"
+                  },
+                  "memberId": {
+                    "type": "string",
+                    "description": "Confirmed target. Self-service must match the signed-in account."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/billing/gift_certificates/{id}/pdf": {
+      "get": {
+        "summary": "Download my settled, available certificate",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "downloadGiftCertificate",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private PDF file"
+          },
+          "404": {
+            "description": "Not available to this purchaser"
+          }
+        }
+      }
+    },
+    "/admin/billing/gift_certificates/{id}/deny_refund": {
+      "post": {
+        "summary": "Deny a pending refund and restore the certificate",
+        "tags": [
+          "Gift certificates"
+        ],
+        "operationId": "denyGiftRefund",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Restored"
+          },
+          "409": {
+            "description": "No open request"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 240
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/billing/payment_methods/new": {
       "get": {
         "summary": "Initiate new payment method creation",
@@ -9666,6 +10177,7 @@
           "Transactions"
         ],
         "operationId": "deleteTransaction",
+        "description": "A gift purchase request immediately freezes the original certificate. Redeemed and unavailable certificates cannot be refunded.",
         "parameters": [
           {
             "name": "id",
@@ -11502,6 +12014,15 @@
                     },
                     "turnstile_site_key": {
                       "type": "string"
+                    },
+                    "gift_certificates_enabled": {
+                      "type": "boolean",
+                      "description": "Present and true when the signed-in gift certificate screens are enabled."
+                    },
+                    "gift_certificate_redemption_enabled": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Offer redemption at registration. Omitted when the deployment disables gifts."
                     },
                     "background_hue": {
                       "type": "integer",
@@ -14374,7 +14895,7 @@
             "name": "settled",
             "in": "query",
             "required": false,
-            "description": "Includes confirmed cash/check receipts held until first-fob issuance as paid.",
+            "description": "Includes confirmed cash/check receipts held until first-fob issuance as paid. Unsettled gift purchases appear only in Gift Certificates.",
             "schema": {
               "type": "boolean"
             }
@@ -14727,7 +15248,7 @@
         "tags": [
           "Members"
         ],
-        "description": "Hides the account from ordinary member lists and search, frees its email for reuse, removes the member from Slack and the managed Google Drive folders, cancels any subscription, sets the status to inactive (revoked and suspended are kept) and writes an audit entry. The member is never notified, and mail addressed to a soft-deleted member is dropped. Refused with 422 when the member has an active unexpired membership, a live subscription, a held gift certificate or an open invoice (unsettled and not refunded, including a payment held for a fob). If Slack or Drive removal fails or was skipped for a member who has that access, the response is 422 with manual_removal_required: true. Remove them by hand and repeat with manual_removal_confirmed=true.",
+        "description": "Hides the account from ordinary member lists and search, frees its email for reuse, removes the member from Slack and the managed Google Drive folders, cancels any subscription, sets the status to inactive (revoked and suspended are kept) and writes an audit entry. The member is never notified, and mail addressed to a soft-deleted member is dropped. Refused with 422 when the member has an active unexpired membership, a live subscription, a held gift certificate, a pending or unclaimed gift purchase or an open invoice (unsettled and not refunded, including a payment held for a fob). If Slack or Drive removal fails or was skipped for a member who has that access, the response is 422 with manual_removal_required: true. Remove them by hand and repeat with manual_removal_confirmed=true.",
         "security": [
           {
             "sessionAuth": []
@@ -20331,6 +20852,10 @@
                     "job_schedule"
                   ],
                   "properties": {
+                    "gift_certificate_authorized_by": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
                     "member_orientation_url": {
                       "type": "string",
                       "nullable": true,
@@ -20350,7 +20875,23 @@
                       }
                     },
                     "flags": {
-                      "type": "object"
+                      "type": "object",
+                      "required": [
+                        "gift_certificate_purchase_enabled",
+                        "gift_certificate_redemption_enabled"
+                      ],
+                      "properties": {
+                        "gift_certificate_purchase_enabled": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Allow eligible members to buy portal gifts. Admins and Board members are exempt."
+                        },
+                        "gift_certificate_redemption_enabled": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Allow signup and self-service gift claims. Admins and Board members are exempt."
+                        }
+                      }
                     },
                     "jobs": {
                       "type": "array",
@@ -20469,6 +21010,126 @@
         }
       }
     },
+    "/admin/system_configs/update_flag": {
+      "put": {
+        "summary": "Change a portal flag. Only admins can change gift certificate flags.",
+        "tags": [
+          "System configuration"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Flag saved and audited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "value"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "enum": [
+                        "slack_sync_enabled",
+                        "slack_profile_sync_enabled",
+                        "volunteer_bounty_token_enabled",
+                        "require_totp_admin",
+                        "require_totp_board",
+                        "require_totp_rm",
+                        "signup_lockout_enabled",
+                        "gift_certificate_purchase_enabled",
+                        "gift_certificate_redemption_enabled",
+                        "fob_reminder_enabled",
+                        "signup_reminder_enabled",
+                        "weekly_membership_report_enabled",
+                        "weekly_usage_report_enabled"
+                      ]
+                    },
+                    "value": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "true",
+                            "false"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Admin access required to change gift flags"
+          },
+          "422": {
+            "description": "Unknown flag or invalid gift switch value"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "enum": [
+                      "slack_sync_enabled",
+                      "slack_profile_sync_enabled",
+                      "volunteer_bounty_token_enabled",
+                      "require_totp_admin",
+                      "require_totp_board",
+                      "require_totp_rm",
+                      "signup_lockout_enabled",
+                      "gift_certificate_purchase_enabled",
+                      "gift_certificate_redemption_enabled",
+                      "fob_reminder_enabled",
+                      "signup_reminder_enabled",
+                      "weekly_membership_report_enabled",
+                      "weekly_usage_report_enabled"
+                    ]
+                  },
+                  "value": {
+                    "oneOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "true",
+                          "false"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/system_configs/update_setting": {
       "put": {
         "summary": "Update a string setting; member_orientation_url, ticket_open_limit and checkout_expiration_notice_days require an admin",
@@ -20525,6 +21186,7 @@
                     "type": "string",
                     "enum": [
                       "member_orientation_url",
+                      "gift_certificate_authorized_by",
                       "checkout_expiration_notice_days",
                       "ticket_open_limit",
                       "slack_channel_treasurer",
@@ -20556,7 +21218,7 @@
                   },
                   "value": {
                     "type": "string",
-                    "description": "String setting value. member_orientation_url accepts HTTP or HTTPS without credentials. Blank restores MEMBER_ORIENTATION_URL and returns the effective URL or an empty string. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as \"10\"; zero, negatives, and fractions are rejected."
+                    "description": "String setting value. Admins may set gift_certificate_authorized_by to one printable line of up to 80 characters. Blank restores Manchester Makerspace. member_orientation_url accepts HTTP or HTTPS without credentials. Blank restores MEMBER_ORIENTATION_URL and returns the effective URL or an empty string. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as \"10\"; zero, negatives, and fractions are rejected."
                   }
                 },
                 "oneOf": [
@@ -20578,6 +21240,7 @@
                       "key": {
                         "enum": [
                           "member_orientation_url",
+                          "gift_certificate_authorized_by",
                           "checkout_expiration_notice_days",
                           "slack_channel_treasurer",
                           "slack_channel_rm",

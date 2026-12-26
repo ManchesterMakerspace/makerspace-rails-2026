@@ -44,7 +44,7 @@ class InvoicesController < AuthenticationController
       build_query(query)
     end
 
-    invoices =  Invoice.where(member_id: current_member.id)
+    invoices = Invoice.where(member_id: current_member.id).without_open_gifts
 
     invoices = @queries.length > 0 ? invoices.where(@queries.reduce(&:merge)) : invoices
     invoices = query_resource(invoices) # Query with the usual sorting, paging and searching
