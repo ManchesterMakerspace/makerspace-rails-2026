@@ -65,7 +65,8 @@ module GiftCertificates
     def review!(gift, reason)
       return gift if gift.status == 'refunded'
       if gift.review_reason == reason
-        gift.save! if gift.changed?
+        # Reconciliation visits the oldest checks first, even for unchanged reversals.
+        gift.update!(checked_at: Time.current)
         return gift
       end
       event = gift.status == 'pending' ? :purchase_failed : :review_required

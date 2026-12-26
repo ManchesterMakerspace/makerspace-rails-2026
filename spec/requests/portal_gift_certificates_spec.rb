@@ -255,6 +255,21 @@ RSpec.describe 'Portal gift certificates', type: :request do
       expect(AuditLog.where(event_type: 'gift_certificate_purchase_failed').count).to eq(2)
     end
 
+    %w[voided settlement_declined].each do |status|
+      it "advances the reconciliation timestamp without repeating the review audit for a #{status} sale" do
+        allow(gateway.transaction).to receive(:find).with(gift.transaction_id).and_return(sale_for(gift, status))
+        GiftCertificates::Settlement.reconcile!(gift, gateway)
+        expect(gift.reload.status).to eq('review')
+
+        travel 5.minutes do
+          GiftCertificates::Settlement.reconcile!(gift, gateway)
+          expect(gift.reload.checked_at).to eq(Time.current)
+          expect(gift.status).to eq('review')
+          expect(AuditLog.where(event_type: 'gift_certificate_review_required').count).to eq(1)
+        end
+      end
+    end
+
     it 'reconciles a timeout and delivers each notification once' do
       sign_in buyer
       args = purchase_args

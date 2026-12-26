@@ -27,11 +27,14 @@ These jobs run through the queue outside the admin job picker.
   that transaction and records failures separately. Billing audit events
   contain public references only.
 - Every five minutes, `GiftCertificateReconciliationJob.perform_later`
-  checks up to 100 oldest checks for pending orders over two minutes old,
-  refund requests, refunds, reviews with sale IDs, available gifts every
-  six hours and recent redemptions daily for 120 days. It searches by order
-  ID after a lost response and never resubmits payment. Missing sales go to
-  review after one day. Errors log the public number and exception type.
+  checks up to 100 eligible gifts, oldest `checked_at` first. This includes
+  pending orders over two minutes old, refund requests, refunds, reviews
+  with sale IDs, available gifts every six hours and recent redemptions
+  daily for 120 days. An unchanged review result advances `checked_at`
+  without duplicating the audit event, keeping newer gifts in rotation.
+  The job searches by order ID after a lost response and never resubmits
+  payment. Missing sales go to review after one day. Errors log the public
+  number and exception type.
   The job also requeues up to 100 pending deliveries. It returns when disabled.
 - `GiftCertificateDeliveryJob.perform_later(number)` claims persisted events
   after commit. It sends [buyer mail](email.MD#payments-subscriptions-refunds-and-disputes)
