@@ -61,6 +61,16 @@ Common member and portal placeholders, plus the per-template placeholders listed
 
 ## Payments, subscriptions, refunds, and disputes
 
+Verified gift settlement queues **Receipt from Manchester Makerspace** and
+**Your Manchester Makerspace gift certificate is ready** for the purchaser.
+`BillingMailer.gift_ready` sends inline plain text with the term, public number
+and authenticated portal link while the gift is available. The delivery job renders the PDF privately before announcing it. It has no Google
+Docs override, attachment, code or alternate recipient. The existing receipt,
+refund request, confirmed refund and dispute templates label the original
+purchase as a gift certificate. The standard receipt and refund subjects below
+still apply. Redemption sends no purchaser or recipient email. Delivery is
+tracked by [certificate event](jobs-tasks-services.MD#portal-gift-certificates).
+
 | Circumstance | Recipient and subject | Template |
 | --- | --- | --- |
 | A new Braintree subscription is successfully created for a membership or rental. A receipt is also queued for the initial transaction. | Member; **Subscription to Manchester Makerspace** | **Editable:** `EMAIL_NEW_SUBSCRIPTION_ID` (`new_subscription`), falling back to `billing_mailer/new_subscription`. |

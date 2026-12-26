@@ -13,6 +13,7 @@ RSpec.describe 'Public runtime configuration', type: :request do
             firebase_api_key: { type: :string }, firebase_project_id: { type: :string },
             firebase_auth_domain: { type: :string }, firebase_auth_type: { type: :string },
             wiki_url: { type: :string }, app_domain: { type: :string }, turnstile_site_key: { type: :string },
+            gift_certificates_enabled: { type: :boolean, description: 'Present and true when the signed-in gift certificate screens are enabled.' },
             background_hue: { type: :integer, minimum: 0, maximum: 359, description: 'Optional portal background hue in degrees. Omitted for neutral or unsupported colors.' },
             volunteer_task_max_credit: { type: :number, description: 'Effective maximum when creating an ordinary volunteer task; existing task edits and volunteer events remain uncapped.' }
           }

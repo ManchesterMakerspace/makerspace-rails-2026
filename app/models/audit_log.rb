@@ -73,7 +73,7 @@ class AuditLog
                         prefixes: %w[member_ membership_ household_ totp_ card_ earned_membership_ slack_invite_ slack_identity_
                                      slack_promotion_ slack_manual_ slack_previous_ google_drive_] },
     'billing'      => { label: 'Billing',                 exact: %w[refund_requested],
-                        prefixes: %w[invoice_ transaction_ subscription_ payment_method_ braintree_] },
+                        prefixes: %w[invoice_ transaction_ subscription_ payment_method_ braintree_ gift_certificate_] },
     'rentals'      => { label: 'Rentals',                 exact: [], prefixes: %w[rental_] },
     'checkouts'    => { label: 'Checkouts, tools & shops', exact: [],
                         prefixes: %w[tool_ shop_ location_ checkout_] },

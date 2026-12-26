@@ -18,6 +18,7 @@ class Admin::SystemConfigsController < AdminController
   # Keys that can be updated as plain string values
   SETTING_KEYS = [
     'member_orientation_url',
+    'gift_certificate_authorized_by',
     'checkout_expiration_notice_days',
     'ticket_open_limit',
     # Slack channels
@@ -140,6 +141,7 @@ class Admin::SystemConfigsController < AdminController
 
     render json: {
       member_orientation_url: SystemConfig.member_orientation_url,
+      gift_certificate_authorized_by: SystemConfig.gift_certificate_authorized_by,
       checkout: { checkout_expiration_notice_days: CheckoutExpirationNotice.advance_days, can_manage: is_admin? },
       flags:     flags,
       jobs:      jobs,
@@ -226,6 +228,7 @@ class Admin::SystemConfigsController < AdminController
     )
 
     value = SystemConfig.member_orientation_url.to_s if key == 'member_orientation_url'
+    value = SystemConfig.gift_certificate_authorized_by if key == 'gift_certificate_authorized_by'
     render json: { key: key, value: value }, status: :ok
   end
 
@@ -304,6 +307,14 @@ class Admin::SystemConfigsController < AdminController
   end
 
   def valid_setting_value?(key, value)
+    if key == 'gift_certificate_authorized_by'
+      raise Error::Forbidden.new unless is_admin?
+      printable = value.encode('Windows-1252', undef: :replace, replace: '').bytesize == value.length
+      return true if params[:value].is_a?(String) && value.length <= 80 && !params[:value].match?(/[[:cntrl:]]/) && printable
+
+      render json: { error: 'Use one line of up to 80 printable Western European characters.' }, status: :unprocessable_content
+      return false
+    end
     if key == 'member_orientation_url'
       raise Error::Forbidden.new unless is_admin?
       return true if value.empty? || SystemConfig.valid_orientation_url?(value)

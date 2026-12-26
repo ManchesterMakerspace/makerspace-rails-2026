@@ -16,7 +16,7 @@ describe 'Admin::Invoices API', type: :request do
       parameter name: :search, in: :query, type: :string, required: false
 
       parameter name: :settled, in: :query, type: :boolean, required: false,
-        description: 'Includes confirmed cash/check receipts held until first-fob issuance as paid.'
+        description: 'Includes confirmed cash/check receipts held until first-fob issuance as paid. Unsettled gift purchases appear only in Gift Certificates.'
       parameter name: :pastDue, in: :query, type: :boolean, required: false,
         description: 'Confirmed cash/check receipts held until first-fob issuance are not past due.'
       parameter name: :refunded, in: :query, type: :boolean, required: false
@@ -33,6 +33,18 @@ describe 'Admin::Invoices API', type: :request do
             items: { '$ref' => '#/components/schemas/Invoice' }
 
         run_test!
+
+        context 'with a gift purchase' do
+          let(:buyer) { basic }
+          before do
+            [nil, Time.current].each_with_index do |at, index|
+              Invoice.create!(member: buyer, issuing_gift: true, resource_class: 'gift_certificate',
+                name: 'Gift Certificate', description: '1 month membership gift',
+                amount: 65, quantity: 1, due_date: Time.current, resource_id: (1001 + index).to_s, settled_at: at)
+            end
+          end
+          run_test! { |res| expect(res.parsed_body.pluck('giftCertificateId')).to eq([1002]) }
+        end
 
         context 'with a confirmed cash/check receipt held until the first fob', requires_transactions: true do
           let(:settled) { true }

@@ -9,6 +9,10 @@ class GiftMembership
       raise Error::UnprocessableEntity.new('Enter 1 to 64 letters or numbers for the gift certificate.')
     end
 
+    if GiftCertificate.portal_reference?(reference)
+      raise Error::UnprocessableEntity.new('Use the portal gift certificate option and the full redemption code.')
+    end
+
     MembershipPaidCredit.transaction do
       member = locked_member(member_id)
       raise Error::UnprocessableEntity.new(HOUSEHOLD_ERROR) if household?(member)
@@ -24,6 +28,22 @@ class GiftMembership
     end
   end
 
+  def self.apply_certificate!(certificate, actor)
+    raise Error::Conflict.new unless MembershipPaidCredit.active?
+    member = locked_member(certificate.member_id)
+    raise Error::UnprocessableEntity.new(HOUSEHOLD_ERROR) if household?(member)
+    raise Error::Forbidden.new unless GiftCertificates::Policy.recipient?(member)
+    gift = GiftRedemption.create!(id: certificate.gift_redemption_id, gift_certificate_id: certificate.id,
+      actor: actor, member: member, months: certificate.months)
+    member.reactivate_for_payment!
+    if member.delay_invoice_operation(:renew=)
+      audit!(gift, member, 'membership_gift_certificate_held', member.expirationTime)
+    else
+      apply!(gift, member)
+    end
+    member
+  end
+
   # Card assignment has already committed. A failed release must not make
   # the caller repeat the assignment or allow reuse of the certificate.
   def self.release_held!(member_id)
@@ -32,6 +52,10 @@ class GiftMembership
         member = locked_member(member_id)
         gift = GiftRedemption.held.find_by(id: id, member_id: member.id)
         next unless gift && !member.delay_invoice_operation(:renew=)
+        if gift.gift_certificate_id && %w[revoked suspended].include?(member.status)
+          gift.update!(hold_reason: 'Member status requires staff review.')
+          next
+        end
         if household?(member)
           gift.update!(hold_reason: HOUSEHOLD_ERROR)
           next
@@ -48,6 +72,7 @@ class GiftMembership
   def self.locked_member(id)
     member = Member.find(id)
     raise Error::NotFound.new unless member
+    raise Error::Conflict.new('Account deletion in progress.') if member.gift_deletion_started_at
     MembershipPaidCredit.track!(member)
     # CardManagement writes the same field before assigning the first fob.
     member.inc(card_operation_version: 1)

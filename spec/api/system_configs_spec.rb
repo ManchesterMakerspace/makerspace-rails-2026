@@ -19,6 +19,7 @@ RSpec.describe 'System configuration', type: :request do
       produces 'application/json'
       response '200', 'Configuration including the effective open-ticket limit' do
         schema type: :object, required: %w[flags jobs slack volunteer totp security reservation job_schedule], properties: {
+          gift_certificate_authorized_by: { type: :string, maxLength: 80 },
           member_orientation_url: { type: :string, nullable: true, format: :uri },
           checkout: { type: :object, properties: { checkout_expiration_notice_days: { type: :integer, minimum: 4, default: 14 }, can_manage: { type: :boolean } } },
           flags: { type: :object }, jobs: { type: :array, items: { type: :object, properties: { snapshot_at: { type: :string, nullable: true }, refresh_error: { type: :string, nullable: true } } } },
@@ -132,7 +133,7 @@ RSpec.describe 'System configuration', type: :request do
       parameter name: :setting, in: :body, schema: {
         type: :object, required: %w[key value], properties: {
           key: { type: :string, enum: Admin::SystemConfigsController::SETTING_KEYS },
-          value: { type: :string, description: 'String setting value. member_orientation_url accepts HTTP or HTTPS without credentials. Blank restores MEMBER_ORIENTATION_URL and returns the effective URL or an empty string. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as "10"; zero, negatives, and fractions are rejected.' }
+          value: { type: :string, description: 'String setting value. Admins may set gift_certificate_authorized_by to one printable line of up to 80 characters. Blank restores Manchester Makerspace. member_orientation_url accepts HTTP or HTTPS without credentials. Blank restores MEMBER_ORIENTATION_URL and returns the effective URL or an empty string. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as "10"; zero, negatives, and fractions are rejected.' }
         },
         oneOf: [
           { properties: { key: { enum: ['ticket_open_limit'] }, value: { type: :string, pattern: '^[1-9][0-9]*$' } } },
@@ -142,6 +143,16 @@ RSpec.describe 'System configuration', type: :request do
       let(:setting) { { key: 'ticket_open_limit', value: '12' } }
       response '200', 'Saved setting as a string' do
         schema type: :object, required: %w[key value], properties: { key: { type: :string }, value: { type: :string } }
+        context 'gift certificate authorization' do
+          let(:setting) { { key: 'gift_certificate_authorized_by', value: 'A. Example, President' } }
+          run_test! { expect(SystemConfig.gift_certificate_authorized_by).to eq(setting[:value]) }
+
+          context 'clear override' do
+            let(:setting) { { key: 'gift_certificate_authorized_by', value: '' } }
+            run_test! { |res| expect(res.parsed_body['value']).to eq('Manchester Makerspace') }
+          end
+        end
+
         context 'member orientation override' do
           let(:setting) { { key: 'member_orientation_url', value: 'https://example.org/start' } }
           before { allow(ENV).to receive(:[]).with('MEMBER_ORIENTATION_URL').and_return('https://example.org/default') }
@@ -215,6 +226,12 @@ RSpec.describe 'System configuration', type: :request do
       response '422', 'Invalid setting value' do
         let(:setting) { { key: 'ticket_open_limit', value: '0' } }
         run_test! { expect(SystemConfig.get('ticket_open_limit')).to be_nil }
+        ['x' * 81, "Line\nBreak", "Invalid\u0000", '⚙'].each do |invalid|
+          context "invalid certificate signer #{invalid.inspect}" do
+            let(:setting) { { key: 'gift_certificate_authorized_by', value: invalid } }
+            run_test! { expect(SystemConfig.get('gift_certificate_authorized_by')).to be_nil }
+          end
+        end
         context 'invalid ticket bounty maximum' do
           let(:setting) { { key: 'ticket_bounty_max_credit', value: 'NaN' } }
           run_test! { expect(SystemConfig.get('ticket_bounty_max_credit')).to be_nil }
@@ -247,6 +264,10 @@ RSpec.describe 'System configuration', type: :request do
       response '403', 'Only admins may change ticket_open_limit or member_orientation_url' do
         let(:member) { create(:member, :current, role: 'board_member') }
         run_test! { expect(SystemConfig.get('ticket_open_limit')).to be_nil }
+        context 'gift certificate signer' do
+          let(:setting) { { key: 'gift_certificate_authorized_by', value: 'Board' } }
+          run_test! { expect(SystemConfig.get('gift_certificate_authorized_by')).to be_nil }
+        end
         context 'member orientation' do
           let(:setting) { { key: 'member_orientation_url', value: 'https://example.org/start' } }
           run_test! { expect(SystemConfig.get('member_orientation_url')).to be_nil }

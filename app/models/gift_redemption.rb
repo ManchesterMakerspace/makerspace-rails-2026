@@ -6,6 +6,9 @@ class GiftRedemption
   # built-in _id index protects it across all members, including held gifts.
   field :_id, type: String
   field :suffix, type: String
+  field :gift_certificate_id, type: Integer
+  index({ gift_certificate_id: 1 }, unique: true,
+    partial_filter_expression: { gift_certificate_id: { '$type' => 'number' } })
   field :months, type: Integer
   field :amount, type: BigDecimal, default: -> { BigDecimal('0') }
   field :applied_at, type: Time
@@ -22,7 +25,7 @@ class GiftRedemption
   PREFIX = 'GIFT-'.freeze
   validates :months, inclusion: { in: TERMS }
   validates :amount, numericality: { equal_to: 0 }
-  validates :id, format: { with: /\AGIFT-[A-Z0-9]{1,64}\z/ }
+  validates :id, format: { with: /\AGIFT-(?:[A-Z0-9]{1,64}|GC-[0-9]+)\z/ }
 
   scope :held, -> { where(applied_at: nil) }
 

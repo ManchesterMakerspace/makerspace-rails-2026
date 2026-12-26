@@ -131,6 +131,7 @@ describe 'Billing::Transactions API', type: :request do
 
       tags 'Transactions'
       operationId 'adminDeleteTransaction'
+      description 'Freeze an unredeemed gift before starting a full refund. Keep uncertain outcomes frozen for review.'
       parameter name: :id, in: :path, type: :string
 
       response '422', 'gift redemptions cannot be refunded' do

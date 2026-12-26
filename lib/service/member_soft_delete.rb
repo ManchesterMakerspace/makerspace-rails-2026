@@ -55,13 +55,20 @@ module Service
     # Invoices that are still open: not settled and not refunded. That is a bill nobody has paid, and also a
     # payment that is held because the member has no fob yet -- a held payment means a current paying member.
     def self.open_invoice_count(member)
-      Invoice.where(settled_at: nil, :refunded.ne => true)
+      Invoice.without_open_gifts.where(settled_at: nil, :refunded.ne => true)
              .any_of({ member_id: member.id }, { resource_id: member.id.to_s })
              .count
     end
 
     def self.delete!(member, actor:, manual_removal_confirmed: false)
       raise AlreadyDeletedError, "#{member.fullname} is already deleted" if member.merged_at.present?
+      # Claim the same member document that gift purchases and claims write.
+      # External deprovisioning must stay outside a retryable transaction.
+      started = Time.current
+      locked = Member.where(id: member.id, gift_deletion_started_at: nil)
+        .find_one_and_update({ '$set' => { gift_deletion_started_at: started } }, return_document: :after)
+      raise AlreadyDeletedError, 'Account deletion is already in progress.' unless locked
+      member.reload
       unless member.eligible_for_soft_delete?
         raise ActiveMembershipError,
           "#{member.fullname} has an active, unexpired membership or a live subscription and cannot be deleted"
@@ -74,6 +81,10 @@ module Service
           "applied) and cannot be deleted. Settle, refund or cancel #{open_count == 1 ? 'it' : 'them'} first.",
           count: open_count
         )
+      end
+
+      if GiftCertificate.where(purchaser_id: member.id, :status.in => GiftCertificate::UNCLAIMED + ['pending']).exists?
+        raise HeldGiftError, "#{member.fullname} has a pending or unredeemed gift purchase. Review it in Gift Certificates."
       end
 
       # Gifts reserve paid time without creating an invoice or starting a term.
@@ -114,6 +125,11 @@ module Service
       )
 
       member
+    ensure
+      if locked
+        Member.unscoped.where(id: member.id, gift_deletion_started_at: started).unset(:gift_deletion_started_at)
+        member.gift_deletion_started_at = nil
+      end
     end
 
     def self.restore!(member, actor:)

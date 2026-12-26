@@ -1,10 +1,98 @@
-# Gift certificate renewals
+# Gift certificates
+
+## Portal purchases
+
+Open **Gift Certificates** on your own profile. Current and inactive accounts
+with billing permission can purchase a one-time gift at the standard one- or
+three-month subscription price. Rails selects the enabled individual plan with
+the exact quantity and no promotion. It ignores discounts and rechecks the
+quote and saved method owner. A missing or ambiguous rate is unavailable.
+Purchasing never changes membership or subscription billing.
+
+A checkout request ID belongs to one purchaser and one set of payment details.
+Rails creates a dedicated invoice and then the certificate inside one MongoDB
+transaction. It submits one sale after commit with the invoice ID as order ID.
+Wait for a verified settled sale before sharing. If unsure, check **My purchases**
+or retry the same request. Never charge again solely because a response was lost.
+
+After settlement the purchaser gets a receipt and an email linking to the portal.
+**Download PDF** renders the same private code on demand. The landscape letter
+certificate has a public number, term, date, writable recipient line, 14-digit
+code, QR link, “No cash value” and a faint standard logo wholly left of the QR
+panel. **Portal Settings** → **Templates** → **Gift certificate — Authorized By**
+is admin-only. Clearing the field restores Manchester Makerspace. The one-line
+value (up to 80 printable Western European characters) is fixed at checkout.
+
+## Redeem or refund
+
+Scan the code to begin signup or enter all 14 digits under **Gift Certificate**
+after the agreements. Existing members can redeem on their profile. Board
+members and admins can use **Redeem portal gift** in **Renew Membership**.
+Confirm the recipient. Changing accounts requires a fresh confirmation. Only
+individual accounts are eligible, including the buyer. Scheduled charges continue.
+
+The first successful claim records the recipient, staff or self-service actor
+and time and spends the certificate immediately. A separate $0 credit uses
+`GIFT-GC-<number>`. A missing fob delays application, never the claim. See
+[Applied and held gifts](#applied-and-held-gifts). A pending or unclaimed
+purchase and a held credit each protect their account from soft deletion.
+
+Board and admins use **Billing** → **Gift Certificates**. **Paid, unredeemed**
+includes frozen gifts. Filter by status, index, purchaser, recipient or dates.
+A purchaser's **Request refund** immediately freezes download and redemption.
+**Deny refund** requires a reason and restores the same gift. **Refund in full**
+freezes it before contacting the processor. Settlement confirms cancellation.
+A redeemed certificate cannot be refunded. Investigate reversals with the
+treasurer. Never issue a replacement credit or reopen a disputed code by hand.
+
+## Abuse controls and support
+
+Limit purchases to six attempts per account per hour and downloads and claims
+to twelve each per five minutes. Apply five times those limits at the source
+address. These fixed windows use Redis. Luhn catches typing errors. Rails checks
+the keyed digest, payment state, recipient and one-time claim separately.
+Audit failures using safe categories. Never ask for a code in support chat.
+The public number is enough to locate the invoice.
+
+For rollout, alert the treasurer to repeated denials, unusual purchase volume,
+chargebacks, rapid self-redemption and manual credits. Consider requiring fresh
+TOTP for unusually large purchases or reprints, a second staff review for
+ambiguous legacy evidence, and daily reconciliation against processor totals.
+
+## Deployment and recovery
+
+1. Deploy Rails with sales disabled. Install the locked bundle, verify replica-set
+   transactions and Redis, and run `bundle exec rake db:gift_certificate_indexes`.
+   A new sale requires the unique purchase indexes. Check the [indexes](mongodb-collections.MD#gift-certificates) and retain the counter.
+2. Set the two independent [keys and prices](environment-vars.MD#portal-gift-certificates)
+   on web and worker processes. Back up the keys separately from the database.
+   Validate the HTTPS portal origin and private Slack channel. Run the new
+   schedule and confirm the queue processes mail and Slack.
+3. Deploy the matching React build. Swagger generation does not publish the
+   TypeScript package. The portal uses a scoped typed adapter until that release.
+   Enable gifts with sales paused. Check both terms and a test scan in staging
+   with sandbox payments, then open sales. Publish the matching wiki only after deployment.
+4. To pause, set `GIFT_CERTIFICATE_SALES_PAUSED=true`. Keep downloads, claims,
+   refunds and reconciliation running. Preserve invoices, claims, keys and counters
+   through rollback. A missing key requires recovery of the original secret. Test a
+   restored backup privately before re-enabling. Changing lookup keys in place
+   invalidates uniqueness checks. A future rotation requires a versioned migration.
+5. Check review rows, pending orders older than one day, stalled refunds and
+   delivery failures. Compare customer, amount, currency, order ID and processor
+   transaction before recovery. Reconcile the original sale using the
+   [job](jobs-tasks-services.MD#portal-gift-certificates). Investigate unresolved
+   outcomes manually, including disputed redeemed credits. No repeated sale or
+   automatic reversal of paid time is appropriate.
+
+## Legacy staff renewals
 
 An Admin or Board member selects an individual from **Members** or opens
 their profile, then chooses **Renew** → **Gift Certificate** and a term of
 1, 3, 6 or 12 months. Check the certificate and duration with the purchaser's
-record before submitting. The portal checks reuse only. It has no issuance
-catalog or remaining-value calculation. Edit Member and rentals use separate
+record before submitting. For older certificates verify the original sale and term before
+granting time. Staff must investigate ambiguous evidence. Portal numbers,
+14-digit codes, matching five-digit suffixes and portal processor references
+are reserved. Never use a rejected portal gift for a manual credit. Edit Member and rentals use separate
 flows. Existing household roles and members awaiting household setup are
 ineligible. Subscriptions and scheduled charges are unchanged.
 
@@ -15,8 +103,7 @@ letters or digits without spaces, punctuation or the prefix. The member
 update request sends `renew`, `renewalReason: "gift_certificate"` and the
 unprefixed `renewalReasonDescription`. Send no other member edits.
 Rails preserves leading zeros, uppercases the input and prepends `GIFT-`.
-It checks all held and applied gifts across all members. Processor IDs
-belong to a separate source.
+It checks all held and applied gifts across all members. The comparison includes held legacy gifts.
 
 | Existing gift | Input | Result |
 | --- | --- | --- |

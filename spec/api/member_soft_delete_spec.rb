@@ -21,7 +21,7 @@ RSpec.describe 'Member soft delete and restore', type: :request do
       description 'Hides the account from ordinary member lists and search, frees its email for reuse, removes the member from Slack and the ' \
                   'managed Google Drive folders, cancels any subscription, sets the status to inactive (revoked and suspended are kept) and ' \
                   'writes an audit entry. The member is never notified, and mail addressed to a soft-deleted member is dropped. Refused with 422 ' \
-                  'when the member has an active unexpired membership, a live subscription, a held gift certificate or an open invoice ' \
+                  'when the member has an active unexpired membership, a live subscription, a held gift certificate, a pending or unclaimed gift purchase or an open invoice ' \
                   '(unsettled and not refunded, including a payment held for a fob). If Slack or Drive removal fails or was skipped for a member ' \
                   'who has that access, the response is 422 with manual_removal_required: true. Remove them by hand and repeat with manual_removal_confirmed=true.'
       security [sessionAuth: []]
@@ -77,6 +77,14 @@ RSpec.describe 'Member soft delete and restore', type: :request do
           before { create(:invoice, member: target, transaction_id: 'held_txn') }
           run_test! do |response|
             expect(JSON.parse(response.body)).to include('open_invoices' => 1)
+            expect(target.reload.merged_at).to be_nil
+          end
+        end
+
+        context 'a purchaser with an unredeemed certificate' do
+          before { GiftCertificate.collection.insert_one(_id: 1001, status: 'outstanding', purchaser_id: target.id) }
+          run_test! do |response|
+            expect(response.parsed_body['message']).to include('unredeemed gift purchase')
             expect(target.reload.merged_at).to be_nil
           end
         end

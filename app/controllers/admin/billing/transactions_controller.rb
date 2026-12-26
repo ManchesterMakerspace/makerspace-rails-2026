@@ -20,6 +20,22 @@ class Admin::Billing::TransactionsController < Admin::BillingController
 
   def destroy
     reject_gift_refund!
+    # Check unresolved orders first. If reconciliation binds the last order
+    # between these reads, the lookup below finds the newly bound sale.
+    unresolved = GiftCertificate.where(transaction_id: nil, :status.in => %w[pending review]).exists?
+    gift = GiftCertificate.find_by(transaction_id: params[:id])
+    if gift
+      GiftCertificates::Refund.issue!(gift.id, current_member, @gateway)
+      return head :no_content
+    end
+    # A lost sale response may leave the local invoice without a transaction ID.
+    if unresolved
+      sale = @gateway.transaction.find(params[:id])
+      if sale.order_id.present? && BSON::ObjectId.legal?(sale.order_id) &&
+          GiftCertificate.where(invoice_id: sale.order_id).exists?
+        raise Error::Conflict.new('Reconcile the gift payment before refunding.')
+      end
+    end
     ::BraintreeService::Transaction.refund(@gateway, params[:id])
 
     invoice = Invoice.find_by(transaction_id: params[:id])

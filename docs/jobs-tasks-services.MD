@@ -4,6 +4,48 @@
 
 `SystemConfig.member_orientation_url` resolves the saved URL and then the optional environment default for Home and message rendering. The existing setting update records an audit entry. `Service::EmailTemplate` formats the [orientation placeholder](email.MD#member-orientation) as an HTML anchor or a Slack link when sending, including the member review task. Unconfigured links remain plain text. Saving a URL does not send messages, change schedules, or rewrite Google Docs.
 
+## Portal gift certificates
+
+See [rollout, settings and recovery](gift-certificates.md#deployment-and-recovery).
+These jobs run through the queue outside the admin job picker.
+
+- In requests, `GiftCertificateActions` checks feature availability and
+  provides scoped responses. `GiftCertificates::Policy` checks status, billing,
+  plan pricing and account/source limits in Redis. `Purchase` reserves the
+  invoice and certificate atomically before a single gateway sale. `Code`
+  generates and authenticates 14-digit codes. `Printable` renders a private
+  PDF using the locally bundled logo and QR. Rails filters code, payment
+  method and legacy reference parameters from request logs.
+- `GiftCertificates::Settlement` handles verified transaction webhooks and
+  polling. `Refund` reserves the same certificate before issuing a full
+  refund. A dispute, mismatch or uncertain refund freezes an unredeemed gift.
+  `Redemption` and `GiftMembership.apply_certificate!` atomically spend the
+  gift and create a held or applied paid credit. `Events` audits success in
+  that transaction and records failures separately. Billing audit events
+  contain public references only.
+- Every five minutes, `GiftCertificateReconciliationJob.perform_later`
+  checks up to 100 oldest checks for pending orders over two minutes old,
+  refund requests, refunds, reviews with sale IDs, available gifts every
+  six hours and recent redemptions daily for 120 days. It searches by order
+  ID after a lost response and never resubmits payment. Missing sales go to
+  review after one day. Errors log the public number and exception type.
+  The job also requeues up to 100 pending deliveries. It returns when disabled.
+- `GiftCertificateDeliveryJob.perform_later(number)` claims persisted events
+  after commit. It sends [buyer mail](email.MD#payments-subscriptions-refunds-and-disputes)
+  and successful purchase and redemption notices to the configured Slack
+  channel. Refund requests also alert the member relations channel. The
+  ready event first renders the actual PDF privately. A failed preparation
+  returns to the queue. A send with an unknown outcome stays claimed.
+  Check any stale `sending`
+  marker against mail and Slack delivery records before retrying a claim
+  interrupted by a crash. Queued jobs receive only the public index.
+- Run `bundle exec rake db:gift_certificate_indexes` before rollout. This
+  creates the indexes for both models without issuing certificates. Index
+  errors must be resolved before enabling sales. The separate
+  `db:gift_certificate_fixture[buyer_email,months]` task requires enabled
+  test mode and a safe disposable database. It writes a synthetic paid gift
+  and returns the test code to the browser harness. Never run it on real data.
+
 ## Gift certificate renewals
 
 `Admin::MembersController#update` invokes `GiftMembership.redeem!` synchronously
@@ -18,7 +60,7 @@ Normal renewal Slack notifications follow commit and omit the reference.
 After card assignment commits, `Card#perform_assignment_effects!` runs
 `GiftMembership.release_held!` before settling open invoices. A failed application
 stays held for [manual review and retry](gift-certificates.md#applied-and-held-gifts).
-No recurring work or new admin job is needed.
+Held-credit release has no separate schedule.
 
 The `GiftTransactionHistory` controller concern combines `GiftTransaction` rows
 with scoped processor results, applying filters and a shared result limit.
@@ -1290,7 +1332,7 @@ synchronous diagnostic invocation where one is useful.
 | `Service::InvoiceReviewReport.new.lines` | Called by `invoice_review`. | Builds the [weekly invoice review](#weekly-invoice-review) from invoice analytics and a bulk member lookup. Returns Slack text lines with decimal sums formatted to two places. It performs no writes or sends and propagates errors to the task. |
 | `Service::WeeklyMembershipReport.run!` | `RAILS_ENV=production bundle exec rails runner 'Service::WeeklyMembershipReport.run!'` | Builds and posts the [weekly membership report](#weekly-membership-report) to the membership and Members Relations channels and returns the number of messages sent (0 when there is nothing to show). A failed channel does not stop the other; `DeliveryError` is raised afterwards. It ignores the switch and the Saturday guard; prefer the job. Read-only apart from the Slack posts. |
 | `Service::WeeklyUsageReport.run!` | `RAILS_ENV=production bundle exec rails runner 'Service::WeeklyUsageReport.run!'` | Counts the active check-in names and posts the [weekly usage report](#weekly-usage-report) to the membership channel, returning the count. It ignores the switch and the Wednesday guard; prefer the job. Reads `checkins` only. |
-| `Service::MemberSoftDelete.delete!` and `.restore!` | Request-time only (**Delete Account** / **Restore Account** on a member profile: `POST /api/admin/members/:id/soft_delete` and `/restore`); no manual command. | Soft-deletes a duplicate or abandoned account: sets `merged_at`, which hides it from ordinary member queries and frees its email. It refuses deletion for an active unexpired membership, a live subscription, an open invoice (unsettled and not refunded, including a payment held for a fob) or a held gift certificate. A held gift blocks deletion before access removal even without an invoice or expiration date. Manual removal confirmation cannot override this check. It then calls `Service::MemberAccess.full_deprovision(member, alert: false)`, which cancels the subscription, removes the member from Slack (`users.admin.setInactive`) and from the Resources and Transfer Share Drive folders (including a share under `google_previous_email`), turns on `silence_emails` and rotates the session token. If a Slack or Drive removal errors, or was skipped for a member who has that access, the delete stops with HTTP 422 and `manual_removal_required: true`; the admin removes them by hand and repeats the request with `manual_removal_confirmed=true`, which is recorded in the audit entry. On success the status becomes `inactive` (`revoked` and `suspended` are kept) and a `member_soft_deleted` audit entry is written and posted to the logs channel. Restore clears `merged_at` only; it does not change the status or re-provision access. Mail to a soft-deleted member is dropped by `ApplicationMailer` (see `email.MD`). |
+| `Service::MemberSoftDelete.delete!` and `.restore!` | Request-time only (**Delete Account** / **Restore Account** on a member profile: `POST /api/admin/members/:id/soft_delete` and `/restore`); no manual command. | Soft-deletes a duplicate or abandoned account: sets `merged_at`, which hides it from ordinary member queries and frees its email. It refuses deletion for an active unexpired membership, a live subscription, an open invoice (unsettled and not refunded, including a payment held for a fob) or a held gift certificate or pending or unclaimed gift purchase. A held gift blocks deletion before access removal even without an invoice or expiration date. A temporary member marker prevents concurrent gift activity during access removal. See [marker recovery](mongodb-collections.MD#gift-certificates). Manual removal confirmation cannot override this check. It then calls `Service::MemberAccess.full_deprovision(member, alert: false)`, which cancels the subscription, removes the member from Slack (`users.admin.setInactive`) and from the Resources and Transfer Share Drive folders (including a share under `google_previous_email`), turns on `silence_emails` and rotates the session token. If a Slack or Drive removal errors, or was skipped for a member who has that access, the delete stops with HTTP 422 and `manual_removal_required: true`; the admin removes them by hand and repeats the request with `manual_removal_confirmed=true`, which is recorded in the audit entry. On success the status becomes `inactive` (`revoked` and `suspended` are kept) and a `member_soft_deleted` audit entry is written and posted to the logs channel. Restore clears `merged_at` only; it does not change the status or re-provision access. Mail to a soft-deleted member is dropped by `ApplicationMailer` (see `email.MD`). |
 | `Service::MemberAccess.revoke` and `.full_deprovision` | Used by the `member_access:revoke` task, by setting a member's status to `revoked`, and by the soft delete. | `revoke` removes Drive (Resources and Transfer Share, under the current and previous email) and Slack access and returns a status per system; `full_deprovision` also cancels the subscription, turns on `silence_emails` and rotates the session token, and returns the per-step results. A failed removal posts an `@channel` alert to the admin channel unless the caller passes `alert: false` (the soft delete does, because it reports the failure to the admin instead). |
 | `Service::VolunteerApprovalReminder` | Use `RAILS_ENV=production bundle exec rails runner 'VolunteerEventReminderJob.perform_now'`. | Owns pending-approval Slack message content, saved delivery receipts, in-place age updates, final-outcome updates, retirement of rescheduled event reminders, and recovery of failed final updates. Task/event lifecycle methods invoke it after approval, rejection, event closure, or rescheduling; use the job for recurring scans and status tracking. |
 | `VolunteerApproverNotification` | Use the task completion flow or `RAILS_ENV=production bundle exec rails runner 'VolunteerEventReminderJob.perform_now'`. | Delivers one DM per eligible reviewer per task submission, or per shop RM per scheduled event date ready for closure. Stores per-recipient delivery state and retries failed/stale attempts. Direct links select the task claim or event on the authenticated React Volunteer page. |

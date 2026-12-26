@@ -7,6 +7,7 @@
     when "member" then "membership"
     when "rental" then "rental"
     when "fee"    then "shop charge"
+    when "gift_certificate" then "gift certificate"
     else type
   end
 %>
@@ -44,7 +45,7 @@
         </tr>
       <% end %>
       <!-- expiration — only meaningful for membership and rental -->
-      <% unless isFee %>
+      <% if isMembership || isRental %>
         <tr>
           <td style="border-top: 1px solid black; border-left: 1px solid black; padding: 0.5em">
             <%=friendly_type.titleize%> expiration

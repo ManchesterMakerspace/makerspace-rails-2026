@@ -98,7 +98,7 @@ class Card
   def settle_open_member_invoices
     if self == self.member.access_cards.first
       # A refunded payment must not grant membership time when it is finally applied.
-      open_invoices = self.member.invoices.where(settled_at: nil, :refunded.ne => true,
+      open_invoices = self.member.invoices.without_open_gifts.where(settled_at: nil, :refunded.ne => true,
         membership_paid_reversed_at: nil).any_of(
           { :transaction_id.nin => ["", nil] }, { :membership_paid_confirmed_at.ne => nil }
         )

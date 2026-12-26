@@ -216,6 +216,11 @@ Rails.application.routes.draw do
             post :pay_now
           end
         end
+        resources :gift_certificates, only: [:index, :create] do
+          get :options, on: :collection
+          get :pdf, on: :member
+          post :redeem, on: :collection
+        end
         resources :transactions, only: [:create, :index, :destroy]
         resources :receipts, only: [:show], defaults: { format: :html }
       end
@@ -395,6 +400,10 @@ Rails.application.routes.draw do
             member do
               get :cancellation_impact
             end
+          end
+          resources :gift_certificates, only: [:index] do
+            post :redeem, on: :collection
+            post :deny_refund, on: :member
           end
           resources :transactions, only: [:show, :index, :destroy]
           resources :receipts, only: [:show], defaults: { format: :html }

@@ -15,6 +15,10 @@ class SystemConfig
 
   index({ key: 1 }, { unique: true })
 
+  def self.gift_certificate_authorized_by
+    get('gift_certificate_authorized_by').to_s.strip.presence || 'Manchester Makerspace'
+  end
+
   def self.member_orientation_url
     [get('member_orientation_url'), ENV['MEMBER_ORIENTATION_URL']].map { |url| url.to_s.strip }
       .find { |url| valid_orientation_url?(url) }

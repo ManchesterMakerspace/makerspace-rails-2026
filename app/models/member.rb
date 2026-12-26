@@ -5,6 +5,7 @@ class Member
   include MembershipPaidLifecycle
   include MembershipPaidDeferredEffects
   field :card_operation_version, type: Integer, default: 0
+  field :gift_deletion_started_at, type: Time
   include SanitizesUserInput
   include Mongoid::Search
   include ActiveModel::Serializers::JSON

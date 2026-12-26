@@ -6,6 +6,7 @@ Rails.application.config.filter_parameters += [
   :reporter_id, :actor_id, :member_ids, :assignee_ids, :note, :description,
   :announcement_note, :private_metadata, :response_url,
   :payload, # Slack's JSON string can contain a nested response URL.
+  /\Acode\z/i, /\Areason\z/i, :renewal_reason_description, :renewalReasonDescription, :payment_method_id, :paymentMethodId,
   :password,
   :password_confirmation,
   :secret,

@@ -3,6 +3,18 @@ class BillingMailer < ApplicationMailer
 
   attr_accessor :email, :resource
 
+  def gift_ready(number)
+    gift = GiftCertificate.find(number)
+    return unless gift&.available?
+    url = "#{Rails.configuration.x.app_base_url}/gift-certificates"
+    mail(to: gift.purchaser.email, subject: 'Your Manchester Makerspace gift certificate is ready') do |format|
+      format.text do
+        render plain: "Your #{gift.months}-month gift certificate ##{gift.id} is ready. " \
+          "Sign in to download and print it at #{url}. Keep the PDF private and share it only with the recipient."
+      end
+    end
+  end
+
   def new_subscription(email, subscription_id, invoice_id)
     gateway = connect_gateway
     member = Member.find_by(email: email.to_s.downcase)
