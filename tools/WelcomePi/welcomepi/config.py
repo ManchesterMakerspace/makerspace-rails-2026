@@ -8,6 +8,7 @@ import socket
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .floorplan_svg import DEFAULT_MAP
 from .occupancy import DEFAULT_SVG
 
 
@@ -74,7 +75,7 @@ def positive_interval(env, key, default, unit):
     return interval
 
 
-def insecure_enabled(value):
+def enabled(value):
     return value is not None and value.strip().lower() in ("1", "yes", "true")
 
 
@@ -148,7 +149,13 @@ class Settings:
     snapshot_topics: tuple = ()
     snapshot_max_bytes: int = 1_048_576
     floorplan_svg_path: Path = DEFAULT_SVG
+    room_map_path: Path = DEFAULT_MAP
     floorplan_decay_interval_seconds: int = 60
+    floorplan_on_idle: bool = False
+    floorplan_idle_snapshots: bool = False
+    floorplan_idle_minutes: int = 10
+    floorplan_occupancy_minutes: int = 5
+    floorplan_snapshot_fade_minutes: int = 5
     location_names: tuple[str, ...] = ()
     min_scan_nfc_reminder_interval: int = 509
     scan_nfc_reminder_coverage_percent: float = 20
@@ -170,11 +177,11 @@ class Settings:
 
     @property
     def mqtt_insecure(self):
-        return insecure_enabled(self.mqtt_insecure_value)
+        return enabled(self.mqtt_insecure_value)
 
     @property
     def snapshot_insecure(self):
-        return insecure_enabled(self.snapshot_insecure_value)
+        return enabled(self.snapshot_insecure_value)
 
     def welcomes_location(self, location):
         return self.location_patterns is None or any(pattern.search(location) for pattern in self.location_patterns)
@@ -250,6 +257,7 @@ class Settings:
         if not 10 <= coverage <= 100:
             raise ValueError("SCAN_NFC_REMINDER_COVERAGE_PERCENT must be between 10 and 100")
         artwork = env.get("FLOORPLAN_SVG_PATH") or DEFAULT_SVG.name
+        room_map = env.get("WELCOMEPI_FLOORPLAN_SVG_PATH", "").strip() or DEFAULT_MAP.name
         hours = float(env.get("RESERVATIONS_TIMEFRAME", DEFAULT_RESERVATION_HOURS))
         if not math.isfinite(hours) or hours <= 0:
             raise ValueError("RESERVATIONS_TIMEFRAME must be a positive number of hours")
@@ -284,6 +292,14 @@ class Settings:
                    location_names=tuple(name.strip().casefold() for name in re.split(r"[,|]", env.get("LOCATION_NAME", ""))
                                         if name.strip()),
                    floorplan_svg_path=artwork_path,
+                   room_map_path=DEFAULT_MAP.parent / room_map,
+                   floorplan_on_idle=enabled(env.get("WELCOMEPI_FLOORPLAN_ON_IDLE")),
+                   floorplan_idle_snapshots=enabled(env.get("WELCOMEPI_FLOORPLAN_IDLE_SNAPSHOTS")),
+                   floorplan_idle_minutes=positive_interval(env, "WELCOMEPI_FLOORPLAN_IDLE_MINUTES", 10, "minutes"),
+                   floorplan_occupancy_minutes=positive_interval(env, "WELCOMEPI_FLOORPLAN_OCCUPANCY_MINUTES",
+                                                                5, "minutes"),
+                   floorplan_snapshot_fade_minutes=positive_interval(env, "WELCOMEPI_FLOORPLAN_SNAPSHOT_FADE_MINUTES",
+                                                                    5, "minutes"),
                    floorplan_decay_interval_seconds=positive_interval(env, "FLOORPLAN_DECAY_INTERVAL_SECONDS",
                                                                     60, "seconds"),
                    information_refresh_seconds=positive_interval(env, "WELCOMEPI_INFORMATION_REFRESH_SECONDS",

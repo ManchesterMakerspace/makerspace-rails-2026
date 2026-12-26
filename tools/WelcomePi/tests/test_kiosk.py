@@ -899,6 +899,62 @@ class Controller(unittest.TestCase):
             self.assertEqual(pick.call_count, 2)
             self.assertEqual(len(pick.call_args.args[0]), 10)
             self.assertNotIn("wild", pick.call_args.args[0])
+            self.assertNotIn("floorplan", pick.call_args.args[0])
+
+    def test_floorplan_needs_an_unassigned_card_and_retaps_extend_occupancy(self):
+        self.preload()
+        request = self.local_card("AA")
+        self.k.card_command("AA", request, "floorplan")
+        self.assertFalse(request.is_set())
+        self.assertNotEqual(self.k.screen.page, "floorplan")
+        self.at = 5
+        request = self.local_card("CC")
+        self.assertTrue(request.is_set())
+        self.k.card_command("CC", request, "floorplan")
+        with patch("welcomepi.app.draw_floorplan", return_value=Mock()) as paint, \
+                patch.object(self.k.web_board, "update") as web:
+            self.k.tick()
+            self.assertEqual(self.k.screen.page, "floorplan")
+            self.assertTrue(paint.call_args.args[3])
+            self.assertIsNone(web.call_args.args[3])
+            self.assertNotIn("information", {name for name, _ in self.k.jobs})
+            self.at = 290
+            self.local_card("CC")
+            self.at = 589
+            self.k.tick()
+            self.assertEqual(self.k.screen.page, "floorplan")
+            self.at = 590
+            self.k.tick()
+            self.assertEqual(self.k.screen.page, "board")
+
+    def test_idle_map_respects_scans_and_filtered_arrivals_but_ignores_replays(self):
+        self.preload()
+        self.k.settings = self.k.floorplan.settings = replace(
+            self.k.settings, floorplan_on_idle=True, location_names=("lobby",))
+
+        def motion(at):
+            self.at = at
+            message = MessagePreview.from_payload("floorplan/lobby/x", b"90", self.k.wall(), at)
+            self.k.handle(("floorplan", message, b"90", True))
+            self.k.tick()
+
+        with patch("welcomepi.app.draw_floorplan", return_value=Mock()) as paint:
+            motion(599)
+            self.assertEqual(self.k.screen.page, "board")
+            motion(600)
+            self.assertEqual(self.k.screen.page, "floorplan")
+            self.assertFalse(paint.call_args.args[3])
+            arrival = Checkin(self.k.wall(), name="Sample", location="Side door")
+            self.k.checkin(arrival, 600, "activity/checkins/side", False)
+            self.assertEqual(self.k.screen.page, "floorplan")
+            self.k.checkin(arrival, 600, "activity/checkins/side", True)
+            motion(1199)
+            self.assertEqual(self.k.screen.page, "board")
+            motion(1200)
+            self.assertEqual(self.k.screen.page, "floorplan")
+            self.local_card("BB")
+            self.assertNotEqual(self.k.screen.page, "floorplan")
+            self.assertEqual(self.k.floorplan.last_scan, 1200)
 
     def test_claim_only_on_displayed_card_success_celebrates_then_advances(self):
         tour = self.tool_visit(2)

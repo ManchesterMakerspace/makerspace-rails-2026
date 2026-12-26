@@ -14,7 +14,8 @@ from .state import INFORMATION_TITLES
 
 LOG = logging.getLogger(__name__)
 UID_POLL_SECONDS = 0.160
-NDEF_COMMANDS = (*INFORMATION_TITLES, "wild")
+# The explicit floorplan card can reveal photos. Keep it out of the wildcard pool.
+NDEF_COMMANDS = (*INFORMATION_TITLES, "wild", "floorplan")
 # None means a completed inspection with no command. A failed read cannot
 # establish that the original tag was blank or unrelated.
 NDEF_INCOMPLETE = object()

@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 325 200" data-portrait-viewbox="0 0 212 306"
+     font-family="Arial, sans-serif" fill="#163542">
+  <!-- A room's id and data-aliases identify MQTT sources. Its optional text uses data-room to link to that id.
+       Panels move as a unit in portrait. All coordinates use the SVG viewBox. See the WelcomePi README. -->
+  <g id="main-floor">
+    <g id="rooms" data-rooms="true" fill="none" stroke="#99acae" stroke-width="0.25">
+      <polygon id="Woodshop" points="1.928,0.428 77.334,0.428 77.334,63.928 51.008,63.928 50.876,80.862 1.796,80.994" data-aliases="Woodshop1 Woodshop2" />
+      <polygon id="WoodshopDoor" points="1.531,50.302 36.149,50.302 36.149,79.671 1.531,79.671" />
+      <polygon id="Paintbooth" points="79.848,0.561 100.353,0.561 100.353,37.272 79.848,37.272" />
+      <polygon id="Ramp" points="79.104,38.396 101.197,38.396 101.197,63.995 79.104,63.995" />
+      <polygon id="Backlot2" points="101.985,0.283 209.538,0.283 209.273,105.432 148.856,105.066 148.550,98.860 141.840,98.819 142.074,105.074 122.093,104.903 122.096,63.099 81.111,63.151 81.549,38.926 101.985,38.823" />
+      <polygon id="Backlot1" points="139.215,0.657 210.683,0.657 210.683,117.962 158.205,117.962 158.111,64.735 139.215,64.641" />
+      <polygon id="Backlot3" points="101.985,0.283 209.538,0.283 209.505,63.484 187.176,63.484 187.176,105.051 148.856,105.066 148.550,98.860 141.840,98.819 142.074,105.074 122.093,104.903 122.096,63.099 81.111,63.151 81.549,38.926 101.985,38.823" />
+      <polygon id="MachineShop" points="79.529,66.004 156.516,66.004 156.516,106.134 148.297,106.068 148.550,98.860 141.220,98.792 141.352,106.200 79.529,106.134" />
+      <polygon id="GrindHouse" points="187.176,63.484 210.514,63.484 210.514,105.852 187.176,105.852" />
+      <polygon id="Laser" points="1.378,82.649 37.205,82.649 37.205,116.044 1.378,116.044" />
+      <polygon id="DStairs" points="52.058,85.722 75.558,85.722 75.558,115.621 52.058,115.621" />
+      <polygon id="Kitchen" points="53.575,116.137 74.997,116.137 74.997,139.898 53.575,139.898" />
+      <polygon id="Lockers" points="103.762,107.438 129.393,107.438 129.393,139.898 103.762,139.898" />
+      <polygon id="Stairs" points="94.184,106.659 102.882,106.659 102.882,140.838 94.184,140.838" />
+      <polygon id="Electronics" points="130.983,107.344 156.147,107.344 156.053,150.047 142.770,150.047 142.677,139.991 130.983,139.944" />
+      <polygon id="OfficeHallway" points="78.778,141.522 141.070,141.522 141.070,150.013 78.778,150.013" />
+      <polygon id="mmwave_ShortHall" points="79.931,151.042 90.084,151.042 90.084,199.130 79.931,199.130" data-aliases="ShortHall" />
+      <polygon id="Garage" points="157.635,120.681 210.552,120.681 210.552,198.998 157.635,198.998" data-aliases="GarageAm" />
+      <polygon id="Lobby" points="1.796,117.771 51.538,117.639 51.091,165.961 32.091,165.925 31.958,198.998 1.796,198.998 1.617,150.508 10.408,150.488 10.308,140.085 1.422,140.272" data-aliases="mmwave_Lobby" />
+      <polygon id="3dPrinters" points="50.215,144.097 78.393,144.097 78.393,178.691 50.215,178.691" data-aliases="Library" />
+      <polygon id="Hamshack" points="50.114,180.169 78.224,180.169 78.224,198.784 50.114,198.784" />
+      <polygon id="Classroom" points="91.887,152.035 155.519,152.035 155.519,198.734 91.887,198.734" data-aliases="mmwave_Classroom" />
+      <polygon id="FrontDoorway" points="33.604,167.493 48.431,167.493 48.431,191.066 33.604,191.066" data-aliases="Front_Door FrontDoor" />
+      <polygon id="Front_Doorway" points="33.584,193.703 48.411,193.703 48.411,199.715 33.584,199.715" />
+    </g>
+    <g id="main-floor-walls" transform="translate(-18.16337,9.179051)" fill="none" stroke="#253f49" stroke-width="0.76" stroke-linejoin="round">
+      <path d="M 181.03757,189.94979 H 67.56769 m -16.48921,0 H 18.87178 V 64.194112 m 0,-21.515197 V -8.6475798 H 229.82802 V 189.9501 h -2.75328" />
+      <path d="M 18.87178,72.613101 H 45.0642" />
+      <path d="m 53.04611,72.543271 h 3 v 25.000001 h 6" />
+      <path d="M 57.35859,107.62541 H 18.60451" />
+      <path d="m 84.21918,91.722872 12.55393,4e-4 -5e-5,-15.180001 H 70.04611 V 55.50785 h 27.93745 v -0.312932" />
+      <path d="m 70.04611,89.718351 v -4.27631 H 84.08555 V 97.543272 H 70.04611 v -2.7468" />
+      <path d="m 94.04611,91.789692 v 14.432548 h -23 v 7.41673" />
+      <path d="m 71.04611,127.13608 v 7.01583 h 12.30445 v -2.60864 h 28.53102 V 97.713943" />
+      <path d="M 94.04611,131.54327 V 106.22224" />
+      <path d="M 96.77306,76.54327 V 55.507852 h 40.83321" />
+      <path d="M 97.04611,-8.6498844 V 28.939847" />
+      <path d="m 97.04611,28.731966 22,4.76e-4" />
+      <path d="M 119.04611,18.979171 V -9.179051" />
+      <path d="M 174.95718,190.08343 V 97.543272 H 148.4975 v 33.999998" />
+      <path d="m 140.23361,97.543272 h -18.9933 v 33.999998 h 16.72544" />
+      <path d="m 121.24031,97.543272 h -24.4672 v -5.76488" />
+      <path d="m 174.81843,141.54327 h -14.64658 v -10 h -1.70089" />
+      <path d="m 149.68301,141.5433 -27.68675,-6e-5" />
+      <path d="m 113.86977,141.54327 h -4.8192 v 48.79241" />
+      <path d="m 97.42781,141.54327 v 48.79241" />
+      <path d="M 97.31539,170.30011 H 67.54611 v -12.75684 h -3.17169" />
+      <path d="m 55.68816,157.54327 h -4.67722 v 32.73524" />
+      <path d="m 67.54611,180.05545 v 10.42351" />
+      <path d="m 160.17185,141.54327 h -2.31992" />
+      <path d="m 146.32594,131.54327 h 3.64154" />
+      <path d="m 176.99179,110.39372 h 51.02679" />
+      <path d="m 18.73815,131.4124 h 9.2208 v 9.22079 h -8.95353" />
+      <path d="m 175.4523,22.39383 h 1.20625 v 1.20625 h -1.20625 z" />
+      <path d="m 225.97162,95.529702 h 2.20624 v 2.20624 h -2.20624 z" />
+      <path d="m 51.07776,182.67556 h 3.54132" />
+      <path d="m 225.97162,53.202016 h 2.20624 v 2.206246 h -2.20624 z" />
+      <path d="m 175.4523,53.731183 h 1.20625 v 1.20625 h -1.20625 z" />
+      <path d="m 225.97162,22.065114 h 2.20624 v 2.206246 h -2.20624 z" />
+      <path d="m 160.05691,97.669622 v -7.817641 h 6.34765 v 7.750821" />
+      <path d="m 63.97352,182.67556 h 3.57259" />
+      <path d="m 199.74467,-4.9636484 h 1.20625 v 1.20625 h -1.20625 z" />
+      <path d="m 137.46726,22.39383 h 1.20625 v 1.206247 h -1.20625 z" />
+    </g>
+    <g id="main-floor-labels" font-size="6.2" font-weight="bold" text-anchor="middle" dominant-baseline="central"
+       stroke="white" stroke-width="1" stroke-linejoin="round" paint-order="stroke fill">
+      <text data-room="Woodshop" x="34" y="31">Woodshop</text>
+      <text data-room="Paintbooth" x="90" y="17">Paint</text>
+      <text data-room="Ramp" x="90" y="51">Ramp</text>
+      <text data-room="Backlot2" x="150" y="31">Back lot</text>
+      <text data-room="MachineShop" x="117" y="83">Machine shop</text>
+      <text data-room="GrindHouse" x="198.5" y="84" font-size="5">Grind</text>
+      <text data-room="Laser" x="19" y="99">Laser</text>
+      <text data-room="DStairs" x="63" y="91.5">Stairs</text>
+      <text data-room="Kitchen" x="64" y="127" font-size="4.9">Kitchen</text>
+      <text data-room="Lockers" x="117" y="122" font-size="5">Lockers</text>
+      <text data-room="Electronics" x="143" y="122" font-size="3.6">Electronics</text>
+      <text data-room="OfficeHallway" x="109" y="145">Hallway</text>
+      <text data-room="Garage" x="184" y="158">Garage</text>
+      <text data-room="Lobby" x="23" y="134">Lobby</text>
+      <text data-room="3dPrinters" x="64" y="161" font-size="4.1">3D printing</text>
+      <text data-room="Hamshack" x="64" y="189" font-size="4.5">Ham radio</text>
+      <text data-room="Classroom" x="123" y="174">Classroom</text>
+      <text data-room="FrontDoorway" x="41" y="179" font-size="4.5">Entry</text>
+    </g>
+  </g>
+  <g id="second-floor" data-portrait-offset="-218 105">
+    <g id="upper-rooms" data-rooms="true" fill="none" stroke="#99acae" stroke-width="0.25">
+      <polygon id="Textiles" points="220.209,110.892 301.569,110.892 301.569,146.081 220.209,146.081" data-aliases="mmwave_Textiles" />
+      <polygon id="Pool" points="220.474,147.272 274.184,147.272 274.184,198.998 220.474,198.998" data-aliases="mmwave_Pool BOSCH" />
+      <polygon id="Podcast" points="275.977,163.114 302.076,163.114 302.076,198.848 275.977,198.848" />
+    </g>
+    <g id="second-floor-walls" transform="translate(-18.16337,9.179051)" fill="none" stroke="#253f49" stroke-width="0.76" stroke-linejoin="round">
+      <path d="m 309.68286,137.54255 h 10.95805 v 0.26727 h -10.95805 z" />
+      <path d="m 293.51306,153.97961 h 0.13363 v 35.83023 0.31128 z" />
+      <path d="m 237.921,101.19389 h 101.29515 v 50.38031 l -18.30796,-1e-5 -0.4009,38.49756 H 237.921 Z" />
+      <path d="m 320.44046,101.86207 h 3.4745 v 35.68048 h -3.4745 z" />
+      <path d="m 292.97851,153.97961 h 18.57523 v 0.13363 h -18.57523 z" />
+      <path d="m 259.16893,137.27528 h 40.49133 v 0.26727 h -40.49133 z" />
+      <path d="m 238.65599,135.07031 h 8.88671 v 11.02486 h -8.88671 z" />
+      <path d="m 247.27543,137.4089 h 2.6727 v 0.4009 h -2.6727 z" />
+    </g>
+    <g id="second-floor-labels" font-size="6.2" font-weight="bold" text-anchor="middle" dominant-baseline="central"
+       stroke="white" stroke-width="1" stroke-linejoin="round" paint-order="stroke fill">
+      <text data-room="Textiles" x="261" y="128">Textiles</text>
+      <text data-room="Pool" x="247" y="173">Pool</text>
+      <text data-room="Podcast" x="289" y="181" font-size="5">Podcast</text>
+    </g>
+    <text x="220" y="102" font-size="5" font-weight="bold">SECOND FLOOR</text>
+  </g>
+  <g id="legend" data-portrait-offset="-108 210" data-hint="220 78">
+    <rect x="219" y="3" width="101" height="69" rx="3" />
+    <text x="225" y="15.5" font-size="4.6" font-weight="bold" fill="#81d4c3">MAKERSPACE</text>
+    <text x="225" y="31" font-size="10" font-weight="bold" fill="white">Room activity</text>
+    <path d="M225 39 H314" stroke="#57717a" stroke-width=".3" />
+    <text x="225" y="51" font-size="6" fill="white">Stronger colors show</text>
+    <text x="225" y="60" font-size="6" fill="white">more activity</text>
+  </g>
+</svg>
