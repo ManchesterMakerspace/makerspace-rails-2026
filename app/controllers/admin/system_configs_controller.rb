@@ -17,6 +17,7 @@ class Admin::SystemConfigsController < AdminController
 
   # Keys that can be updated as plain string values
   SETTING_KEYS = [
+    'member_orientation_url',
     'checkout_expiration_notice_days',
     'ticket_open_limit',
     # Slack channels
@@ -138,6 +139,7 @@ class Admin::SystemConfigsController < AdminController
     }
 
     render json: {
+      member_orientation_url: SystemConfig.member_orientation_url,
       checkout: { checkout_expiration_notice_days: CheckoutExpirationNotice.advance_days, can_manage: is_admin? },
       flags:     flags,
       jobs:      jobs,
@@ -223,6 +225,7 @@ class Admin::SystemConfigsController < AdminController
       slack_channel: ::Service::SlackConnector.logs_channel
     )
 
+    value = SystemConfig.member_orientation_url.to_s if key == 'member_orientation_url'
     render json: { key: key, value: value }, status: :ok
   end
 
@@ -301,6 +304,13 @@ class Admin::SystemConfigsController < AdminController
   end
 
   def valid_setting_value?(key, value)
+    if key == 'member_orientation_url'
+      raise Error::Forbidden.new unless is_admin?
+      return true if value.empty? || SystemConfig.valid_orientation_url?(value)
+
+      render json: { error: 'Enter an HTTP or HTTPS URL without credentials, or clear the field.' }, status: :unprocessable_content
+      return false
+    end
     if key == 'checkout_expiration_notice_days'
       raise Error::Forbidden.new('Only admins may change checkout expiration notices') unless is_admin?
       return true if value.match?(/\A\d+\z/) && value.to_i >= 4

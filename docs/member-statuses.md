@@ -4,6 +4,10 @@ The Active Fobs tab and Members expiration and reason filters use the card's own
 
 The Ledger uses an unmerged `activeMember` with an unexpired `expirationTime` for checkout suggestions. This includes paid-up membership without a recurring subscription. Generation and the local WelcomePi paragraph do not require game participation. This consumer never changes membership status.
 
+## Member Orientation on Home
+
+On return visits the portal uses `paidPendingStart` (Awaiting activation) to show the configured link. A member without an expiration qualifies through a subscription ID, a held gift redemption or a settled membership invoice. Pending status alone does not qualify. The signup completion message also shows the link when no membership was purchased. Viewing the link does not change status or activate membership.
+
 ## Continuous paid membership balance and status writes
 
 `MembershipPaidLifecycle` evaluates the old persisted expiration before every

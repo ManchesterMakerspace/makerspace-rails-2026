@@ -19,6 +19,7 @@ RSpec.describe 'System configuration', type: :request do
       produces 'application/json'
       response '200', 'Configuration including the effective open-ticket limit' do
         schema type: :object, required: %w[flags jobs slack volunteer totp security reservation job_schedule], properties: {
+          member_orientation_url: { type: :string, nullable: true, format: :uri },
           checkout: { type: :object, properties: { checkout_expiration_notice_days: { type: :integer, minimum: 4, default: 14 }, can_manage: { type: :boolean } } },
           flags: { type: :object }, jobs: { type: :array, items: { type: :object, properties: { snapshot_at: { type: :string, nullable: true }, refresh_error: { type: :string, nullable: true } } } },
           slack: { type: :object, required: %w[slack_channel_rm slack_channel_admin slack_channel_tickets], properties: {
@@ -123,7 +124,7 @@ RSpec.describe 'System configuration', type: :request do
   end
 
   path '/admin/system_configs/update_setting' do
-    put 'Update a string setting; ticket_open_limit and checkout_expiration_notice_days require an admin' do
+    put 'Update a string setting; member_orientation_url, ticket_open_limit and checkout_expiration_notice_days require an admin' do
       tags 'System configuration'
       security [sessionAuth: []]
       consumes 'application/json'
@@ -131,7 +132,7 @@ RSpec.describe 'System configuration', type: :request do
       parameter name: :setting, in: :body, schema: {
         type: :object, required: %w[key value], properties: {
           key: { type: :string, enum: Admin::SystemConfigsController::SETTING_KEYS },
-          value: { type: :string, description: 'String setting value. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as "10"; zero, negatives, and fractions are rejected.' }
+          value: { type: :string, description: 'String setting value. member_orientation_url accepts HTTP or HTTPS without credentials. Blank restores MEMBER_ORIENTATION_URL and returns the effective URL or an empty string. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as "10"; zero, negatives, and fractions are rejected.' }
         },
         oneOf: [
           { properties: { key: { enum: ['ticket_open_limit'] }, value: { type: :string, pattern: '^[1-9][0-9]*$' } } },
@@ -141,6 +142,17 @@ RSpec.describe 'System configuration', type: :request do
       let(:setting) { { key: 'ticket_open_limit', value: '12' } }
       response '200', 'Saved setting as a string' do
         schema type: :object, required: %w[key value], properties: { key: { type: :string }, value: { type: :string } }
+        context 'member orientation override' do
+          let(:setting) { { key: 'member_orientation_url', value: 'https://example.org/start' } }
+          before { allow(ENV).to receive(:[]).with('MEMBER_ORIENTATION_URL').and_return('https://example.org/default') }
+          run_test! { expect(SystemConfig.member_orientation_url).to eq(setting[:value]) }
+
+          context 'when cleared' do
+            let(:setting) { { key: 'member_orientation_url', value: ' ' } }
+            before { SystemConfig.set('member_orientation_url', 'https://example.org/start') }
+            run_test! { |response| expect(response.parsed_body['value']).to eq('https://example.org/default') }
+          end
+        end
         context 'upcoming event channel' do
           let(:setting) { { key: 'slack_channel_upcoming_events', value: '#classes' } }
           run_test! do |response|
@@ -216,6 +228,12 @@ RSpec.describe 'System configuration', type: :request do
             end
           end
         end
+        %w[javascript:alert(1) /relative https://user@example.org https://example.org/a|b].each do |url|
+          context "invalid orientation URL #{url}" do
+            let(:setting) { { key: 'member_orientation_url', value: url } }
+            run_test! { expect(SystemConfig.get('member_orientation_url')).to be_nil }
+          end
+        end
         %w[0 15 -1 3.5 abc].each do |bad_days|
           context "reminder days of #{bad_days.inspect}" do
             let(:setting) { { key: 'signup_reminder_days', value: bad_days } }
@@ -226,9 +244,13 @@ RSpec.describe 'System configuration', type: :request do
           end
         end
       end
-      response '403', 'Only admins may change ticket_open_limit' do
+      response '403', 'Only admins may change ticket_open_limit or member_orientation_url' do
         let(:member) { create(:member, :current, role: 'board_member') }
         run_test! { expect(SystemConfig.get('ticket_open_limit')).to be_nil }
+        context 'member orientation' do
+          let(:setting) { { key: 'member_orientation_url', value: 'https://example.org/start' } }
+          run_test! { expect(SystemConfig.get('member_orientation_url')).to be_nil }
+        end
       end
     end
   end

@@ -13,6 +13,7 @@ RSpec.describe 'Member Home API', type: :request do
       response '200', 'current member home data' do
         schema type: :object, required: %w[member slack availableCheckouts availableVolunteerOpportunities], properties: {
           member: { '$ref' => '#/components/schemas/HomeMember' },
+          memberOrientationUrl: { type: :string, nullable: true, format: :uri },
           slack: {
             type: :object, required: %w[accepted newMembersChannelUrl], properties: {
               accepted: { type: :boolean },
@@ -41,8 +42,12 @@ RSpec.describe 'Member Home API', type: :request do
         }
         let(:member) { create(:member, status: 'pending', expirationTime: nil) }
         let!(:orientation) { create(:tool, name: 'Orientation', allow_pending: true, requestor_annotation: 'Bring ID') }
-        before { sign_in member }
+        before do
+          SystemConfig.set('member_orientation_url', 'https://example.org/start')
+          sign_in member
+        end
         run_test! do |response|
+          expect(response.parsed_body.fetch('memberOrientationUrl')).to eq('https://example.org/start')
           expect(response.parsed_body.dig('member', 'id')).to eq(member.id.to_s)
           expect(response.parsed_body.fetch('availableCheckouts').first).to include('id' => orientation.id.to_s, 'requestorAnnotation' => 'Bring ID')
           expect(response.headers['Cache-Control']).to eq('private, no-store')

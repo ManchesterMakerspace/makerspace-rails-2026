@@ -35,6 +35,38 @@ RSpec.describe Admin::SystemConfigsController, type: :controller do
     end
   end
 
+  describe 'Member Orientation' do
+    let(:setting) { { key: 'member_orientation_url', value: 'https://example.org/orientation' } }
+
+    it 'shows the environment default when the override is absent' do
+      sign_in admin
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with('MEMBER_ORIENTATION_URL').and_return("  #{setting[:value]}  ")
+      get :index, format: :json
+      expect(response.parsed_body.fetch('member_orientation_url')).to eq(setting[:value])
+    end
+
+    it 'keeps an existing URL on validation failure' do
+      sign_in admin
+      SystemConfig.set(setting[:key], setting[:value])
+      put :update_setting, params: setting.merge(value: 'javascript:alert(1)'), format: :json
+      expect(response).to have_http_status(422)
+      expect(SystemConfig.member_orientation_url).to eq(setting[:value])
+    end
+
+    it 'requires a session' do
+      put :update_setting, params: setting, format: :json
+      expect(response).to have_http_status(401)
+    end
+
+    it 'rejects ordinary members' do
+      sign_in member
+      put :update_setting, params: setting, format: :json
+      expect(response).to have_http_status(403)
+      expect(SystemConfig.get(setting[:key])).to be_nil
+    end
+  end
+
   describe "signup_lockout_enabled" do
     before { sign_in admin }
     after { SystemConfig.set(SystemConfig::SIGNUP_LOCKOUT_ENABLED, "false") }

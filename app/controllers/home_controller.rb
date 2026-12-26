@@ -20,6 +20,7 @@ class HomeController < AuthenticationController
         current_member, serializer: MemberSerializer, adapter: :attributes,
         resolve_slack_url: false
       ).as_json,
+      memberOrientationUrl: SystemConfig.member_orientation_url,
       slack: home.slack,
       availableCheckouts: home.available_checkouts,
       availableVolunteerOpportunities: home.available_volunteer_opportunities

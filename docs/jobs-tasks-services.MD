@@ -1,5 +1,9 @@
 # Production jobs, tasks, and services
 
+## Member Orientation links
+
+`SystemConfig.member_orientation_url` resolves the saved URL and then the optional environment default for Home and message rendering. The existing setting update records an audit entry. `Service::EmailTemplate` formats the [orientation placeholder](email.MD#member-orientation) as an HTML anchor or a Slack link when sending, including the member review task. Unconfigured links remain plain text. Saving a URL does not send messages, change schedules, or rewrite Google Docs.
+
 ## Gift certificate renewals
 
 `Admin::MembersController#update` invokes `GiftMembership.redeem!` synchronously

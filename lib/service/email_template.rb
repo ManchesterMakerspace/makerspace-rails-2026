@@ -73,9 +73,9 @@ module Service
 
     TEMPLATE_DEFINITIONS = {
       password_changed: { format: :html, placeholders: %w[member_firstname url], fallback: 'member_mailer/password_changed', default: 'external_templates/password_changed_default' },
-      welcome_email: { format: :html, placeholders: %w[url], fallback: 'member_mailer/welcome_email', default: 'external_templates/welcome_email_default' },
+      welcome_email: { format: :html, placeholders: %w[url member_orientation_link], fallback: 'member_mailer/welcome_email', default: 'external_templates/welcome_email_default' },
       welcome_email_manual_register: { format: :html, placeholders: %w[member_email reset_url], fallback: 'member_mailer/welcome_email_manual_register', default: 'external_templates/welcome_email_manual_register_default' },
-      member_registered: { format: :html, placeholders: %w[member_name], fallback: 'member_mailer/member_registered', default: 'external_templates/member_registered_default' },
+      member_registered: { format: :html, placeholders: %w[member_name member_orientation_link], fallback: 'member_mailer/member_registered', default: 'external_templates/member_registered_default' },
       new_subscription: { format: :html, placeholders: %w[member_name friendly_type quantity next_billing_date url], fallback: 'billing_mailer/new_subscription', default: 'external_templates/new_subscription_default' },
       failed_payment: { format: :html, placeholders: %w[member_name friendly_type error_status failure_reason url], fallback: 'billing_mailer/failed_payment', default: 'external_templates/failed_payment_default' },
       canceled_subscription: { format: :html, placeholders: %w[member_name friendly_type cancellation_reason url], fallback: 'billing_mailer/canceled_subscription', default: 'external_templates/canceled_subscription_default' },
@@ -94,14 +94,14 @@ module Service
       household_disbanded_primary: { format: :text, placeholders: [], fallback: 'external_templates/household_disbanded_primary' },
       household_disbanded_secondary: { format: :text, placeholders: %w[primary_member_name], fallback: 'external_templates/household_disbanded_secondary' },
       household_disbanded_admin: { format: :text, placeholders: [], fallback: 'external_templates/household_disbanded_admin' },
-      member_review_orientation: { format: :text, placeholders: [], fallback: 'external_templates/member_review_orientation' },
+      member_review_orientation: { format: :text, placeholders: %w[member_orientation_link], fallback: 'external_templates/member_review_orientation', default: 'external_templates/member_review_orientation_default' },
       member_review_no_purchase: { format: :text, placeholders: [], fallback: 'external_templates/member_review_no_purchase' },
       member_review_paypal: { format: :text, placeholders: [], fallback: 'external_templates/member_review_paypal' },
       member_review_missing_contract: { format: :text, placeholders: %w[contract_type document_url], fallback: 'external_templates/member_review_missing_contract' },
       membership_expiring_soon: { format: :html, placeholders: [], fallback: 'external_templates/membership_expiring_soon' },
       membership_expired: { format: :html, placeholders: [], fallback: 'external_templates/membership_expired' },
       fob_reminder: { format: :html, placeholders: %w[paid_date], fallback: 'external_templates/fob_reminder' },
-      signup_reminder: { format: :html, placeholders: [], fallback: 'external_templates/signup_reminder' },
+      signup_reminder: { format: :html, placeholders: %w[member_orientation_link], fallback: 'external_templates/signup_reminder', default: 'external_templates/signup_reminder_default' },
       household_invitation: { format: :html, placeholders: %w[primary_name invite_url expires_on], fallback: 'external_templates/household_invitation' },
       household_joined: { format: :html, placeholders: %w[other_member_name], fallback: 'external_templates/household_joined' }
     }.freeze
@@ -110,6 +110,14 @@ module Service
     HTML_ATTRIBUTES = %w[href title].freeze
 
     class << self
+      def orientation_link(label = 'Member Orientation', format: :html)
+        url = SystemConfig.member_orientation_url
+        return label unless url
+        return ActionController::Base.helpers.link_to(label, url) if format == :html
+
+        "<#{sanitize_template_value(url, format: :text)}|#{label}>"
+      end
+
       def render(template_name, variables = {}, fallback: false, force_refresh: false, format: nil)
         name = normalize_name(template_name)
         definition = definition_for(name)
@@ -354,7 +362,12 @@ module Service
         normalized_variables = variables.to_h.transform_keys(&:to_s)
         substituted = content.gsub(PLACEHOLDER_PATTERN) do
           key = Regexp.last_match(1).downcase
-          sanitize_template_value(normalized_variables[key], format: format)
+          # Only this server-generated link may supply markup. Never trust caller HTML.
+          if key == 'member_orientation_link'
+            orientation_link(format: format)
+          else
+            sanitize_template_value(normalized_variables[key], format: format)
+          end
         end
         format == :html ? sanitize_html(substituted) : substituted.strip
       end

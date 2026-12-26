@@ -13744,6 +13744,11 @@
                     "member": {
                       "$ref": "#/components/schemas/HomeMember"
                     },
+                    "memberOrientationUrl": {
+                      "type": "string",
+                      "nullable": true,
+                      "format": "uri"
+                    },
                     "slack": {
                       "type": "object",
                       "required": [
@@ -20326,6 +20331,11 @@
                     "job_schedule"
                   ],
                   "properties": {
+                    "member_orientation_url": {
+                      "type": "string",
+                      "nullable": true,
+                      "format": "uri"
+                    },
                     "checkout": {
                       "type": "object",
                       "properties": {
@@ -20461,7 +20471,7 @@
     },
     "/admin/system_configs/update_setting": {
       "put": {
-        "summary": "Update a string setting; ticket_open_limit and checkout_expiration_notice_days require an admin",
+        "summary": "Update a string setting; member_orientation_url, ticket_open_limit and checkout_expiration_notice_days require an admin",
         "tags": [
           "System configuration"
         ],
@@ -20498,7 +20508,7 @@
             "description": "Invalid setting value"
           },
           "403": {
-            "description": "Only admins may change ticket_open_limit"
+            "description": "Only admins may change ticket_open_limit or member_orientation_url"
           }
         },
         "requestBody": {
@@ -20514,6 +20524,7 @@
                   "key": {
                     "type": "string",
                     "enum": [
+                      "member_orientation_url",
                       "checkout_expiration_notice_days",
                       "ticket_open_limit",
                       "slack_channel_treasurer",
@@ -20545,7 +20556,7 @@
                   },
                   "value": {
                     "type": "string",
-                    "description": "String setting value. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as \"10\"; zero, negatives, and fractions are rejected."
+                    "description": "String setting value. member_orientation_url accepts HTTP or HTTPS without credentials. Blank restores MEMBER_ORIENTATION_URL and returns the effective URL or an empty string. checkout_expiration_notice_days requires an integer >=4 (default 14). slack_channel_rm controls Resource Managers; slack_channel_admin controls Members Relations. Blank staff channel values use their defaults. For ticket_open_limit, use a positive integer such as \"10\"; zero, negatives, and fractions are rejected."
                   }
                 },
                 "oneOf": [
@@ -20566,6 +20577,7 @@
                     "properties": {
                       "key": {
                         "enum": [
+                          "member_orientation_url",
                           "checkout_expiration_notice_days",
                           "slack_channel_treasurer",
                           "slack_channel_rm",

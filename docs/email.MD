@@ -4,6 +4,12 @@
 
 This document inventories email that the Rails application can initiate. “Template” below means the Action Mailer view used to build the message; where an editable Google Doc is supported, the environment-variable name selecting that document is also shown.
 
+## Member Orientation
+
+The built-in welcome, registration and finish-joining emails (`welcome_email`, `member_registered`, `signup_reminder`) link the orientation wording when a URL is available. The `member_review_orientation` Slack DM links “complete your new member orientation”. These changes preserve the triggers, subjects, recipients and existing Google Docs fallback rules described below.
+
+In the four corresponding Google Docs, insert `{{member_orientation_link}}` as plain text where the link belongs. For example, write “Please complete {{member_orientation_link}} before your visit.” The renderer uses the current Portal Settings URL or `MEMBER_ORIENTATION_URL` at send time, even with a cached document. Without a URL the placeholder reads “Member Orientation”. Documents without it stay unchanged. Populate and Restore Default include the placeholder. Existing documents need no reset.
+
 ## Delivery and suppression rules
 
 - Continuous paid membership accounting sends no new email. Successful portal

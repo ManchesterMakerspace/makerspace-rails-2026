@@ -15,6 +15,19 @@ class SystemConfig
 
   index({ key: 1 }, { unique: true })
 
+  def self.member_orientation_url
+    [get('member_orientation_url'), ENV['MEMBER_ORIENTATION_URL']].map { |url| url.to_s.strip }
+      .find { |url| valid_orientation_url?(url) }
+  end
+
+  def self.valid_orientation_url?(url)
+    return false unless url.match?(%r{\Ahttps?://}i) && !url.match?(/[[:space:]<>|\\]/)
+    uri = URI.parse(url)
+    uri.host.present? && uri.userinfo.nil? && uri.port.between?(1, 65_535)
+  rescue URI::Error
+    false
+  end
+
   SLACK_SYNC_ENABLED = "slack_sync_enabled"
   SLACK_PROFILE_SYNC_ENABLED = "slack_profile_sync_enabled"
   SIGNUP_LOCKOUT_ENABLED = "signup_lockout_enabled"
