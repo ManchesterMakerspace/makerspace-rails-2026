@@ -40,6 +40,7 @@ class GiftMembership
       audit!(gift, member, 'membership_gift_certificate_held', member.expirationTime)
     else
       apply!(gift, member)
+      certificate.applied_expiration_at = member.membership_expires_at
     end
     member
   end
@@ -62,6 +63,11 @@ class GiftMembership
         end
         member.reactivate_for_payment!
         apply!(gift, member)
+        if gift.gift_certificate_id
+          certificate = GiftCertificate.find(gift.gift_certificate_id)
+          certificate.applied_expiration_at = member.membership_expires_at
+          GiftCertificates::Events.queue!(certificate, :treasurer_application)
+        end
       end
     rescue StandardError => error
       Rails.logger.error("[GiftMembership] release failed member_id=#{member_id} error=#{error.class}")

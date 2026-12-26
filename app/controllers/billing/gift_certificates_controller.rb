@@ -15,7 +15,9 @@ class Billing::GiftCertificatesController < AuthenticationController
     end
     purchase = gift_params[:member_id].blank? && GiftCertificates::Policy.buyer?(member)
     quotes = purchase ? [1, 3].filter_map { |months| GiftCertificates::Policy.quote(months)&.except(:plan_id) } : []
-    render json: { options: quotes, canPurchase: purchase, canRedeem: GiftCertificates::Policy.recipient?(member),
+    redemption = GiftCertificates::Policy.redemption_enabled?(current_member)
+    render json: { options: quotes, canPurchase: purchase, redemptionEnabled: redemption,
+      canRedeem: redemption && GiftCertificates::Policy.recipient?(member),
       subscriber: member.active_membership_subscription?, nextPaymentDate: next_payment(member) }
   end
 

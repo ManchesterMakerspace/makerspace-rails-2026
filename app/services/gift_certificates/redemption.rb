@@ -3,8 +3,8 @@ module GiftCertificates
     UNAVAILABLE = 'This gift certificate is unavailable. Check the code or contact staff.'.freeze
 
     def self.call(actor:, recipient_id:, code:, request_id:, ip:, assisted: false)
-      raise Error::Forbidden.new unless GiftCertificate.enabled?
-      raise Error::Forbidden.new if assisted && !%w[admin board_member].include?(actor.role)
+      raise Error::Forbidden.new unless Policy.redemption_enabled?(actor)
+      raise Error::Forbidden.new if assisted && !Policy.staff?(actor)
       raise Error::Forbidden.new unless assisted || recipient_id.to_s == actor.id.to_s
       Policy.validate_request!(request_id)
       Policy.throttle!(actor, ip, :redeem)
@@ -39,7 +39,7 @@ module GiftCertificates
           redemption_request_id: request_id, gift_redemption_id: credit_id)
         member = GiftMembership.apply_certificate!(gift, actor)
         Events.record!(:redeemed, actor: actor, subject: member, gift: gift)
-        Events.queue!(gift, :redemption)
+        Events.queue!(gift, :redemption, gift.applied_expiration_at ? :treasurer_redemption : :treasurer_held)
         gift
       end
     rescue StandardError => error

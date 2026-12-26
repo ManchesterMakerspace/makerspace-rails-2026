@@ -8,6 +8,7 @@ module PortalGiftHelpers
     end
     GiftCertificate.create_indexes
     GiftRedemption.create_indexes
+    SystemConfig::GIFT_CERTIFICATE_FLAGS.each { |key| SystemConfig.set(key, true) }
     allow(GiftCertificateDeliveryJob).to receive(:perform_later)
     allow(Service::BraintreeGateway).to receive(:connect_gateway).and_return(gateway)
     allow(BraintreeService::PaymentMethod).to receive(:find_payment_method_for_customer).and_return(true)

@@ -35,6 +35,9 @@ class SystemConfig
   SLACK_SYNC_ENABLED = "slack_sync_enabled"
   SLACK_PROFILE_SYNC_ENABLED = "slack_profile_sync_enabled"
   SIGNUP_LOCKOUT_ENABLED = "signup_lockout_enabled"
+  GIFT_CERTIFICATE_PURCHASE_ENABLED = 'gift_certificate_purchase_enabled'
+  GIFT_CERTIFICATE_REDEMPTION_ENABLED = 'gift_certificate_redemption_enabled'
+  GIFT_CERTIFICATE_FLAGS = [GIFT_CERTIFICATE_PURCHASE_ENABLED, GIFT_CERTIFICATE_REDEMPTION_ENABLED].freeze
 
   # Member reminder emails (Service::MemberReminders). Both flags default to off, so the job
   # can be deployed and scheduled before it sends anything. The "days" settings are days after

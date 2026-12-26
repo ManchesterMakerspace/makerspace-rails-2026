@@ -33,10 +33,12 @@ RSpec.describe 'Gift certificate API', type: :request do
     get 'Read eligibility and one-time prices based on standard subscriptions' do
       tags 'Gift certificates'
       operationId 'giftCertificateOptions'
+      produces 'application/json'
       security [sessionAuth: []]
       parameter name: :memberId, in: :query, type: :string, required: false, description: 'Board and admins only. Recipient eligibility without pricing.'
       response '200', 'Gift options' do
-        schema type: :object, required: %w[options canPurchase canRedeem subscriber], properties: {
+        schema type: :object, required: %w[options canPurchase canRedeem redemptionEnabled subscriber], properties: {
+          redemptionEnabled: { type: :boolean, description: 'Whether this actor may redeem during maintenance, before checking the recipient.' },
           canPurchase: { type: :boolean }, canRedeem: { type: :boolean }, subscriber: { type: :boolean },
           nextPaymentDate: { type: :string, nullable: true },
           options: { type: :array, items: { type: :object, properties: {
@@ -79,9 +81,15 @@ RSpec.describe 'Gift certificate API', type: :request do
         let(:purchase) { purchase_args.merge(paymentMethodId: '') }
         run_test!
       end
-      response '403', 'Purchaser ineligible' do
-        let(:actor) { create(:member, status: 'pending') }
-        run_test!
+      response '403', 'Purchaser ineligible or purchases disabled' do
+        context 'ineligible purchaser' do
+          let(:actor) { create(:member, status: 'pending') }
+          run_test!
+        end
+        context 'when member purchases are off' do
+          before { SystemConfig.set(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED, false) }
+          run_test!
+        end
       end
     end
   end
@@ -136,10 +144,19 @@ RSpec.describe 'Gift certificate API', type: :request do
           schema record
           run_test!(requires_transactions: true) { |res| expect(res.parsed_body['status']).to eq('redeemed') }
         end
-        response '403', 'Wrong account or insufficient staff privileges' do
-          let(:actor) { buyer }
+        response '403', 'Wrong account, redemption disabled for this actor or insufficient staff privileges' do
           let(:claim) { { memberId: recipient.id.to_s, code: '00000000000018', requestId: SecureRandom.uuid } }
-          run_test!
+          context 'wrong account' do
+            let(:actor) { buyer }
+            run_test!
+          end
+          unless admin
+            context 'member redemption disabled' do
+              let(:actor) { recipient }
+              before { SystemConfig.set(SystemConfig::GIFT_CERTIFICATE_REDEMPTION_ENABLED, false) }
+              run_test!
+            end
+          end
         end
         response '422', 'Unavailable certificate or ineligible membership' do
           let(:claim) { { code: '00000000000001', requestId: SecureRandom.uuid, memberId: recipient.id.to_s } }

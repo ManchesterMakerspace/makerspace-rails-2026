@@ -9,6 +9,7 @@ class Admin::SystemConfigsController < AdminController
     'require_totp_board',
     'require_totp_rm',
     SystemConfig::SIGNUP_LOCKOUT_ENABLED,
+    *SystemConfig::GIFT_CERTIFICATE_FLAGS,
     SystemConfig::FOB_REMINDER_ENABLED,
     SystemConfig::SIGNUP_REMINDER_ENABLED,
     SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED,
@@ -67,6 +68,8 @@ class Admin::SystemConfigsController < AdminController
       require_totp_board:             SystemConfig.enabled?('require_totp_board'),
       require_totp_rm:                SystemConfig.enabled?('require_totp_rm'),
       signup_lockout_enabled:         SystemConfig.enabled?(SystemConfig::SIGNUP_LOCKOUT_ENABLED),
+      gift_certificate_purchase_enabled: SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED),
+      gift_certificate_redemption_enabled: SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_REDEMPTION_ENABLED),
       fob_reminder_enabled:           SystemConfig.enabled?(SystemConfig::FOB_REMINDER_ENABLED),
       signup_reminder_enabled:        SystemConfig.enabled?(SystemConfig::SIGNUP_REMINDER_ENABLED),
       weekly_membership_report_enabled: SystemConfig.enabled?(SystemConfig::WEEKLY_MEMBERSHIP_REPORT_ENABLED),
@@ -163,6 +166,13 @@ class Admin::SystemConfigsController < AdminController
 
     unless FLAG_KEYS.include?(key)
       render json: { error: "Unknown flag key: #{key}" }, status: :unprocessable_content and return
+    end
+
+    if SystemConfig::GIFT_CERTIFICATE_FLAGS.include?(key)
+      raise Error::Forbidden.new unless is_admin?
+      unless [true, false, 'true', 'false'].include?(value)
+        render json: { error: 'Choose on or off.' }, status: :unprocessable_content and return
+      end
     end
 
     old_value = SystemConfig.enabled?(key).to_s

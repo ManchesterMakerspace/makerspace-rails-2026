@@ -1,5 +1,27 @@
 # Gift certificates
 
+## Maintenance controls
+
+Admins can open **Portal Settings** → **Security** → **Maintenance**.
+Both switches default to off and can be changed independently.
+
+- **Gift Certificate Purchase Enabled** lets eligible members buy a new gift.
+- **Gift Certificate Redemption Enabled** lets individuals use a gift at
+  signup or redeem it on their own account.
+
+Only admins and Board members can use a paused action for themselves. They
+can also help an eligible member redeem a certificate. Resource Managers
+follow the ordinary member settings. The deployment switch, global sales
+pause and normal eligibility checks still apply. Neither Maintenance switch
+interrupts settlement, existing downloads, refund handling or the release of
+held credits. Legacy staff renewals remain separate.
+
+The **Treasurer Channel** receives a Slack message at settlement with the
+certificate number, purchaser, term and price. A redemption message adds the
+recipient and new expiration date in Eastern time. If the credit is held for
+a first fob, the message explains the delay and a follow-up gives the date
+when the credit is applied. Neither message includes the redemption code.
+
 ## Portal purchases
 
 Open **Gift Certificates** on your own profile. Current and inactive accounts
@@ -70,8 +92,10 @@ ambiguous legacy evidence, and daily reconciliation against processor totals.
    schedule and confirm the queue processes mail and Slack.
 3. Deploy the matching React build. Swagger generation does not publish the
    TypeScript package. The portal uses a scoped typed adapter until that release.
-   Enable gifts with sales paused. Check both terms and a test scan in staging
-   with sandbox payments, then open sales. Publish the matching wiki only after deployment.
+   Enable gifts with both Maintenance switches off. Test both terms and a scan
+   in staging with sandbox payments. Verify the Treasurer Channel. Clear the
+   global sales pause when ready to sell and enable each member action separately.
+   Publish the matching wiki only after deployment.
 4. To pause, set `GIFT_CERTIFICATE_SALES_PAUSED=true`. Keep downloads, claims,
    refunds and reconciliation running. Preserve invoices, claims, keys and counters
    through rollback. A missing key requires recovery of the original secret. Test a

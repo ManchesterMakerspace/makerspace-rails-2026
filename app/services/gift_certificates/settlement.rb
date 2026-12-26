@@ -35,7 +35,7 @@ module GiftCertificates
           invoice.update!(settled_at: at, settlement_processed_at: at)
           gift.update!(status: 'outstanding', settled_at: at)
           Events.record!(:purchased, actor: gift.purchaser, gift: gift)
-          Events.queue!(gift, :ready, :purchase, :receipt)
+          Events.queue!(gift, :ready, :purchase, :receipt, :treasurer_purchase)
         else
           invoice.save! if invoice.changed?
           gift.save!

@@ -22,7 +22,11 @@ RSpec.describe 'System configuration', type: :request do
           gift_certificate_authorized_by: { type: :string, maxLength: 80 },
           member_orientation_url: { type: :string, nullable: true, format: :uri },
           checkout: { type: :object, properties: { checkout_expiration_notice_days: { type: :integer, minimum: 4, default: 14 }, can_manage: { type: :boolean } } },
-          flags: { type: :object }, jobs: { type: :array, items: { type: :object, properties: { snapshot_at: { type: :string, nullable: true }, refresh_error: { type: :string, nullable: true } } } },
+          flags: { type: :object, required: SystemConfig::GIFT_CERTIFICATE_FLAGS, properties: {
+            gift_certificate_purchase_enabled: { type: :boolean, default: false, description: 'Allow eligible members to buy portal gifts. Admins and Board members are exempt.' },
+            gift_certificate_redemption_enabled: { type: :boolean, default: false, description: 'Allow signup and self-service gift claims. Admins and Board members are exempt.' }
+          } },
+          jobs: { type: :array, items: { type: :object, properties: { snapshot_at: { type: :string, nullable: true }, refresh_error: { type: :string, nullable: true } } } },
           slack: { type: :object, required: %w[slack_channel_rm slack_channel_admin slack_channel_tickets], properties: {
             slack_channel_upcoming_events: { type: :string, default: 'upcoming-events', description: 'Eventbrite announcement channel. Unset or blank uses upcoming-events. Existing messages retain their saved channel.' },
             slack_channel_membership: { type: :string, default: 'membership', description: 'Open channel for the weekly renewal list (names and dates only). Unset or blank uses membership.' },
@@ -43,6 +47,12 @@ RSpec.describe 'System configuration', type: :request do
           } }
         }
         run_test! { |response| expect(JSON.parse(response.body).dig('security', 'ticket_open_limit')).to eq(10) }
+        context 'with no gift settings' do
+          run_test! do |response|
+            expect(response.parsed_body.fetch('flags')).to include(
+              'gift_certificate_purchase_enabled' => false, 'gift_certificate_redemption_enabled' => false)
+          end
+        end
         context 'with default staff channels' do
           run_test! do |response|
             expect(JSON.parse(response.body).fetch('slack')).to include(
@@ -120,6 +130,55 @@ RSpec.describe 'System configuration', type: :request do
             run_test! { |response| expect(JSON.parse(response.body).dig('reminders', 'signup_reminder_days')).to eq('7') }
           end
         end
+      end
+    end
+  end
+
+  path '/admin/system_configs/update_flag' do
+    put 'Change a portal flag. Only admins can change gift certificate flags.' do
+      tags 'System configuration'
+      security [sessionAuth: []]
+      consumes 'application/json'
+      produces 'application/json'
+      flag_schema = { type: :object, required: %w[key value], properties: {
+        key: { type: :string, enum: Admin::SystemConfigsController::FLAG_KEYS },
+        value: { oneOf: [{ type: :boolean }, { type: :string, enum: %w[true false] }] }
+      } }
+      parameter name: :flag, in: :body, schema: flag_schema
+      let(:flag) { { key: 'gift_certificate_purchase_enabled', value: 'true' } }
+      response '200', 'Flag saved and audited' do
+        schema flag_schema
+        context 'purchase only' do
+          run_test! do
+            expect(SystemConfig.enabled?(flag[:key])).to be(true)
+            expect(SystemConfig.enabled?('gift_certificate_redemption_enabled')).to be(false)
+            expect(Service::AuditLogger).to have_received(:log).with(hash_including(
+              event_type: 'portal_setting_changed', field_changes: { flag[:key] => %w[false true] }))
+          end
+        end
+        context 'redemption only' do
+          let(:flag) { { key: 'gift_certificate_redemption_enabled', value: true } }
+          run_test! do
+            expect(SystemConfig.enabled?(flag[:key])).to be(true)
+            expect(SystemConfig.enabled?('gift_certificate_purchase_enabled')).to be(false)
+          end
+        end
+      end
+      response '401', 'Sign in required' do
+        before { sign_out member }
+        run_test! { expect(SystemConfig.get(flag[:key])).to be_nil }
+      end
+      response '403', 'Admin access required to change gift flags' do
+        %w[board_member resource_manager member].each do |role|
+          context role do
+            let(:member) { create(:member, :current, role: role) }
+            run_test! { expect(SystemConfig.get(flag[:key])).to be_nil }
+          end
+        end
+      end
+      response '422', 'Unknown flag or invalid gift switch value' do
+        let(:flag) { { key: 'gift_certificate_redemption_enabled', value: 'maybe' } }
+        run_test! { expect(SystemConfig.get(flag[:key])).to be_nil }
       end
     end
   end

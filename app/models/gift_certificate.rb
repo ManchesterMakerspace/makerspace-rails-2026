@@ -36,6 +36,7 @@ class GiftCertificate
   field :redemption_request_id, type: String
   field :redemption_channel, type: String
   field :gift_redemption_id, type: String
+  field :applied_expiration_at, type: Time
   field :delivery_events, type: Array, default: []
 
   STATES = %w[pending outstanding refund_requested refunding review redeemed refunded failed].freeze

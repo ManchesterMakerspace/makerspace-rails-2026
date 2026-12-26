@@ -14,6 +14,7 @@ RSpec.describe 'Public runtime configuration', type: :request do
             firebase_auth_domain: { type: :string }, firebase_auth_type: { type: :string },
             wiki_url: { type: :string }, app_domain: { type: :string }, turnstile_site_key: { type: :string },
             gift_certificates_enabled: { type: :boolean, description: 'Present and true when the signed-in gift certificate screens are enabled.' },
+            gift_certificate_redemption_enabled: { type: :boolean, default: false, description: 'Offer redemption at registration. Omitted when the deployment disables gifts.' },
             background_hue: { type: :integer, minimum: 0, maximum: 359, description: 'Optional portal background hue in degrees. Omitted for neutral or unsupported colors.' },
             volunteer_task_max_credit: { type: :number, description: 'Effective maximum when creating an ordinary volunteer task; existing task edits and volunteer events remain uncapped.' }
           }
@@ -24,6 +25,16 @@ RSpec.describe 'Public runtime configuration', type: :request do
         end
         run_test! do |response|
           expect(response.parsed_body).to include('volunteer_task_max_credit' => 1.5, 'background_hue' => 0)
+        end
+        context 'when the deployment supports gifts' do
+          before { allow(GiftCertificate).to receive(:enabled?).and_return(true) }
+          context 'by default' do
+            run_test! { |res| expect(res.parsed_body['gift_certificate_redemption_enabled']).to be(false) }
+          end
+          context 'when signup redemption is on' do
+            before { SystemConfig.set(SystemConfig::GIFT_CERTIFICATE_REDEMPTION_ENABLED, true) }
+            run_test! { |res| expect(res.parsed_body['gift_certificate_redemption_enabled']).to be(true) }
+          end
         end
       end
     end

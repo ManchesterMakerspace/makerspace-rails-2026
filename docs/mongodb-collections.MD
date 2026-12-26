@@ -13,12 +13,18 @@ before enabling gifts.
   Store purchaser and invoice IDs, plan, months, USD cents, signer, purchase and
   settlement times, processor references, encrypted code and keyed digests,
   lifecycle status, refund/review fields, recipient `member_id`, actor, channel
-  and redemption time. Delivery events and in-flight claims are embedded fields.
+  and redemption time. The optional `applied_expiration_at` captures the new
+  membership expiration when the credit is applied so delayed Treasurer
+  messages report the correct date. Delivery events and in-flight claims
+  are embedded fields with separate entries for each Slack destination.
   Unique indexes cover invoice ID, code digest, purchaser plus request ID and
   string transaction IDs (partial). Lookup indexes cover sale reference,
   sale suffix, keyed code suffix, status plus descending creation time, purchaser
   plus descending creation time, member plus descending redemption time, last
   check and queued delivery events. Keep pending/failed rows for reconciliation.
+- The existing `system_configs` collection stores `gift_certificate_purchase_enabled`
+  and `gift_certificate_redemption_enabled` as string booleans. Missing keys
+  mean off. These settings and the expiration field need no index or backfill.
 - `gift_redemptions.gift_certificate_id` has a unique partial index for numeric
   values. A portal claim uses `GIFT-GC-<number>` and has no legacy suffix.
   Older documents omit this link and need no backfill.

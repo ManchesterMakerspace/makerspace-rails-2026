@@ -58,10 +58,17 @@ modal-outcome response target. See [daily announcements](reservations.MD#daily-c
 
 ## Continuous paid membership months
 
-Signed-in current and inactive members with `billing` access can buy a
+Only admins can change `gift_certificate_purchase_enabled` and
+`gift_certificate_redemption_enabled` under **Security** → **Maintenance**.
+Both default to off. Only admins and Board members bypass these switches.
+Resource Managers need the corresponding switch enabled like other members.
+All roles remain subject to deployment, global sales and eligibility checks.
+
+With purchases enabled, signed-in current and inactive members with `billing` access can buy a
 [gift certificate](gift-certificates.md) with their own saved method. Only
 its purchaser can list their purchases and download an available PDF. Ordinary
-members can claim only for their own confirmed account. A saved method or
+members can claim only for their own confirmed account when redemption is enabled,
+including at signup. A saved method or
 processor account is unnecessary for redemption. Registration requires the
 normal agreements. Household, suspended and revoked recipients are excluded.
 

@@ -4,8 +4,17 @@ module GiftCertificates
 
     PLANS = { 1 => 'membership-one-month-recurring', 3 => 'membership-three-month-recurring' }.freeze
 
+    def staff?(actor)
+      %w[admin board_member].include?(actor&.role)
+    end
+
+    def redemption_enabled?(actor = nil)
+      GiftCertificate.enabled? && (staff?(actor) || SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_REDEMPTION_ENABLED))
+    end
+
     def buyer?(member)
-      GiftCertificate.sales? && %w[activeMember inactive].include?(member.status) &&
+      GiftCertificate.sales? && (staff?(member) || SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED)) &&
+        %w[activeMember inactive].include?(member.status) &&
         !!member.is_allowed?(DefaultPermission::WHITELISTS[:billing])
     end
 

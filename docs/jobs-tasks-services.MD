@@ -11,7 +11,10 @@ These jobs run through the queue outside the admin job picker.
 
 - In requests, `GiftCertificateActions` checks feature availability and
   provides scoped responses. `GiftCertificates::Policy` checks status, billing,
-  plan pricing and account/source limits in Redis. `Purchase` reserves the
+  plan pricing and account/source limits in Redis. It enforces the two
+  [Maintenance switches](gift-certificates.md#maintenance-controls) before
+  purchase or redemption. Admins and Board members alone can bypass them.
+  `Purchase` reserves the
   invoice and certificate atomically before a single gateway sale. `Code`
   generates and authenticates 14-digit codes. `Printable` renders a private
   PDF using the locally bundled logo and QR. Rails filters code, payment
@@ -33,7 +36,12 @@ These jobs run through the queue outside the admin job picker.
 - `GiftCertificateDeliveryJob.perform_later(number)` claims persisted events
   after commit. It sends [buyer mail](email.MD#payments-subscriptions-refunds-and-disputes)
   and successful purchase and redemption notices to the configured Slack
-  channel. Refund requests also alert the member relations channel. The
+  channel. Independent events notify the Treasurer Channel when a sale
+  settles and when a gift is redeemed. They include the buyer, price and term.
+  Redemption adds the recipient and the expiration captured at application.
+  For a held credit, `GiftMembership.release_held!` queues the dated follow-up
+  when the first fob releases the credit. A pending hold notice is skipped
+  if the date is already known. Refund requests also alert the member relations channel. The
   ready event first renders the actual PDF privately. A failed preparation
   returns to the queue. A send with an unknown outcome stays claimed.
   Check any stale `sending`

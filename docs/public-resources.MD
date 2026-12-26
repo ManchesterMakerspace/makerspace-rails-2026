@@ -7,8 +7,11 @@ Public `GET /signup` serves the portal shell. A certificate QR opens
 on capture. After account creation or sign-in, agreements and explicit
 confirmation, React submits the code in the authenticated redemption POST body.
 Only the purchaser can GET the private PDF for an available gift. There is no
-public validity lookup. Public `GET /api/config` optionally returns the boolean
-`gift_certificates_enabled` when enabled. See [Gift certificates](gift-certificates.md).
+public validity lookup. When the feature is enabled, public `GET /api/config`
+returns `gift_certificates_enabled: true` and the boolean
+`gift_certificate_redemption_enabled` for ordinary signup, which defaults to
+false. Rails checks the signed-in actor separately on redemption.
+See [Gift certificates](gift-certificates.md).
 
 ## Member Orientation
 

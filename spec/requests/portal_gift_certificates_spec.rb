@@ -76,7 +76,75 @@ RSpec.describe 'Portal gift certificates', type: :request do
     expect(AuditLog.where(event_type: 'gift_certificate_purchase_failed').count).to eq(2)
   end
 
+  context 'maintenance settings' do
+    before { SystemConfig.in(key: SystemConfig::GIFT_CERTIFICATE_FLAGS).delete_all }
+
+    it 'defaults both off and refuses direct requests without charging, looking up a code or issuing a credit' do
+      sign_in buyer
+      get "#{base}/options"
+      expect(response.parsed_body).to include('canPurchase' => false, 'options' => [],
+        'canRedeem' => false, 'redemptionEnabled' => false)
+      expect(gateway.transaction).not_to receive(:sale)
+      post base, params: purchase_args, as: :json
+      expect(response.status).to eq(403)
+      expect(GiftCertificates::Code).not_to receive(:digest)
+      post "#{base}/redeem", params: { memberId: buyer.id.to_s, code: '00000000000018', requestId: SecureRandom.uuid }, as: :json
+      expect(response.status).to eq(403)
+      expect(GiftCertificate.count + Invoice.count + GiftRedemption.count).to eq(0)
+      expect(AuditLog.pluck(:event_type)).to include('gift_certificate_purchase_failed', 'gift_certificate_redemption_failed')
+    end
+
+    it 'changes either permission independently, including for resource managers' do
+      buyer.set(role: 'resource_manager')
+      sign_in buyer
+      SystemConfig.set(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED, true)
+      get "#{base}/options"
+      expect(response.parsed_body).to include('canPurchase' => true, 'canRedeem' => false)
+      SystemConfig.set(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED, false)
+      SystemConfig.set(SystemConfig::GIFT_CERTIFICATE_REDEMPTION_ENABLED, true)
+      get "#{base}/options"
+      expect(response.parsed_body).to include('canPurchase' => false, 'canRedeem' => true)
+      get "#{base}/options", params: { memberId: recipient.id.to_s }
+      expect(response.status).to eq(403)
+    end
+
+    %w[admin board_member].each do |role|
+      it "allows #{role} self-service without bypassing the deployment limits", requires_transactions: true do
+        buyer.set(role: role)
+        sign_in buyer
+        get "#{base}/options"
+        expect(response.parsed_body).to include('canPurchase' => true, 'canRedeem' => true)
+        post "#{base}/redeem", params: claim.merge(memberId: buyer.id.to_s), as: :json
+        expect(response.status).to eq(200), response.body
+        allow(ENV).to receive(:[]).with('GIFT_CERTIFICATE_SALES_PAUSED').and_return('true')
+        post base, params: purchase_args, as: :json
+        expect(response.status).to eq(403)
+        allow(ENV).to receive(:[]).with('GIFT_CERTIFICATES_ENABLED').and_return('false')
+        get "#{base}/options"
+        expect(response.status).to eq(404)
+      end
+    end
+  end
+
   context 'with confirmed transactions', requires_transactions: true do
+    it 'keeps settled PDFs and assisted claims available while blocking new self-service claims' do
+      details = claim
+      SystemConfig::GIFT_CERTIFICATE_FLAGS.each { |key| SystemConfig.set(key, false) }
+      sign_in buyer
+      get "#{base}/#{gift.id}/pdf"
+      expect(response.status).to eq(200)
+      sign_in recipient
+      post "#{base}/redeem", params: details, as: :json
+      expect(response.status).to eq(403)
+      expect(gift.reload).to be_available
+      sign_in staff
+      get "#{base}/options", params: { memberId: recipient.id.to_s }
+      expect(response.parsed_body).to include('canPurchase' => false, 'canRedeem' => true)
+      post "#{admin}/redeem", params: details, as: :json
+      expect(response.status).to eq(200), response.body
+      expect(gift.reload.member_id).to eq(recipient.id)
+    end
+
     it 'keeps submitted sales pending, accepts a checkout once, and releases only on matching settlement' do
       sign_in buyer
       quote = purchase_args
@@ -103,7 +171,7 @@ RSpec.describe 'Portal gift certificates', type: :request do
       expect(order.invoice.settled).to be(true)
       expect(buyer.reload.status).to eq('inactive')
       expect(AuditLog.where(event_type: 'gift_certificate_purchased').count).to eq(1)
-      expect(order.delivery_events).to contain_exactly('receipt', 'ready', 'purchase')
+      expect(order.delivery_events).to contain_exactly('receipt', 'ready', 'purchase', 'treasurer_purchase')
       get base
       expect(response.body).not_to include(GiftCertificates::Code.reveal(order))
       expect(response.parsed_body.first['canDownload']).to eq(true)
@@ -202,8 +270,86 @@ RSpec.describe 'Portal gift certificates', type: :request do
       expect(BillingMailer).to receive(:gift_ready).once.and_return(double(message: true, deliver_now: true))
       expect(Service::SlackConnector).to receive(:send_slack_message).once.with(
         a_string_including('purchase successful'), 'interface-log', hash_including(:client_msg_id))
+      SystemConfig.set('slack_channel_treasurer', 'finance')
+      expect(Service::SlackConnector).to receive(:send_slack_message).once.with(
+        a_string_including(buyer.fullname, 'purchased', '1 month', '$65.00'), 'finance', hash_including(:client_msg_id))
       2.times { GiftCertificateDeliveryJob.perform_now(order.id) }
       expect(order.reload.delivery_events).to be_empty
+    end
+
+    it 'keeps an uncertain Treasurer send for review without blocking the interface log or repeating the post' do
+      buyer.set(firstname: 'Lee &', lastname: '<Team>')
+      gift.set(months: 3, amount_cents: 19_025, delivery_events: %w[treasurer_purchase purchase])
+      expect(Service::SlackConnector).to receive(:send_slack_message).once.with(
+        a_string_including('Lee &amp; &lt;Team&gt;', '3 months', '$190.25'), 'treasurer',
+        hash_including(:client_msg_id)).and_raise(Timeout::Error)
+      expect(Service::SlackConnector).to receive(:send_slack_message).once.with(
+        a_string_including('purchase successful'), 'interface-log', hash_including(:client_msg_id))
+      2.times { GiftCertificateDeliveryJob.perform_now(gift.id) }
+      expect(GiftCertificate.collection.find(_id: gift.id).first.fetch('sending').keys).to eq(['treasurer_purchase'])
+    end
+
+    it 'reports the purchaser, actual recipient and expiration at application only to the treasurer' do
+      create(:card, member: recipient)
+      recipient.reload
+      details = claim
+      gift.set(delivery_events: [])
+      sign_in staff
+      2.times { post "#{admin}/redeem", params: details, as: :json }
+      expect(response.status).to eq(200), response.body
+      date = recipient.reload.membership_expires_at.in_time_zone('America/New_York').strftime('%B %-d, %Y')
+      recipient.set(expirationTime: 5.years.from_now.to_i * 1000)
+      notices = []
+      allow(Service::SlackConnector).to receive(:send_slack_message) do |text, channel, **options|
+        notices << [text, channel, options[:client_msg_id]]
+      end
+      2.times { GiftCertificateDeliveryJob.perform_now(gift.id) }
+      expect(notices.map(&:second)).to contain_exactly('treasurer', 'interface-log')
+      expect(notices.map(&:last).compact.uniq.size).to eq(2)
+      message = notices.find { |row| row.second == 'treasurer' }.first
+      expect(message).to include(recipient.fullname, buyer.fullname, date, '1 month', '$65.00')
+      expect(message).not_to include(staff.fullname)
+      expect(notices.find { |row| row.second == 'interface-log' }.first).not_to include(buyer.fullname, recipient.fullname)
+      expect(notices.to_s).not_to include(details[:code])
+    end
+
+    it 'reports a held redemption and then its real date once, even if member redemption is turned off' do
+      details = claim
+      gift.set(delivery_events: [])
+      sign_in recipient
+      post "#{base}/redeem", params: details, as: :json
+      expect(response.status).to eq(200)
+      messages = []
+      allow(Service::SlackConnector).to receive(:send_slack_message) do |text, channel, **_options|
+        messages << text if channel == 'treasurer'
+      end
+      GiftCertificateDeliveryJob.perform_now(gift.id)
+      expect(messages.one?).to be(true)
+      expect(messages.first).to include('first fob', recipient.fullname, buyer.fullname, '$65.00')
+      SystemConfig.set(SystemConfig::GIFT_CERTIFICATE_REDEMPTION_ENABLED, false)
+      create(:card, member: recipient)
+      2.times { GiftMembership.release_held!(recipient.id) }
+      2.times { GiftCertificateDeliveryJob.perform_now(gift.id) }
+      expect(messages.length).to eq(2)
+      expect(messages.last).to include(recipient.reload.membership_expires_at.in_time_zone('America/New_York').strftime('%B %-d, %Y'))
+    end
+
+    it 'skips a stale hold notice when the first fob arrives before Slack delivery' do
+      details = claim
+      gift.set(delivery_events: [])
+      sign_in recipient
+      post "#{base}/redeem", params: details, as: :json
+      expect(response.status).to eq(200)
+      expect(gift.reload.delivery_events).to include('treasurer_held')
+      create(:card, member: recipient)
+      GiftMembership.release_held!(recipient.id)
+      date = recipient.reload.membership_expires_at.in_time_zone('America/New_York').strftime('%B %-d, %Y')
+      expect(Service::SlackConnector).to receive(:send_slack_message).once.with(
+        a_string_including('redemption successful'), 'interface-log', hash_including(:client_msg_id))
+      expect(Service::SlackConnector).to receive(:send_slack_message).once.with(
+        a_string_including(recipient.fullname, buyer.fullname, date, '$65.00', '1 month'), 'treasurer', hash_including(:client_msg_id))
+      2.times { GiftCertificateDeliveryJob.perform_now(gift.id) }
+      expect(gift.reload.delivery_events).to be_empty
     end
 
     it 'prevents stale-tab claims and refuses partial or processor references in legacy entry' do

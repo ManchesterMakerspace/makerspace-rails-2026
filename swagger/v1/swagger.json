@@ -9125,7 +9125,60 @@
         ],
         "responses": {
           "200": {
-            "description": "Gift options"
+            "description": "Gift options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "options",
+                    "canPurchase",
+                    "canRedeem",
+                    "redemptionEnabled",
+                    "subscriber"
+                  ],
+                  "properties": {
+                    "redemptionEnabled": {
+                      "type": "boolean",
+                      "description": "Whether this actor may redeem during maintenance, before checking the recipient."
+                    },
+                    "canPurchase": {
+                      "type": "boolean"
+                    },
+                    "canRedeem": {
+                      "type": "boolean"
+                    },
+                    "subscriber": {
+                      "type": "boolean"
+                    },
+                    "nextPaymentDate": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "months": {
+                            "type": "integer"
+                          },
+                          "amountCents": {
+                            "type": "integer"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "priceVersion": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "403": {
             "description": "Cannot check another recipient"
@@ -9157,7 +9210,7 @@
             "description": "Invalid purchase details"
           },
           "403": {
-            "description": "Purchaser ineligible"
+            "description": "Purchaser ineligible or purchases disabled"
           }
         },
         "requestBody": {
@@ -9260,7 +9313,7 @@
             "description": "Certificate consumed, membership applied or held"
           },
           "403": {
-            "description": "Wrong account or insufficient staff privileges"
+            "description": "Wrong account, redemption disabled for this actor or insufficient staff privileges"
           },
           "422": {
             "description": "Unavailable certificate or ineligible membership"
@@ -9422,7 +9475,7 @@
             "description": "Certificate consumed, membership applied or held"
           },
           "403": {
-            "description": "Wrong account or insufficient staff privileges"
+            "description": "Wrong account, redemption disabled for this actor or insufficient staff privileges"
           },
           "422": {
             "description": "Unavailable certificate or ineligible membership"
@@ -11965,6 +12018,11 @@
                     "gift_certificates_enabled": {
                       "type": "boolean",
                       "description": "Present and true when the signed-in gift certificate screens are enabled."
+                    },
+                    "gift_certificate_redemption_enabled": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Offer redemption at registration. Omitted when the deployment disables gifts."
                     },
                     "background_hue": {
                       "type": "integer",
@@ -20817,7 +20875,23 @@
                       }
                     },
                     "flags": {
-                      "type": "object"
+                      "type": "object",
+                      "required": [
+                        "gift_certificate_purchase_enabled",
+                        "gift_certificate_redemption_enabled"
+                      ],
+                      "properties": {
+                        "gift_certificate_purchase_enabled": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Allow eligible members to buy portal gifts. Admins and Board members are exempt."
+                        },
+                        "gift_certificate_redemption_enabled": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Allow signup and self-service gift claims. Admins and Board members are exempt."
+                        }
+                      }
                     },
                     "jobs": {
                       "type": "array",
@@ -20928,6 +21002,126 @@
                         }
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/system_configs/update_flag": {
+      "put": {
+        "summary": "Change a portal flag. Only admins can change gift certificate flags.",
+        "tags": [
+          "System configuration"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Flag saved and audited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "value"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "enum": [
+                        "slack_sync_enabled",
+                        "slack_profile_sync_enabled",
+                        "volunteer_bounty_token_enabled",
+                        "require_totp_admin",
+                        "require_totp_board",
+                        "require_totp_rm",
+                        "signup_lockout_enabled",
+                        "gift_certificate_purchase_enabled",
+                        "gift_certificate_redemption_enabled",
+                        "fob_reminder_enabled",
+                        "signup_reminder_enabled",
+                        "weekly_membership_report_enabled",
+                        "weekly_usage_report_enabled"
+                      ]
+                    },
+                    "value": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "true",
+                            "false"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Admin access required to change gift flags"
+          },
+          "422": {
+            "description": "Unknown flag or invalid gift switch value"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "enum": [
+                      "slack_sync_enabled",
+                      "slack_profile_sync_enabled",
+                      "volunteer_bounty_token_enabled",
+                      "require_totp_admin",
+                      "require_totp_board",
+                      "require_totp_rm",
+                      "signup_lockout_enabled",
+                      "gift_certificate_purchase_enabled",
+                      "gift_certificate_redemption_enabled",
+                      "fob_reminder_enabled",
+                      "signup_reminder_enabled",
+                      "weekly_membership_report_enabled",
+                      "weekly_usage_report_enabled"
+                    ]
+                  },
+                  "value": {
+                    "oneOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "true",
+                          "false"
+                        ]
+                      }
+                    ]
                   }
                 }
               }
