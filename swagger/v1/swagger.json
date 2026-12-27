@@ -9250,7 +9250,7 @@
         }
       },
       "get": {
-        "summary": "List my purchases",
+        "summary": "List my purchases by purchase or creation time, newest first",
         "tags": [
           "Gift certificates"
         ],
@@ -9286,6 +9286,12 @@
                 "schema": {
                   "type": "integer"
                 }
+              },
+              "Gift-Status-Counts": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "JSON object of nonzero status counts for the signed-in purchaser across all pages."
               }
             }
           },

@@ -71,6 +71,11 @@ transaction. It submits one sale after commit with the invoice ID as order ID.
 Wait for a verified settled sale before sharing. If unsure, check **My purchases**
 or retry the same request. Never charge again solely because a response was lost.
 
+**My purchases** shows the total and the number in each status across all
+pages. The newest purchase appears first. Until there is a purchase date,
+the portal uses the creation date. Red text flags payments that are pending,
+failed or under review. Use **Refresh purchases** to check for changes.
+
 After settlement the purchaser gets a receipt and an email linking to the portal.
 **Download PDF** renders the same private code on demand. The landscape letter
 certificate has a public number, term, date, writable recipient line, 14-digit

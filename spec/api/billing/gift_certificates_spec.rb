@@ -97,7 +97,7 @@ RSpec.describe 'Gift certificate API', type: :request do
   ['', '/admin'].each do |prefix|
     admin = prefix.present?
     path "#{prefix}/billing/gift_certificates" do
-      get(admin ? 'List certificates for board and admins, defaulting to outstanding' : 'List my purchases') do
+      get(admin ? 'List certificates for board and admins, defaulting to outstanding' : 'List my purchases by purchase or creation time, newest first') do
         tags 'Gift certificates'
         operationId(admin ? 'adminGiftCertificates' : 'myGiftCertificates')
         security [sessionAuth: []]
@@ -108,10 +108,24 @@ RSpec.describe 'Gift certificate API', type: :request do
         end
         response '200', 'Matching certificates' do
           header 'Total-Items', schema: { type: :integer }
-          header 'Available-Items', schema: { type: :integer } if admin
+          if admin
+            header 'Available-Items', schema: { type: :integer }
+          else
+            header 'Gift-Status-Counts', schema: { type: :string },
+              description: 'JSON object of nonzero status counts for the signed-in purchaser across all pages.'
+          end
           schema type: :array, items: record
           before { gift }
-          run_test!(requires_transactions: true) { |res| expect(res.parsed_body.first['id']).to eq(gift.id) }
+          run_test!(requires_transactions: true) do |res|
+            expect(res.parsed_body.first['id']).to eq(gift.id)
+            expect(res.headers['Total-Items']).to eq('1')
+            if admin
+              expect(res.headers['Available-Items']).to eq('1')
+              expect(res.headers['Gift-Status-Counts']).to be_nil
+            else
+              expect(JSON.parse(res.headers.fetch('Gift-Status-Counts'))).to eq('outstanding' => 1)
+            end
+          end
         end
         response '401', 'Sign in required' do
           let(:actor) { nil }
