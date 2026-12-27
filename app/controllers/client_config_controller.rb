@@ -30,7 +30,8 @@ class ClientConfigController < ApplicationController
 
     if GiftCertificate.enabled?
       config[:gift_certificates_enabled] = true
-      config[:gift_certificate_redemption_enabled] = GiftCertificates::Policy.redemption_enabled?
+      config[:gift_certificate_redemption_enabled] = GiftCertificates::Policy.redemption_enabled? &&
+        GiftCertificates::Readiness.new.redemption_blockers.empty?
     end
     turnstile_site_key = ENV["TURNSTILE_SITE_KEY"].to_s.strip
     config[:turnstile_site_key] = turnstile_site_key if turnstile_site_key.present?

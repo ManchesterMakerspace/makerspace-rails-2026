@@ -4,7 +4,13 @@
 
 Preserve all [gift records](gift-certificates.md) across deployments and account
 changes. No TTL applies. Run `bundle exec rake db:gift_certificate_indexes`
-before enabling gifts.
+before enabling gifts. The [configuration check](gift-certificates.md#checking-configuration)
+reads existing indexes without creating them. Both actions require the unique
+`code_digest` index. Sales also require unique `invoice_id`,
+`(purchaser_id, purchase_request_id)` and `transaction_id` indexes. Claims
+require unique `gift_certificate_id` on `gift_redemptions`. The transaction and
+claim indexes can use their existing string and numeric partial filters,
+respectively. No new collection, index or backfill is required.
 
 - `giftcertificate` is a top-level collection. Integer `_id` starts at 1001 using
   the existing `counter` document named `giftcertificate` plus 1000. Never reset

@@ -9125,7 +9125,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Gift options",
+            "description": "Eligible actions and available terms after configuration checks",
             "content": {
               "application/json": {
                 "schema": {
@@ -9207,7 +9207,7 @@
             "description": "Quote changed or request ID conflict"
           },
           "422": {
-            "description": "Invalid purchase details"
+            "description": "Invalid purchase details or purchase configuration unavailable"
           },
           "403": {
             "description": "Purchaser ineligible or purchases disabled"
@@ -9316,7 +9316,7 @@
             "description": "Wrong account, redemption disabled for this actor or insufficient staff privileges"
           },
           "422": {
-            "description": "Unavailable certificate or ineligible membership"
+            "description": "Unavailable redemption configuration, unavailable certificate or ineligible membership"
           },
           "429": {
             "description": "Too many attempts"
@@ -9478,7 +9478,7 @@
             "description": "Wrong account, redemption disabled for this actor or insufficient staff privileges"
           },
           "422": {
-            "description": "Unavailable certificate or ineligible membership"
+            "description": "Unavailable redemption configuration, unavailable certificate or ineligible membership"
           },
           "429": {
             "description": "Too many attempts"
@@ -12022,7 +12022,7 @@
                     "gift_certificate_redemption_enabled": {
                       "type": "boolean",
                       "default": false,
-                      "description": "Offer redemption at registration. Omitted when the deployment disables gifts."
+                      "description": "Offer registration redemption only when enabled and ready. Omitted when the deployment disables gifts."
                     },
                     "background_hue": {
                       "type": "integer",
@@ -14259,9 +14259,27 @@
                     "member",
                     "slack",
                     "availableCheckouts",
-                    "availableVolunteerOpportunities"
+                    "availableVolunteerOpportunities",
+                    "giftCertificates"
                   ],
                   "properties": {
+                    "giftCertificates": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "canPurchase",
+                        "canRedeem"
+                      ],
+                      "description": "Actions available to the signed-in member after eligibility and configuration checks.",
+                      "properties": {
+                        "canPurchase": {
+                          "type": "boolean"
+                        },
+                        "canRedeem": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
                     "member": {
                       "$ref": "#/components/schemas/HomeMember"
                     },
@@ -21010,6 +21028,145 @@
         }
       }
     },
+    "/admin/system_configs/gift_certificate_readiness": {
+      "get": {
+        "summary": "Check gift setup and member switches, including when the feature is disabled",
+        "tags": [
+          "System configuration"
+        ],
+        "operationId": "giftCertificateReadiness",
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private configuration status for admins and Board members",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "deploymentEnabled",
+                    "salesPaused",
+                    "fullyConfigured",
+                    "checkFailed",
+                    "purchase",
+                    "redemption",
+                    "plans"
+                  ],
+                  "properties": {
+                    "deploymentEnabled": {
+                      "type": "boolean"
+                    },
+                    "salesPaused": {
+                      "type": "boolean"
+                    },
+                    "fullyConfigured": {
+                      "type": "boolean"
+                    },
+                    "checkFailed": {
+                      "type": "boolean"
+                    },
+                    "purchase": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "enabled",
+                        "blockers"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean",
+                          "description": "Saved member setting, independent of configuration."
+                        },
+                        "blockers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "redemption": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "enabled",
+                        "blockers"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean",
+                          "description": "Saved member setting, independent of configuration."
+                        },
+                        "blockers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "plans": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "months",
+                          "variable",
+                          "value",
+                          "source",
+                          "available"
+                        ],
+                        "properties": {
+                          "months": {
+                            "type": "integer",
+                            "enum": [
+                              1,
+                              3
+                            ]
+                          },
+                          "variable": {
+                            "type": "string",
+                            "enum": [
+                              "GIFT_CERTIFICATE_PLAN_1",
+                              "GIFT_CERTIFICATE_PLAN_3"
+                            ]
+                          },
+                          "value": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "default",
+                              "override"
+                            ]
+                          },
+                          "available": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Staff access required"
+          }
+        }
+      }
+    },
     "/admin/system_configs/update_flag": {
       "put": {
         "summary": "Change a portal flag. Only admins can change gift certificate flags.",
@@ -21078,7 +21235,22 @@
             "description": "Admin access required to change gift flags"
           },
           "422": {
-            "description": "Unknown flag or invalid gift switch value"
+            "description": "Unknown flag, invalid value or blocked gift action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {

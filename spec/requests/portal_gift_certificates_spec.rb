@@ -126,6 +126,175 @@ RSpec.describe 'Portal gift certificates', type: :request do
     end
   end
 
+  context 'configuration readiness' do
+    let(:status_path) { '/api/admin/system_configs/gift_certificate_readiness' }
+    let(:flag_path) { '/api/admin/system_configs/update_flag' }
+
+    def omit_index(model, fields)
+      collection = model.collection
+      remaining = collection.indexes.to_a.reject { |index| index['key'].keys == fields }
+      allow(model).to receive(:collection).and_return(collection)
+      allow(collection).to receive(:indexes).and_return(remaining)
+    end
+
+    it 'blocks only purchases for a missing invoice index and recovers without rewriting switches' do
+      sign_in staff
+      omit_index(GiftCertificate, %w[invoice_id])
+      get status_path
+      expect(response.status).to eq(200)
+      expect(response.parsed_body['purchase']['blockers'].join).to include('invoice_id', 'db:gift_certificate_indexes')
+      expect(response.parsed_body['redemption']['blockers']).to be_empty
+      sign_in buyer
+      get '/api/home'
+      expect(response.parsed_body['giftCertificates']).to eq('canPurchase' => false, 'canRedeem' => true)
+      expect(response.body).not_to include('invoice_id', 'GIFT_CERTIFICATE_', 'blockers')
+      get "#{base}/options"
+      expect(response.parsed_body).to include('canPurchase' => false, 'canRedeem' => true, 'options' => [])
+      allow(GiftCertificate).to receive(:collection).and_call_original
+      get '/api/home'
+      expect(response.parsed_body['giftCertificates']).to eq('canPurchase' => true, 'canRedeem' => true)
+    end
+
+    it 'checks claim indexes before staff or member redemption and suppresses the signup option' do
+      omit_index(GiftRedemption, %w[gift_certificate_id])
+      sign_in staff
+      get status_path
+      expect(response.parsed_body['redemption']['blockers'].join).to include('gift_certificate_id')
+      get '/api/home'
+      expect(response.parsed_body.dig('giftCertificates', 'canRedeem')).to be(false)
+      expect(GiftCertificates::Code).not_to receive(:digest)
+      post "#{admin}/redeem", params: { memberId: recipient.id.to_s, code: '00000000000018', requestId: SecureRandom.uuid }, as: :json
+      expect(response.status).to eq(422)
+      sign_in buyer
+      get "#{base}/options"
+      expect(response.parsed_body).to include('canPurchase' => true, 'canRedeem' => false)
+      get '/api/config'
+      expect(response.parsed_body['gift_certificate_redemption_enabled']).to be(false)
+      expect(response.body).not_to include('gift_certificate_id', 'blockers')
+    end
+
+    it 'detects absent or malformed keys without exposing values and always allows turning off' do
+      sign_in staff
+      key = 'GIFT_CERTIFICATE_ENCRYPTION_KEY'
+      allow(ENV).to receive(:fetch).with(key).and_return('bad-key-material')
+      get status_path
+      expect(response.parsed_body['purchase']['blockers'].join).to include(key)
+      expect(response.parsed_body['redemption']['blockers']).to be_empty
+      expect(response.body).not_to include('bad-key-material', ENV.fetch('GIFT_CERTIFICATE_LOOKUP_KEY'))
+      put flag_path, params: { key: SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED, value: false }, as: :json
+      expect(response.status).to eq(200)
+      put flag_path, params: { key: SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED, value: 'true' }, as: :json
+      expect(response.status).to eq(422)
+      expect(SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED)).to be(false)
+      allow(ENV).to receive(:fetch).with('GIFT_CERTIFICATE_LOOKUP_KEY').and_raise(KeyError)
+      get status_path
+      %w[purchase redemption].each do |action|
+        expect(response.parsed_body[action]['blockers'].join).to include('GIFT_CERTIFICATE_LOOKUP_KEY')
+      end
+    end
+
+    it 'offers a single priced term and reports effective defaults and overrides, even with both flags off' do
+      allow(ENV).to receive(:fetch).with('GIFT_CERTIFICATE_PLAN_3', anything).and_return('quarterly-gift')
+      allow(ENV).to receive(:key?).and_call_original
+      allow(ENV).to receive(:key?).with('GIFT_CERTIFICATE_PLAN_3').and_return(true)
+      sign_in buyer
+      get "#{base}/options"
+      expect(response.parsed_body['options'].pluck('months')).to eq([1])
+      sign_in staff
+      get status_path
+      expect(response.parsed_body['fullyConfigured']).to be(false)
+      expect(response.parsed_body['purchase']['blockers']).to be_empty
+      expect(response.parsed_body['plans'].last).to include('available' => false, 'value' => 'quarterly-gift')
+      create(:invoice_option, plan_id: 'quarterly-gift', quantity: 3, amount: 190)
+      SystemConfig::GIFT_CERTIFICATE_FLAGS.each { |key| SystemConfig.set(key, false) }
+      get status_path
+      expect(response.parsed_body).to include('fullyConfigured' => true)
+      expect(response.parsed_body['plans'].first).to include('value' => 'membership-one-month-recurring', 'source' => 'default')
+      expect(response.parsed_body['plans'].last).to include('source' => 'override', 'available' => true)
+      staff.update_permissions(billing: true)
+      get '/api/home'
+      expect(response.parsed_body.dig('giftCertificates', 'canPurchase')).to be(true)
+      sign_in buyer
+      get '/api/home'
+      expect(response.parsed_body['giftCertificates']).to eq('canPurchase' => false, 'canRedeem' => false)
+    end
+
+    it 'blocks only sales without a price or during a sales pause' do
+      sign_in staff
+      allow(GiftCertificates::Policy).to receive(:quote).and_return(nil)
+      get status_path
+      expect(response.parsed_body.dig('purchase', 'blockers').join).to include('price')
+      expect(response.parsed_body.dig('redemption', 'blockers')).to be_empty
+      allow(GiftCertificates::Policy).to receive(:quote).and_call_original
+      allow(ENV).to receive(:[]).with('GIFT_CERTIFICATE_SALES_PAUSED').and_return('true')
+      get status_path
+      expect(response.parsed_body['salesPaused']).to be(true)
+      expect(response.parsed_body.dig('purchase', 'enabled')).to be(true)
+      expect(response.parsed_body.dig('purchase', 'blockers').join).to include('GIFT_CERTIFICATE_SALES_PAUSED')
+      expect(response.parsed_body.dig('redemption', 'blockers')).to be_empty
+    end
+
+    it 'requires a configured HTTPS origin for production prints' do
+      allow(Rails.env).to receive(:production?).and_return(true)
+      allow(ENV).to receive(:[]).with('APP_DOMAIN').and_return(' ')
+      allow(Rails.configuration.x).to receive(:app_base_url).and_return('https://localhost')
+      expect(GiftCertificates::Printable.valid_origin?).to be(false)
+      allow(ENV).to receive(:[]).with('APP_DOMAIN').and_return('portal.example.test')
+      allow(Rails.configuration.x).to receive(:app_base_url).and_return('http://portal.example.test')
+      expect(GiftCertificates::Printable.valid_origin?).to be(false)
+      allow(Rails.configuration.x).to receive(:app_base_url).and_return('https://portal.example.test')
+      expect(GiftCertificates::Printable.valid_origin?).to be(true)
+    end
+
+    it 'keeps independent payment and link problems out of redemption' do
+      allow(ENV).to receive(:[]).with('BT_PRIVATE_KEY').and_return('')
+      allow(Rails.configuration.x).to receive(:app_base_url).and_return('https://')
+      sign_in staff
+      get status_path
+      expect(response.parsed_body.dig('purchase', 'blockers').join).to include('BT_PRIVATE_KEY', 'APP_DOMAIN')
+      expect(response.parsed_body.dig('redemption', 'blockers')).to be_empty
+      sign_in buyer
+      get '/api/home'
+      expect(response.parsed_body['giftCertificates']).to eq('canPurchase' => false, 'canRedeem' => true)
+    end
+
+    it 'keeps the verified term when the other price cannot be read' do
+      allow(GiftCertificates::Policy).to receive(:quote).and_call_original
+      allow(GiftCertificates::Policy).to receive(:quote).with(3).and_raise(Mongo::Error.new('private detail'))
+      sign_in staff
+      get status_path
+      expect(response.parsed_body).to include('checkFailed' => true, 'fullyConfigured' => false)
+      expect(response.body).not_to include('private detail')
+      sign_in buyer
+      get "#{base}/options"
+      expect(response.parsed_body['options'].pluck('months')).to eq([1])
+    end
+
+    it 'rejects a stale purchase before payment when gift keys are no longer independent' do
+      sign_in buyer
+      allow(ENV).to receive(:fetch).with('GIFT_CERTIFICATE_ENCRYPTION_KEY').and_return(ENV.fetch('GIFT_CERTIFICATE_LOOKUP_KEY'))
+      expect(gateway.transaction).not_to receive(:sale)
+      post base, params: purchase_args, as: :json
+      expect(response.status).to eq(422)
+      expect(response.body).not_to include('GIFT_CERTIFICATE_')
+      expect(GiftCertificate.count + Invoice.count).to eq(0)
+    end
+
+    it 'keeps unrelated Home content available and reports an unknown check when indexes cannot be read' do
+      collection = GiftCertificate.collection
+      allow(GiftCertificate).to receive(:collection).and_return(collection)
+      allow(collection).to receive(:indexes).and_raise(Mongo::Error.new('private detail'))
+      sign_in staff
+      get status_path
+      expect(response.parsed_body['checkFailed']).to be(true)
+      expect(response.body).not_to include('private detail')
+      sign_in buyer
+      get '/api/home'
+      expect(response.parsed_body.dig('member', 'id')).to eq(buyer.id.to_s)
+      expect(response.parsed_body['giftCertificates']).to eq('canPurchase' => false, 'canRedeem' => false)
+    end
+  end
+
   context 'with confirmed transactions', requires_transactions: true do
     it 'keeps settled PDFs and assisted claims available while blocking new self-service claims' do
       details = claim
@@ -157,6 +326,11 @@ RSpec.describe 'Portal gift certificates', type: :request do
         expect(response.status).to eq(202), response.body
         expect(response.parsed_body['status']).to eq('pending')
       end
+      # Retrying an already reserved order does not need new-sale configuration.
+      allow(GiftCertificates::Policy).to receive(:quote).and_return(nil)
+      post base, params: quote, as: :json
+      expect(response.status).to eq(202), response.body
+      expect(response.parsed_body['status']).to eq('pending')
       order = GiftCertificate.first
       expect(order.id).to eq(1001)
       expect(order.invoice.settled).to be(false)

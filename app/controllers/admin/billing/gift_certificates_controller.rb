@@ -1,5 +1,6 @@
 class Admin::Billing::GiftCertificatesController < Admin::BillingController
   include GiftCertificateActions
+  skip_before_action :init_gateway
 
   def index
     scope = case gift_params[:status]

@@ -372,6 +372,7 @@ Rails.application.routes.draw do
         # Member Portal Settings
         resources :system_configs, only: [:index] do
           collection do
+            get  :gift_certificate_readiness
             put  :update_flag
             put  :update_setting
             post :run_job

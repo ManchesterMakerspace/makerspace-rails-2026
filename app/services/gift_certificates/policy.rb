@@ -24,9 +24,13 @@ module GiftCertificates
         member.household_role.blank? && !member.household_setup_needed?
     end
 
+    def plan_id(months)
+      ENV.fetch("GIFT_CERTIFICATE_PLAN_#{months}", PLANS.fetch(months))
+    end
+
     def quote(months)
       return unless PLANS.key?(months)
-      plan = ENV.fetch("GIFT_CERTIFICATE_PLAN_#{months}", PLANS.fetch(months))
+      plan = plan_id(months)
       return if plan.blank?
       options = InvoiceOption.where(plan_id: plan, resource_class: 'member', disabled: false,
         promotion_end_date: nil, quantity: months).limit(2).to_a

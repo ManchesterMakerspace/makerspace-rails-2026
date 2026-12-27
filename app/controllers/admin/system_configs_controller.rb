@@ -158,6 +158,11 @@ class Admin::SystemConfigsController < AdminController
     }, status: :ok
   end
 
+  def gift_certificate_readiness
+    response.set_header('Cache-Control', 'private, no-store')
+    render json: GiftCertificates::Readiness.new.report
+  end
+
   # PUT /api/admin/system_configs/update_flag
   # Toggle a boolean feature flag
   def update_flag
@@ -172,6 +177,13 @@ class Admin::SystemConfigsController < AdminController
       raise Error::Forbidden.new unless is_admin?
       unless [true, false, 'true', 'false'].include?(value)
         render json: { error: 'Choose on or off.' }, status: :unprocessable_content and return
+      end
+      if value.to_s == 'true'
+        readiness = GiftCertificates::Readiness.new
+        blockers = key == SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED ? readiness.purchase_blockers : readiness.redemption_blockers
+        if blockers.any?
+          render json: { error: blockers.join(' ') }, status: :unprocessable_content and return
+        end
       end
     end
 

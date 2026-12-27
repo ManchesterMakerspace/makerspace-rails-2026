@@ -10,10 +10,21 @@ module GiftCertificates
       @gift = gift
     end
 
+    def self.valid_origin?
+      # AppDomainUrl supplies a localhost fallback for an empty setting.
+      return false if Rails.env.production? && ENV['APP_DOMAIN'].blank?
+      uri = URI.parse(Rails.configuration.x.app_base_url.to_s)
+      uri.is_a?(URI::HTTP) && uri.host.present? && !uri.userinfo && !uri.query && !uri.fragment &&
+        ['', '/'].include?(uri.path) && uri.port.between?(1, 65_535) &&
+        (!Rails.env.production? || uri.is_a?(URI::HTTPS))
+    rescue URI::InvalidURIError
+      false
+    end
+
     def render
       code = Code.reveal(@gift)
       origin = Rails.configuration.x.app_base_url.to_s.chomp('/')
-      raise 'Configure HTTPS APP_DOMAIN' if origin.empty? || (Rails.env.production? && !origin.start_with?('https://'))
+      raise 'Configure HTTPS APP_DOMAIN' unless self.class.valid_origin?
       @pdf = PDF::Core::Renderer.new(PDF::Core::DocumentState.new(compress: true,
         info: { Creator: 'Manchester Makerspace', Producer: 'Manchester Makerspace' }))
       @pdf.start_new_page(size: 'LETTER', layout: :landscape)

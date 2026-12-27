@@ -1,6 +1,5 @@
 class Billing::GiftCertificatesController < AuthenticationController
   include GiftCertificateActions
-  include BraintreeGateway
 
   def index
     render_gift_list(GiftCertificate.where(purchaser_id: current_member.id))
@@ -13,16 +12,15 @@ class Billing::GiftCertificatesController < AuthenticationController
       member = Member.find(gift_params[:member_id])
       raise Error::NotFound.new unless member
     end
-    purchase = gift_params[:member_id].blank? && GiftCertificates::Policy.buyer?(member)
-    quotes = purchase ? [1, 3].filter_map { |months| GiftCertificates::Policy.quote(months)&.except(:plan_id) } : []
-    redemption = GiftCertificates::Policy.redemption_enabled?(current_member)
-    render json: { options: quotes, canPurchase: purchase, redemptionEnabled: redemption,
-      canRedeem: redemption && GiftCertificates::Policy.recipient?(member),
-      subscriber: member.active_membership_subscription?, nextPaymentDate: next_payment(member) }
+    readiness = GiftCertificates::Readiness.new
+    access = readiness.access(current_member, recipient: member, assisted: gift_params[:member_id].present?)
+    quotes = access[:canPurchase] ? readiness.quotes.values.map { |quote| quote.except(:plan_id) } : []
+    render json: access.merge(options: quotes, subscriber: member.active_membership_subscription?,
+      nextPaymentDate: next_payment(member))
   end
 
   def create
-    gift = GiftCertificates::Purchase.new(current_member, @gateway).call(
+    gift = GiftCertificates::Purchase.new(current_member).call(
       months: gift_params[:months], payment_method_id: gift_params[:payment_method_id],
       price_version: gift_params[:price_version], request_id: gift_params[:request_id], ip: request.remote_ip)
     render json: gift_json(gift), status: :accepted
@@ -47,8 +45,8 @@ class Billing::GiftCertificatesController < AuthenticationController
 
   def next_payment(member)
     return unless member.subscription_id.present?
-    @gateway.subscription.find(member.subscription_id).next_billing_date
-  rescue Braintree::BraintreeError, Timeout::Error
+    Service::BraintreeGateway.connect_gateway.subscription.find(member.subscription_id).next_billing_date
+  rescue Braintree::BraintreeError, Timeout::Error, ArgumentError
     nil
   end
 end

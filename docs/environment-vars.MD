@@ -12,8 +12,14 @@
 | `GIFT_CERTIFICATE_PLAN_3` | Regular individual three-month plan ID. Defaults to `membership-three-month-recurring`. |
 | `GIFT_CERTIFICATE_SLACK_CHANNEL` | Purchase and redemption success channel. Blank or absent uses `interface-log`. Additional notices use the existing Treasurer Channel in Portal Settings. |
 
-Use an HTTPS `APP_DOMAIN` for the QR and email links. Never expose either
-secret in client configuration. See [rollout and recovery](gift-certificates.md#deployment-and-recovery).
+Purchase readiness requires an HTTP(S) portal origin in `APP_DOMAIN` (HTTPS
+in production), `BT_ENV` set to `sandbox` or `production`, and nonblank
+`BT_MERCHANT_ID`, `BT_PUBLIC_KEY` and `BT_PRIVATE_KEY`. Each plan must match
+one active, unpromoted individual price for its term. A blank override
+disables that term. One valid term suffices for sales. Redemption needs
+the lookup key but has no price, Braintree or encryption-key dependency.
+The private [configuration check](gift-certificates.md#checking-configuration)
+returns effective plan IDs and variable names. Keep secrets server-side.
 
 <!-- markdownlint-disable MD013 -->
 
