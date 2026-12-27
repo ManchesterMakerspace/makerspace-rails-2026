@@ -21,6 +21,36 @@ the lookup key but has no price, Braintree or encryption-key dependency.
 The private [configuration check](gift-certificates.md#checking-configuration)
 returns effective plan IDs and variable names. Keep secrets server-side.
 
+### Gift certificate keys
+
+**First installation only.** If neither key has been provisioned and no
+certificates have been issued, run this command once in a private terminal
+on the server. It prints two independent keys in `production.env` format.
+
+```sh
+ruby -rsecurerandom -e '%w[LOOKUP ENCRYPTION].each { |name| puts "GIFT_CERTIFICATE_#{name}_KEY=#{SecureRandom.base64(32)}" }'
+```
+
+Copy both lines into `production.env`, including the trailing `=` on each
+value. Use the same pair on all web and worker processes. Restart them
+after changing the environment, then select **Recheck configuration** on
+`/gift-certificates` as an admin or Board member.
+
+**Preserve both original keys.** Back them up securely, separately from
+the database. Never commit them, log them or paste them into tickets.
+After issuance, restore the original pair from secure storage if either
+key is lost or damaged. Do not regenerate them during redeploys or recovery.
+Changing the lookup key breaks redemption of existing codes and uniqueness
+checks. Changing the encryption key prevents decryption for PDF reprints.
+Rotation requires a [versioned migration](gift-certificates.md#deployment-and-recovery).
+
+The configuration check names the affected variable without showing its value.
+
+- **Missing** means the variable is absent from the Rails process environment.
+- **Malformed** means it is present but empty, invalid strict Base64, or
+  decodes to a length other than 32 bytes.
+- **Must be different** means the two keys decode to the same bytes.
+
 <!-- markdownlint-disable MD013 -->
 
 This inventory is derived from executable environment access in `app/`,

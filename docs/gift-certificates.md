@@ -32,8 +32,9 @@ credentials with Braintree.
 | Redemption | Check the unique numeric certificate ID index on gift redemptions. Prices and the encryption key are unnecessary for claiming an existing code. |
 
 For missing indexes, verify the target database and existing data, then run
-`bundle exec rake db:gift_certificate_indexes`. Restore the original keys
-from secure storage. Replacing them can break existing lookups or reprints.
+`bundle exec rake db:gift_certificate_indexes`. For missing, malformed or
+identical keys, follow the [key setup and recovery instructions](environment-vars.MD#gift-certificate-keys).
+Restore existing keys from secure storage to preserve lookups and reprints.
 Use **Retry** for an inconclusive check or **Recheck configuration** after
 repairs. Reload processes after changing their environment.
 
