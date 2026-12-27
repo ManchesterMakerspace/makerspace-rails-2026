@@ -22,11 +22,34 @@ module GiftCertificateActions
   def render_gift_list(scope, staff: false)
     page = gift_params[:page].to_i.clamp(1, 100_000)
     limit = (gift_params[:per_page].presence || 25).to_i.clamp(1, 100)
+    offset = (page - 1) * limit
+    return render_purchase_history(scope, offset, limit) unless staff
+
     response.set_header('Total-Items', scope.count.to_s)
-    response.set_header('Available-Items', scope.and({ status: 'outstanding' }).count.to_s) if staff
-    gifts = scope.order_by(_id: :desc).skip((page - 1) * limit).limit(limit).includes(:purchaser, :member).to_a
+    response.set_header('Available-Items', scope.and({ status: 'outstanding' }).count.to_s)
+    gifts = scope.order_by(_id: :desc).skip(offset).limit(limit).includes(:purchaser, :member).to_a
     credits = GiftRedemption.in(id: gifts.filter_map(&:gift_redemption_id)).index_by(&:id)
-    render json: gifts.map { |gift| gift_json(gift, staff: staff, credit: credits[gift.gift_redemption_id]) }
+    render json: gifts.map { |gift| gift_json(gift, staff: true, credit: credits[gift.gift_redemption_id]) }, adapter: nil
+  end
+
+  def render_purchase_history(scope, offset, limit)
+    # Count the same purchaser's full history while paging by the date shown on each card.
+    result = GiftCertificate.collection.aggregate([
+      { '$match' => scope.selector },
+      { '$facet' => {
+        'counts' => [{ '$group' => { '_id' => '$status', 'count' => { '$sum' => 1 } } }],
+        'gifts' => [
+          { '$addFields' => { 'history_date' => { '$ifNull' => ['$purchased_at', '$created_at'] } } },
+          { '$sort' => { 'history_date' => -1, '_id' => -1 } },
+          { '$skip' => offset }, { '$limit' => limit }
+        ]
+      } }
+    ]).first
+    counts = result.fetch('counts').to_h { |row| [row.fetch('_id'), row.fetch('count')] }
+    response.set_header('Total-Items', counts.values.sum.to_s)
+    response.set_header('Gift-Status-Counts', counts.to_json)
+    gifts = result.fetch('gifts').map { |row| GiftCertificate.instantiate(row.except('history_date')) }
+    render json: gifts.map { |gift| gift_json(gift) }, adapter: nil
   end
 
   def gift_json(gift, staff: false, claim: false, credit: nil)

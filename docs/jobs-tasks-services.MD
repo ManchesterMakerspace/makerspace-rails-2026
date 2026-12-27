@@ -21,7 +21,12 @@ These jobs run through the queue outside the admin job picker.
   without returning key values. No switches, invoices or gift records
   change during a check.
 - In requests, `GiftCertificateActions` checks feature availability and
-  provides scoped responses. `GiftCertificates::Policy` checks status, billing,
+  provides scoped responses. The member purchase list groups all of the
+  signed-in purchaser's certificates by status for the `Gift-Status-Counts`
+  header and returns a page from the same query. It sorts by purchase time
+  (creation time when absent), then certificate number, both descending.
+  Staff lists retain their filtered available count.
+  `GiftCertificates::Policy` checks status, billing,
   plan pricing and account/source limits in Redis. It enforces the two
   [Maintenance switches](gift-certificates.md#maintenance-controls) before
   purchase or redemption. Admins and Board members alone can bypass them.

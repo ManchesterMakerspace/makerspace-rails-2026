@@ -76,6 +76,46 @@ RSpec.describe 'Portal gift certificates', type: :request do
     expect(AuditLog.where(event_type: 'gift_certificate_purchase_failed').count).to eq(2)
   end
 
+  it 'counts only my purchases across pages and orders by the date shown, then certificate number' do
+    sign_in buyer
+    get base
+    expect(response.status).to eq(200)
+    expect(response.parsed_body).to eq([])
+    expect(response.headers['Gift-Status-Counts']).to eq('{}')
+    expect(response.headers['Total-Items']).to eq('0')
+
+    now = Time.current
+    rows = [
+      { _id: 1001, status: 'redeemed', purchased_at: now, created_at: now - 3.hours },
+      { _id: 1002, status: 'failed', purchased_at: nil, created_at: now - 1.hour },
+      { _id: 1003, status: 'pending', created_at: now },
+      { _id: 1004, status: 'redeemed', purchased_at: now - 2.hours, created_at: now - 2.hours },
+      { _id: 1005, status: 'outstanding', purchaser_id: staff.id, created_at: now + 1.hour }
+    ]
+    GiftCertificate.collection.insert_many(rows.map do |row|
+      { purchaser_id: buyer.id, invoice_id: BSON::ObjectId.new, purchase_request_id: SecureRandom.uuid,
+        code_digest: SecureRandom.uuid, amount_cents: 6500, months: 1 }.merge(row)
+    end)
+
+    [[1003, 1001], [1002, 1004]].each_with_index do |ids, page|
+      get base, params: { page: page + 1, perPage: 2, purchaserId: staff.id }
+      expect(response.status).to eq(200)
+      expect(response.parsed_body.pluck('id')).to eq(ids)
+      expect(response.headers['Total-Items']).to eq('4')
+      expect(JSON.parse(response.headers.fetch('Gift-Status-Counts'))).to eq('pending' => 1, 'failed' => 1, 'redeemed' => 2)
+    end
+  end
+
+  it 'keeps the staff list and its available count separate when no certificates match' do
+    sign_in staff
+    get admin
+    expect(response.status).to eq(200)
+    expect(response.parsed_body).to eq([])
+    expect(response.headers['Total-Items']).to eq('0')
+    expect(response.headers['Available-Items']).to eq('0')
+    expect(response.headers['Gift-Status-Counts']).to be_nil
+  end
+
   context 'maintenance settings' do
     before { SystemConfig.in(key: SystemConfig::GIFT_CERTIFICATE_FLAGS).delete_all }
 
