@@ -1,6 +1,7 @@
 require 'swagger_helper'
 
 RSpec.describe 'System configuration', type: :request do
+  include PortalGiftHelpers
   let(:member) { create(:member, :admin, :current) }
   before do
     ActiveJob::Base.queue_adapter = :test
@@ -134,6 +135,60 @@ RSpec.describe 'System configuration', type: :request do
     end
   end
 
+  path '/admin/system_configs/gift_certificate_readiness' do
+    get 'Check gift setup and member switches, including when the feature is disabled' do
+      tags 'System configuration'
+      operationId 'giftCertificateReadiness'
+      security [sessionAuth: []]
+      produces 'application/json'
+      response '200', 'Private configuration status for admins and Board members' do
+        action = { type: :object, additionalProperties: false, required: %w[enabled blockers], properties: {
+          enabled: { type: :boolean, description: 'Saved member setting, independent of configuration.' },
+          blockers: { type: :array, items: { type: :string } }
+        } }
+        schema type: :object, additionalProperties: false,
+          required: %w[deploymentEnabled salesPaused fullyConfigured checkFailed purchase redemption plans], properties: {
+            deploymentEnabled: { type: :boolean }, salesPaused: { type: :boolean },
+            fullyConfigured: { type: :boolean }, checkFailed: { type: :boolean },
+            purchase: action, redemption: action,
+            plans: { type: :array, items: { type: :object, additionalProperties: false,
+              required: %w[months variable value source available], properties: {
+                months: { type: :integer, enum: [1, 3] },
+                variable: { type: :string, enum: %w[GIFT_CERTIFICATE_PLAN_1 GIFT_CERTIFICATE_PLAN_3] },
+                value: { type: :string }, source: { type: :string, enum: %w[default override] },
+                available: { type: :boolean }
+              } } }
+          }
+        before do
+          allow(GiftCertificate).to receive(:enabled?).and_return(false)
+          expect(Service::BraintreeGateway).not_to receive(:connect_gateway)
+        end
+        %w[admin board_member].each do |role|
+          context role do
+            let(:member) { create(:member, :current, role: role) }
+            run_test! do |res|
+              expect(res.headers['Cache-Control']).to eq('private, no-store')
+              expect(res.parsed_body['fullyConfigured']).to be(false)
+              expect(res.parsed_body.dig('purchase', 'blockers').join).to include('GIFT_CERTIFICATES_ENABLED')
+            end
+          end
+        end
+      end
+      response '401', 'Sign in required' do
+        before { sign_out member }
+        run_test!
+      end
+      response '403', 'Staff access required' do
+        %w[resource_manager member].each do |role|
+          context role do
+            let(:member) { create(:member, :current, role: role) }
+            run_test! { |res| expect(res.body).not_to include('GIFT_CERTIFICATE_PLAN_1') }
+          end
+        end
+      end
+    end
+  end
+
   path '/admin/system_configs/update_flag' do
     put 'Change a portal flag. Only admins can change gift certificate flags.' do
       tags 'System configuration'
@@ -147,6 +202,11 @@ RSpec.describe 'System configuration', type: :request do
       parameter name: :flag, in: :body, schema: flag_schema
       let(:flag) { { key: 'gift_certificate_purchase_enabled', value: 'true' } }
       response '200', 'Flag saved and audited' do
+        before do
+          enable_portal_gifts
+          SystemConfig.in(key: SystemConfig::GIFT_CERTIFICATE_FLAGS).delete_all
+          create(:invoice_option, plan_id: 'membership-one-month-recurring', quantity: 1, amount: 65)
+        end
         schema flag_schema
         context 'purchase only' do
           run_test! do
@@ -176,9 +236,19 @@ RSpec.describe 'System configuration', type: :request do
           end
         end
       end
-      response '422', 'Unknown flag or invalid gift switch value' do
-        let(:flag) { { key: 'gift_certificate_redemption_enabled', value: 'maybe' } }
-        run_test! { expect(SystemConfig.get(flag[:key])).to be_nil }
+      response '422', 'Unknown flag, invalid value or blocked gift action' do
+        schema type: :object, required: %w[error], properties: { error: { type: :string } }
+        context 'invalid switch value' do
+          let(:flag) { { key: 'gift_certificate_redemption_enabled', value: 'maybe' } }
+          run_test! { expect(SystemConfig.get(flag[:key])).to be_nil }
+        end
+        context 'deployment disabled' do
+          before { allow(GiftCertificate).to receive(:enabled?).and_return(false) }
+          run_test! do |res|
+            expect(res.parsed_body['error']).to include('GIFT_CERTIFICATES_ENABLED')
+            expect(SystemConfig.get(flag[:key])).to be_nil
+          end
+        end
       end
     end
   end

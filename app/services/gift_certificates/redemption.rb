@@ -7,6 +7,9 @@ module GiftCertificates
       raise Error::Forbidden.new if assisted && !Policy.staff?(actor)
       raise Error::Forbidden.new unless assisted || recipient_id.to_s == actor.id.to_s
       Policy.validate_request!(request_id)
+      if Readiness.new.redemption_blockers.any?
+        raise Error::UnprocessableEntity.new('Gift redemption is temporarily unavailable.')
+      end
       Policy.throttle!(actor, ip, :redeem)
       reason = 'Invalid checksum'
       raise Error::UnprocessableEntity.new(UNAVAILABLE) unless Code.valid?(code)

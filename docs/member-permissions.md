@@ -63,6 +63,11 @@ Only admins can change `gift_certificate_purchase_enabled` and
 Both default to off. Only admins and Board members bypass these switches.
 Resource Managers need the corresponding switch enabled like other members.
 All roles remain subject to deployment, global sales and eligibility checks.
+Only admins and Board members can read the saved switches, effective plan
+IDs and blockers at `GET /api/admin/system_configs/gift_certificate_readiness`,
+including when gifts are disabled. No role bypasses a configuration blocker.
+Admins can switch a blocked action off. Turning it on while blocked returns
+422. An existing enabled setting resumes automatically after recovery.
 
 With purchases enabled, signed-in current and inactive members with `billing` access can buy a
 [gift certificate](gift-certificates.md) with their own saved method. Only

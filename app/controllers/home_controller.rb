@@ -21,6 +21,7 @@ class HomeController < AuthenticationController
         resolve_slack_url: false
       ).as_json,
       memberOrientationUrl: SystemConfig.member_orientation_url,
+      giftCertificates: GiftCertificates::Readiness.new.home(current_member),
       slack: home.slack,
       availableCheckouts: home.available_checkouts,
       availableVolunteerOpportunities: home.available_volunteer_opportunities

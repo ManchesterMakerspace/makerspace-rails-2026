@@ -11,7 +11,10 @@ RSpec.describe 'Member Home API', type: :request do
       description 'Requires a member session and completed TOTP challenge. Returns only the current member, confirmed Slack acceptance, up to 10 eligible, in-service safety checkouts (Orientation first), and volunteer opportunities for activeMember members. Up to five eligible weekday-bound tasks matching today in America/New_York appear first, followed by up to five other eligible tasks and future events. Each group sorts by descending credits, then title and ID. All weekday-priority candidates are excluded from the second group. The response is one flat list of at most ten opportunities without duplicates. Volunteer recommendations reuse claim eligibility, exclude reusable tasks already claimed and repeatable/recurring tasks with an in-progress claim, and include only open events dated after today that the member has not joined. Other member statuses receive an empty volunteer list. Does not contact Slack or initiate provisioning. The nested member.slack.url is null; use slack.newMembersChannelUrl, which uses only cached workspace configuration.'
 
       response '200', 'current member home data' do
-        schema type: :object, required: %w[member slack availableCheckouts availableVolunteerOpportunities], properties: {
+        schema type: :object, required: %w[member slack availableCheckouts availableVolunteerOpportunities giftCertificates], properties: {
+          giftCertificates: { type: :object, additionalProperties: false, required: %w[canPurchase canRedeem],
+            description: 'Actions available to the signed-in member after eligibility and configuration checks.',
+            properties: { canPurchase: { type: :boolean }, canRedeem: { type: :boolean } } },
           member: { '$ref' => '#/components/schemas/HomeMember' },
           memberOrientationUrl: { type: :string, nullable: true, format: :uri },
           slack: {

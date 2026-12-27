@@ -36,7 +36,7 @@ RSpec.describe 'Gift certificate API', type: :request do
       produces 'application/json'
       security [sessionAuth: []]
       parameter name: :memberId, in: :query, type: :string, required: false, description: 'Board and admins only. Recipient eligibility without pricing.'
-      response '200', 'Gift options' do
+      response '200', 'Eligible actions and available terms after configuration checks' do
         schema type: :object, required: %w[options canPurchase canRedeem redemptionEnabled subscriber], properties: {
           redemptionEnabled: { type: :boolean, description: 'Whether this actor may redeem during maintenance, before checking the recipient.' },
           canPurchase: { type: :boolean }, canRedeem: { type: :boolean }, subscriber: { type: :boolean },
@@ -77,7 +77,7 @@ RSpec.describe 'Gift certificate API', type: :request do
         let(:purchase) { purchase_args.merge(priceVersion: 'stale') }
         run_test!
       end
-      response '422', 'Invalid purchase details' do
+      response '422', 'Invalid purchase details or purchase configuration unavailable' do
         let(:purchase) { purchase_args.merge(paymentMethodId: '') }
         run_test!
       end
@@ -158,7 +158,7 @@ RSpec.describe 'Gift certificate API', type: :request do
             end
           end
         end
-        response '422', 'Unavailable certificate or ineligible membership' do
+        response '422', 'Unavailable redemption configuration, unavailable certificate or ineligible membership' do
           let(:claim) { { code: '00000000000001', requestId: SecureRandom.uuid, memberId: recipient.id.to_s } }
           run_test!
         end

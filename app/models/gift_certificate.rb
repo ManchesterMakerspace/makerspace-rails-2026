@@ -71,24 +71,6 @@ class GiftCertificate
     where(code_suffix_digest: GiftCertificates::Code.digest("suffix:#{value}")).exists?
   end
 
-  # Check before every new sale. A restored database can be missing
-  # secondary indexes even if this process has already issued certificates.
-  def self.require_purchase_indexes!
-    indexes = collection.indexes.to_a
-    required = [%w[code_digest], %w[invoice_id], %w[purchaser_id purchase_request_id], %w[transaction_id]]
-    ready = required.all? do |keys|
-      indexes.any? do |index|
-        next false unless index['unique'] && index['key'].keys == keys && !index['sparse']
-        filter = index['partialFilterExpression']
-        filter.nil? || (keys == ['transaction_id'] && filter == { 'transaction_id' => { '$type' => 'string' } })
-      end
-    end
-    return if ready
-
-    Rails.logger.error('Gift certificate indexes missing. Run db:gift_certificate_indexes before selling.')
-    raise Error::UnprocessableEntity.new('Gift purchases are temporarily unavailable.')
-  end
-
   def self.enabled?
     ENV['GIFT_CERTIFICATES_ENABLED'] == 'true'
   end

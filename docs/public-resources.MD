@@ -10,7 +10,12 @@ Only the purchaser can GET the private PDF for an available gift. There is no
 public validity lookup. When the feature is enabled, public `GET /api/config`
 returns `gift_certificates_enabled: true` and the boolean
 `gift_certificate_redemption_enabled` for ordinary signup, which defaults to
-false. Rails checks the signed-in actor separately on redemption.
+false and remains false when redemption requirements are missing. Rails
+checks the signed-in actor separately on redemption. Authenticated Home
+includes only the acting member's `giftCertificates.canPurchase` and
+`giftCertificates.canRedeem` booleans. Links to `/gift-certificates#buy`
+and `/gift-certificates#redeem` focus the corresponding panel. Configuration
+diagnostics and plan IDs are restricted to admins and Board members.
 See [Gift certificates](gift-certificates.md).
 
 ## Member Orientation

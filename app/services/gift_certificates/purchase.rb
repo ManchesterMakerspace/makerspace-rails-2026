@@ -1,6 +1,6 @@
 module GiftCertificates
   class Purchase
-    def initialize(buyer, gateway)
+    def initialize(buyer, gateway = nil)
       @buyer = buyer
       @gateway = gateway
     end
@@ -11,17 +11,21 @@ module GiftCertificates
       unless payment_method_id.is_a?(String) && payment_method_id.present? && @buyer.customer_id.present?
         raise Error::UnprocessableEntity.new('Choose a saved payment method.')
       end
-      fingerprint = Code.digest([months, payment_method_id, price_version].to_json)
+      fingerprint = purchase_fingerprint(months, payment_method_id, price_version)
       lookup = { purchaser_id: @buyer.id, purchase_request_id: request_id }
       previous = GiftCertificate.find_by(lookup)
       return replay(previous, fingerprint) if previous
 
+      readiness = Readiness.new
+      if readiness.purchase_blockers.any?
+        raise Error::UnprocessableEntity.new('Gift purchases are temporarily unavailable.')
+      end
       Policy.throttle!(@buyer, ip, :purchase)
-      quote = Policy.quote(months)
+      quote = readiness.quotes[months]
       unless quote && quote[:priceVersion] == price_version
         raise Error::Conflict.new('Pricing has changed. Refresh and confirm the new price.')
       end
-      GiftCertificate.require_purchase_indexes!
+      @gateway ||= Service::BraintreeGateway.connect_gateway
       BraintreeService::PaymentMethod.find_payment_method_for_customer(@gateway, payment_method_id, @buyer.customer_id)
       gift = reserve!(lookup, fingerprint, quote)
       return replay(GiftCertificate.find_by(lookup), fingerprint) unless gift
@@ -35,6 +39,14 @@ module GiftCertificates
     end
 
     private
+
+    # A retry can still read an order reserved before a pricing or index
+    # outage. Always verify the original request before returning that order.
+    def purchase_fingerprint(months, payment_method_id, price_version)
+      Code.digest([months, payment_method_id, price_version].to_json)
+    rescue KeyError, ArgumentError
+      raise Error::UnprocessableEntity.new('Gift purchases are temporarily unavailable.')
+    end
 
     def replay(gift, fingerprint)
       unless gift && gift.purchase_fingerprint == fingerprint

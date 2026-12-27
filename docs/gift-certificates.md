@@ -16,6 +16,37 @@ pause and normal eligibility checks still apply. Neither Maintenance switch
 interrupts settlement, existing downloads, refund handling or the release of
 held credits. Legacy staff renewals remain separate.
 
+### Checking configuration
+
+Admins and Board members can open `/gift-certificates` even when deployment
+is disabled. **Member access** shows the saved settings separately from any
+blockers. A green check means both terms and all required configuration
+passed. The plan IDs show the effective defaults or overrides. A sales pause
+can still block purchase. This check does not submit a payment or verify
+credentials with Braintree.
+
+| Action | What to check |
+| --- | --- |
+| Both | Enable the deployment, configure the lookup key, verify the unique code digest index, use a transaction-capable MongoDB deployment and check Redis connectivity. |
+| Purchase | Check the invoice, purchaser/request and transaction indexes, a separate encryption key, the portal origin, Braintree configuration and regular individual prices. A single valid term remains available. Check the global sales pause separately. |
+| Redemption | Check the unique numeric certificate ID index on gift redemptions. Prices and the encryption key are unnecessary for claiming an existing code. |
+
+For missing indexes, verify the target database and existing data, then run
+`bundle exec rake db:gift_certificate_indexes`. Restore the original keys
+from secure storage. Replacing them can break existing lookups or reprints.
+Use **Retry** for an inconclusive check or **Recheck configuration** after
+repairs. Reload processes after changing their environment.
+
+Under **Maintenance**, hover or focus the greyed-out switch to read the
+warning. The same reasons appear beside the switch. A saved **On · Blocked**
+action stays unavailable until repaired. An admin can turn it off. Otherwise
+it resumes on the next successful check without another settings change.
+Rails checks again before enabling an action and on each new sale or claim.
+
+Home shows **🎁 Gift Certificates** above **Open unpaid invoices** with
+links to **Buy a gift** or **Redeem a gift** only for available actions.
+The profile still links to purchase history when the deployment is enabled.
+
 The **Treasurer Channel** receives a Slack message at settlement with the
 certificate number, purchaser, term and price. A redemption message adds the
 recipient and new expiration date in Eastern time. If the credit is held for
@@ -24,12 +55,15 @@ when the credit is applied. Neither message includes the redemption code.
 
 ## Portal purchases
 
-Open **Gift Certificates** on your own profile. Current and inactive accounts
+Choose **Buy a gift certificate** on Home or **Gift Certificates** on your
+own profile. Current and inactive accounts
 with billing permission can purchase a one-time gift at the standard one- or
 three-month subscription price. Rails selects the enabled individual plan with
 the exact quantity and no promotion. It ignores discounts and rechecks the
 quote and saved method owner. A missing or ambiguous rate is unavailable.
-Purchasing never changes membership or subscription billing.
+Retrying the same checkout with the original details returns an existing
+order even if its price has since disappeared. A new order must pass
+the current checks. Purchasing never changes membership or subscription billing.
 
 A checkout request ID belongs to one purchaser and one set of payment details.
 Rails creates a dedicated invoice and then the certificate inside one MongoDB
