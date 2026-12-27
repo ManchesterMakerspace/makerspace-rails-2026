@@ -16,7 +16,10 @@ These jobs run through the queue outside the admin job picker.
   MongoDB index metadata and price records, and pings Redis. Results are
   reused only within a request. An unverifiable prerequisite blocks the
   affected action or term. Home omits unavailable actions. Diagnostics are
-  staff-only. No switches, invoices or gift records change during a check.
+  staff-only. They distinguish missing, malformed and identical
+  [gift certificate keys](environment-vars.MD#gift-certificate-keys)
+  without returning key values. No switches, invoices or gift records
+  change during a check.
 - In requests, `GiftCertificateActions` checks feature availability and
   provides scoped responses. `GiftCertificates::Policy` checks status, billing,
   plan pricing and account/source limits in Redis. It enforces the two

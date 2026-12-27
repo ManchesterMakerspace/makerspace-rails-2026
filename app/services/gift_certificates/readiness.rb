@@ -60,7 +60,7 @@ module GiftCertificates
       @shared ||= begin
         issues = []
         issues << 'Set GIFT_CERTIFICATES_ENABLED to true.' unless GiftCertificate.enabled?
-        issues << 'GIFT_CERTIFICATE_LOOKUP_KEY is missing or invalid.' unless key('LOOKUP')
+        @lookup_key = check_key('LOOKUP', issues)
         issues.concat(index_issues(GiftCertificate, [%w[code_digest]]))
         issues.concat(transaction_issues)
         issues.concat(redis_issues)
@@ -71,10 +71,8 @@ module GiftCertificates
     def purchase_configuration
       @purchase_configuration ||= begin
         issues = shared + index_issues(GiftCertificate, [%w[invoice_id], %w[purchaser_id purchase_request_id], %w[transaction_id]])
-        encryption = key('ENCRYPTION')
-        if !encryption
-          issues << 'GIFT_CERTIFICATE_ENCRYPTION_KEY is missing or invalid.'
-        elsif encryption == key('LOOKUP')
+        encryption = check_key('ENCRYPTION', issues)
+        if encryption && encryption == @lookup_key
           issues << 'GIFT_CERTIFICATE_ENCRYPTION_KEY and GIFT_CERTIFICATE_LOOKUP_KEY must be different.'
         end
         issues << 'Configure a valid APP_DOMAIN for certificate links (HTTPS in production).' unless Printable.valid_origin?
@@ -87,9 +85,13 @@ module GiftCertificates
       end
     end
 
-    def key(name)
+    def check_key(name, issues)
       Code.key(name)
-    rescue KeyError, ArgumentError
+    rescue KeyError
+      issues << "GIFT_CERTIFICATE_#{name}_KEY is missing."
+      nil
+    rescue ArgumentError
+      issues << "GIFT_CERTIFICATE_#{name}_KEY is malformed. Expected exactly 32 bytes encoded as strict Base64."
       nil
     end
 

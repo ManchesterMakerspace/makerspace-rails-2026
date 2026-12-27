@@ -173,23 +173,44 @@ RSpec.describe 'Portal gift certificates', type: :request do
       expect(response.body).not_to include('gift_certificate_id', 'blockers')
     end
 
-    it 'detects absent or malformed keys without exposing values and always allows turning off' do
+    it 'distinguishes malformed encryption from missing lookup material without exposing either key' do
       sign_in staff
       key = 'GIFT_CERTIFICATE_ENCRYPTION_KEY'
+      malformed = "#{key} is malformed. Expected exactly 32 bytes encoded as strict Base64."
       allow(ENV).to receive(:fetch).with(key).and_return('bad-key-material')
       get status_path
-      expect(response.parsed_body['purchase']['blockers'].join).to include(key)
+      expect(response.parsed_body['purchase']['blockers']).to eq([malformed])
       expect(response.parsed_body['redemption']['blockers']).to be_empty
       expect(response.body).not_to include('bad-key-material', ENV.fetch('GIFT_CERTIFICATE_LOOKUP_KEY'))
       put flag_path, params: { key: SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED, value: false }, as: :json
       expect(response.status).to eq(200)
       put flag_path, params: { key: SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED, value: 'true' }, as: :json
       expect(response.status).to eq(422)
+      expect(response.parsed_body['error']).to eq(malformed)
       expect(SystemConfig.enabled?(SystemConfig::GIFT_CERTIFICATE_PURCHASE_ENABLED)).to be(false)
       allow(ENV).to receive(:fetch).with('GIFT_CERTIFICATE_LOOKUP_KEY').and_raise(KeyError)
       get status_path
-      %w[purchase redemption].each do |action|
-        expect(response.parsed_body[action]['blockers'].join).to include('GIFT_CERTIFICATE_LOOKUP_KEY')
+      missing = 'GIFT_CERTIFICATE_LOOKUP_KEY is missing.'
+      expect(response.parsed_body.dig('purchase', 'blockers')).to contain_exactly(missing, malformed)
+      expect(response.parsed_body.dig('redemption', 'blockers')).to eq([missing])
+    end
+
+    it 'reports an unset encryption key only for purchases' do
+      sign_in staff
+      allow(ENV).to receive(:fetch).with('GIFT_CERTIFICATE_ENCRYPTION_KEY').and_raise(KeyError)
+      get status_path
+      expect(response.parsed_body.dig('purchase', 'blockers')).to eq(['GIFT_CERTIFICATE_ENCRYPTION_KEY is missing.'])
+      expect(response.parsed_body.dig('redemption', 'blockers')).to be_empty
+    end
+
+    it 'treats a present but empty or incorrectly sized lookup key as malformed for both actions' do
+      sign_in staff
+      malformed = 'GIFT_CERTIFICATE_LOOKUP_KEY is malformed. Expected exactly 32 bytes encoded as strict Base64.'
+      ['', Base64.strict_encode64('x' * 31)].each do |value|
+        allow(ENV).to receive(:fetch).with('GIFT_CERTIFICATE_LOOKUP_KEY').and_return(value)
+        get status_path
+        expect(response.parsed_body.dig('purchase', 'blockers')).to eq([malformed])
+        expect(response.parsed_body.dig('redemption', 'blockers')).to eq([malformed])
       end
     end
 
@@ -271,8 +292,14 @@ RSpec.describe 'Portal gift certificates', type: :request do
     end
 
     it 'rejects a stale purchase before payment when gift keys are no longer independent' do
-      sign_in buyer
       allow(ENV).to receive(:fetch).with('GIFT_CERTIFICATE_ENCRYPTION_KEY').and_return(ENV.fetch('GIFT_CERTIFICATE_LOOKUP_KEY'))
+      sign_in staff
+      get status_path
+      expect(response.parsed_body.dig('purchase', 'blockers')).to eq(
+        ['GIFT_CERTIFICATE_ENCRYPTION_KEY and GIFT_CERTIFICATE_LOOKUP_KEY must be different.']
+      )
+      expect(response.parsed_body.dig('redemption', 'blockers')).to be_empty
+      sign_in buyer
       expect(gateway.transaction).not_to receive(:sale)
       post base, params: purchase_args, as: :json
       expect(response.status).to eq(422)

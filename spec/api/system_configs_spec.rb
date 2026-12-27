@@ -144,7 +144,8 @@ RSpec.describe 'System configuration', type: :request do
       response '200', 'Private configuration status for admins and Board members' do
         action = { type: :object, additionalProperties: false, required: %w[enabled blockers], properties: {
           enabled: { type: :boolean, description: 'Saved member setting, independent of configuration.' },
-          blockers: { type: :array, items: { type: :string } }
+          blockers: { type: :array, items: { type: :string },
+            description: 'Key warnings distinguish missing, malformed and identical keys without exposing their values.' }
         } }
         schema type: :object, additionalProperties: false,
           required: %w[deploymentEnabled salesPaused fullyConfigured checkFailed purchase redemption plans], properties: {
