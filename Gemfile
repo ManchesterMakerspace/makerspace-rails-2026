@@ -41,7 +41,7 @@ gem 'slack-ruby-client', '~> 2.0'
 gem 'json', '~> 2.21'
 # Google Drive
 gem 'multi_json', '~> 1.21'
-gem 'faraday', '~> 2.16'
+gem 'faraday', '~> 2.17'
 gem 'google-apis-drive_v3'
 gem 'google-apis-sheets_v4'
 gem 'google-apis-admin_directory_v1'
