@@ -1,0 +1,26 @@
+#pragma once
+
+// Copy to Config.h in this directory. Keep that file private.
+#define WIFI_SSID "your-wifi"
+#define WIFI_PASSWORD "change-me"
+
+#define LED_DATA_PIN 18
+#define LED_BRIGHTNESS_CAP 64  // 0..255, scales all colors including outage flashes
+#define LED_SKIP 0             // Leading pixels sent black
+#define LEDS_PER_LAMP 3
+
+// Use a hostname that matches the broker certificate. See README.md for PEM syntax.
+#define MQTT_BROKER_URI "mqtts://broker.example.org:8883"
+#define MQTT_CA_CERT ""        // Required for mqtts://
+#define MQTT_USERNAME ""       // Empty for anonymous access
+#define MQTT_PASSWORD ""
+#define MQTT_STATUS_PREFIX "health/ESP32OccupancyLamps"
+
+// One string per lamp, starting at the data input after LED_SKIP.
+// A shop name uses its WelcomePi aliases. A list like "lobby|kitchen"
+// uses only those literal sensor names. A custom name can also stand alone.
+static constexpr const char *LAMP_NAMES[] = {
+    "Vestibule", "Lobby", "Classroom", "Electronics", "Lockers",
+    "Metalshop", "Woodshop", "Backlot", "Paint", "Podcast",
+    "Pool", "Textiles", "Autobay"
+};

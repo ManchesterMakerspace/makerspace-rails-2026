@@ -33,6 +33,7 @@ test.env
 
 # Local ESP32 display credentials
 /tools/UpNext/Config.h
+/tools/ESP32OccupancyLamps/Config.h
 
 ## Environment normalization:
 /.bundle

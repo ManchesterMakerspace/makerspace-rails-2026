@@ -1,0 +1,48 @@
+diff --git a/digital-makerspace/admin/esp32-occupancy-lamps.md b/digital-makerspace/admin/esp32-occupancy-lamps.md
+new file mode 100644
+index 0000000..7e7d3e2
+--- /dev/null
++++ b/digital-makerspace/admin/esp32-occupancy-lamps.md
+@@ -0,0 +1,27 @@
++---
++title: ESP32 occupancy lamps
++description: Configure the workshop LED strip and check connectivity and sensor readings.
++published: true
++date: 2026-12-29T17:41:13.000Z
++tags: admin, mqtt
++editor: markdown
++dateCreated: 2026-12-29T17:41:13.000Z
++---
++
++# ESP32 occupancy lamps
++
++The LED strip listens directly to the same MQTT sensor topics as WelcomePi. By default, 13 groups of three LEDs run from Vestibule to Autobay. A dark lamp means the device has no active reading for that shop.
++
++## Set up a strip
++
++Follow the [wiring, build and configuration guide](https://github.com/ManchesterMakerspace/makerspace-rails-2026/blob/master/tools/ESP32OccupancyLamps/README.md). Copy `Config.h.example` to a private `Config.h`. Set the Wi-Fi and MQTT credentials, supply the issuing CA for a secure broker and give the device read access to `floorplan/#` and `/floorplan/#`. Allow writes to its health topic.
++
++Set the data pin, brightness limit, skipped pixels and LEDs per lamp. In the lamp array, `Lobby` includes the kitchen and library sensors. Use `lobby|kitchen` to exclude the library. Upload the sketch again after any change.
++
++## Check operation
++
++Use Serial Monitor at 115200 baud with Core Debug Level set to Info. A single blue flash on the first LED of each lamp means Wi-Fi is unavailable. Two amber flashes mean Wi-Fi is up and MQTT is disconnected. Check the broker hostname, credentials, CA and subscription grants in the serial log. The other LEDs continue to show readings as they fade.
++
++Subscribe to `health/ESP32OccupancyLamps/<Wi-Fi MAC>` before restarting the device. Reports arrive on connection and every 17 minutes. The broker sends an offline notice if it detects an unexpected disconnect. Neither message is retained.
++
++The received total counts nonempty messages since boot. The parsed total counts messages that changed a lamp. A repeat reading can keep the lamp lit without increasing the parsed total.
+diff --git a/digital-makerspace/troubleshooting.md b/digital-makerspace/troubleshooting.md
+index dc00dde..624cc57 100644
+--- a/digital-makerspace/troubleshooting.md
++++ b/digital-makerspace/troubleshooting.md
+@@ -156,6 +156,10 @@ If the photo never appeared, tell the kiosk operator when you expected it and wh
+
+ If you have a current custom avatar and avatars are enabled in your Ledger preferences, tell the kiosk operator when you opened your character sheet. The operator can look for **Custom Ledger avatar** in the service journal or configured syslog. Entries marked **Slack returned HTML** include the HTTP status and the page source, with numbered parts for longer pages. A Slack sign-in page or permission error calls for checking the kiosk token’s access to the Ledger DM. A **file size mismatch** shows the number of bytes received and the size Slack reported. If both image sizes fail validation, a Ledger administrator can inspect the pair with `/ledger-admin avatar @member`.
+
++### The workshop LED strip flashes blue or amber
++
++One blue flash every ten seconds means the strip has lost Wi-Fi. Two amber flashes mean it has Wi-Fi but cannot reach the sensor broker. Readings can fade while the strip reconnects. If the flashes continue, report the color and the strip location to the [display operator](/digital-makerspace/admin/esp32-occupancy-lamps).
++
+ ### A workshop lamp stays monochrome
+
+ Open `http://welcomepi.local:8080/stats.html` on the kiosk LAN. **Never** under **Last seen** means no sensor topic has matched that shop since startup or since the shop was added. Check **Recent Unparsed messages** for the topic and payload preview, then ask the operator to check the shop aliases, sensor value and broker read grants. A zero reading, `off` or `snow` clears that sensor. The lamp returns to monochrome when every sensor has cleared or faded to zero.
