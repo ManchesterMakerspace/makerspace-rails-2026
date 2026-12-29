@@ -186,6 +186,18 @@ The service writes each matching snapshot topic to stderr. For nonempty deliveri
 
 Snapshot HTTPS requests verify the certificate and hostname by default. `SNAPSHOT_INSECURE=true` skips those checks in the snapshot download process, including after redirects.
 
+At startup and on an artwork reload, [shop_strip.py](../tools/WelcomePi/welcomepi/shop_strip.py)
+resolves `FLOORPLAN_TILES` against the bundled shop catalog. A recognized list takes
+priority over `FLOORPLAN_SVG_PATH`. The kiosk assembles one SVG in memory and
+displays the selected shops in order on HDMI and the LAN board. It centers short
+strips and limits their height to 150% of the standard strip. All 16 shops still
+contribute to activity and statistics in the catalog's fixed sensor order.
+Unknown and duplicate entries produce warnings. A damaged or missing tile produces
+a warning and a labeled placeholder that still shows the sensor state.
+When no shop is recognized, the configured complete strip and its aliases apply.
+Restart after setting changes. Reload to retry the art with the same selection.
+[Choosing tiles](../tools/WelcomePi/README.md#choose-individual-tiles)
+
 The kiosk tracks workshop occupancy in RAM from its configured floorplan MQTT
 subscriptions. It updates the strip on the public board and all public information
 cards, and the independently cached LAN board. Decay continues during member visits
@@ -198,7 +210,7 @@ without a matching shop tile. An identical topic and full payload
 share one entry with the latest receipt time. The kiosk skips zero-byte MQTT
 deliveries before updating statistics or dispatching events. Startup loads the local SVG through `rsvg-convert`. A SIGHUP
 reload replaces the artwork after successful rendering and retains matching shops'
-state. Each load retries the configured artwork. If it is missing, the service logs
+state. Each load retries the configured artwork. If a configured complete strip is missing, the service logs
 an error to the configured log and stderr and tries the bundled default. An initial
 artwork failure leaves the other kiosk functions available.
 The service logs reload errors and retains the last working strip.
@@ -504,6 +516,10 @@ the setting name, original value and false result on stderr and in the configure
 syslog. An absent setting appears as `<unset>` and also resolves to false.
 They print results to the operator's terminal
 and exit unsuccessfully on a failed check.
+
+The workstation transfer, fresh install and first enrollment preserve regular
+SVGs under `welcomepi/shop_tiles/` alongside the top-level artwork. This keeps
+the tiles available in the initial rollback copy.
 
 The [Publish WelcomePi workflow](../.github/workflows/publish-welcomepi.yml)
 runs on GitHub for changes under `tools/WelcomePi/**` on `master`, on manual

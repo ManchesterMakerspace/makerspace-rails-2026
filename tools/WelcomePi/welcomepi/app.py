@@ -158,7 +158,7 @@ class Kiosk:
         self.strip_dirty = False
         self.next_decay = clock() + settings.floorplan_decay_interval_seconds
         try:
-            self.install_art(Artwork.load(settings.floorplan_svg_path))
+            self.install_art(Artwork.load(settings.floorplan_svg_path, settings.floorplan_tiles))
         except (OSError, ValueError, LookupError, ParseError, SubprocessError) as error:
             LOG.warning("Occupancy strip unavailable: %s", error)
 
@@ -1444,7 +1444,10 @@ class Kiosk:
                     if self.visible_reminder:
                         panel, (x, y) = self.visible_reminder
                         band, (left, top) = strip
+                        # The cached strip can also be used by the LAN board.
+                        band = band.copy()
                         band.paste(panel, (x - left, y - top))
+                        strip = band, (left, top)
                     output.present_strip(*strip)
                 self.strip_dirty = False
                 return
@@ -1758,7 +1761,7 @@ def run(settings, display, stop, art_revision=lambda: 0):
             requested_revision = art_revision()
             if requested_revision != loaded_revision and ("floorplan_art", ()) not in kiosk.jobs:
                 loaded_revision = requested_revision
-                kiosk.submit("floorplan_art", (), Artwork.load, settings.floorplan_svg_path)
+                kiosk.submit("floorplan_art", (), Artwork.load, settings.floorplan_svg_path, settings.floorplan_tiles)
             try:
                 event = kiosk.events.get(timeout=kiosk.wait_seconds())
             except Empty:

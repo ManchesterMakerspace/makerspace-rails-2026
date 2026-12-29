@@ -28,8 +28,12 @@ For a broker signed by a private CA, copy the CA's public certificate to the Pi,
 Occupancy sensors publish plain text under the comma-separated roots in
 `FLOORPLAN_TOPICS` (default `floorplan/#`). WelcomePi subscribes to each
 root and its descendants, with and without a leading slash. Subscription filters
-follow MQTT case rules. Within those filters, the first workshop name or alias
-in SVG group order that occurs anywhere in the topic wins, ignoring case.
+follow MQTT case rules. Within those filters, the first sensor name or alias
+that occurs anywhere in the topic wins, ignoring case. Complete strips use
+SVG group order. When `FLOORPLAN_TILES` selects individual tiles, WelcomePi
+checks all 16 shops in [the sensor table's order](README.md#choose-individual-tiles).
+Hiding or moving a tile does not change matching, statistics or activity history.
+Letter codes such as `La` are configuration shortcuts only.
 For example, `/floorplan/woodshop3/mmwave` selects **wood**, and
 `floorplan/welding/motion` selects **metal**. WelcomePi ignores zero-byte payloads on every
 subscription, including retained deliveries. Other retained floorplan messages count on receipt.

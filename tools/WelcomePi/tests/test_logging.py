@@ -305,7 +305,7 @@ class MqttErrors(unittest.TestCase):
             config = settings(FLOORPLAN_TOPICS="lab,lab/+/motion", SNAPSHOT_TOPIC="camera",
                               **(remote if destination == "remote syslog" else {}))
             state = Occupancy()
-            state.install(SimpleNamespace(tiles=[SimpleNamespace(names=("metal", "weld"))]))
+            state.install(Artwork((1, 1), 1, (SimpleNamespace(names=("metal", "weld")),)))
 
             def handle(kind, *args):
                 if kind == "floorplan":

@@ -92,6 +92,7 @@ class Publication(unittest.TestCase):
         original = self.inspect()["sha256"]
         self.publisher("publish", original)
         added = {"welcomepi/North Wing.svg": b"<svg id='north'/>",
+                 "welcomepi/shop_tiles/Laser.svg": b"<svg id='laser'/>",
                  "welcomepi/upper.SVG": b"<svg id='upper'/>"}
         write_tree(self.tool, added)
         revision = self.commit()
@@ -448,12 +449,17 @@ class PiUpdates(unittest.TestCase):
     def test_enrollment_includes_installed_svg_in_the_baseline(self):
         app = self.app.parent / "kiosk-with-lamps"
         artwork = {"welcomepi/shop_indicators_strip_named.svg": b"<svg/>",
+                   "welcomepi/shop_tiles/Laser.svg": b"<svg id='laser'/>",
                    "welcomepi/North Wing.svg": b"<svg id='north'/>"}
-        write_tree(app, {**BASE, **artwork, ".venv/bin/python": b"interpreter"})
+        write_tree(app, {**BASE, **artwork, ".venv/bin/python": b"interpreter",
+                         "welcomepi/shop_tiles/notes.txt": b"ignore", "welcomepi/other/art.svg": b"ignore"})
+        (app / "welcomepi/shop_tiles/linked.svg").symlink_to("Laser.svg")
         install = update.Installation(app, self.app.parent / "run", self.host, self.feed)
         install.enroll()
         for name, data in artwork.items():
             self.assertEqual((install.current / name).read_bytes(), data)
+        for name in ("shop_tiles/notes.txt", "shop_tiles/linked.svg", "other/art.svg"):
+            self.assertFalse((install.current / "welcomepi" / name).exists())
 
     def test_app_only_restarts_once_reuses_venv_and_removes_old_modules(self):
         first = {**BASE, "welcomepi/temporary.py": b"# extra"}

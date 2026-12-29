@@ -215,8 +215,10 @@ class Installation:
         if not (self.root / ".venv/bin/python").is_file():
             raise ValueError("Install WelcomePi and check the working kiosk before enabling updates")
         paths = list((self.root / "welcomepi").glob("*.py"))
-        paths.extend(path for path in (self.root / "welcomepi").iterdir()
-                     if path.name.lower().endswith(".svg") and not path.is_symlink() and path.is_file())
+        for directory in (self.root / "welcomepi", self.root / "welcomepi/shop_tiles"):
+            if directory.is_dir() and not directory.is_symlink():
+                paths.extend(path for path in directory.iterdir()
+                             if path.suffix.lower() == ".svg" and not path.is_symlink() and path.is_file())
         paths.extend((self.root / "pi0/check.py", self.root / "requirements.txt"))
         files = {p.relative_to(self.root).as_posix(): p.read_bytes() for p in paths}
         checksum = release.digest(release.pack(files))

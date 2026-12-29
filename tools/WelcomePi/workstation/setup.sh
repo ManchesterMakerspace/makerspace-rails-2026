@@ -11,8 +11,11 @@ cd -- "$(dirname -- "$0")/.."
 # private test data, caches, and a workstation virtual environment.
 artwork=()
 shopt -s dotglob
-for svg in welcomepi/*.[sS][vV][gG]; do
-    if [[ -f $svg && ! -L $svg ]]; then artwork+=("$svg"); fi
+for dir in welcomepi welcomepi/shop_tiles; do
+    [[ -d $dir && ! -L $dir ]] || continue
+    for svg in "$dir"/*.[sS][vV][gG]; do
+        if [[ -f $svg && ! -L $svg ]]; then artwork+=("$svg"); fi
+    done
 done
 shopt -u dotglob
 tar -cf - setup.sh workstation/setup.sh setup-pi0.MD README.md requirements.txt welcomepi.service \
