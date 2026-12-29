@@ -13,6 +13,7 @@ from .charts import activity_chart, busy_chart
 from .cloud import skills_chart
 from .typography import fit, font, wrap
 from .impact import Metric
+from .shop_strip import height_limit
 from .state import EASTERN, HOME, INFORMATION_TITLES, RESERVATION_SCAN_PROMPT, clock_label
 
 
@@ -263,6 +264,8 @@ def lamp_strip(size, screen, variant, dimmed, insets, snapshot):
     available = h - header - 2 * face - 2 * line - 2 * small
     if w <= 0 or available < 1:
         return None
+    if art.custom:
+        available = min(available, height_limit(w))
     width = w if w / art.ratio <= available else max(1, int(available * art.ratio))
     height = min(available, max(1, round(width / art.ratio)))
     palette = DARK if screen.page == "skills" else palette_for(variant, dimmed)

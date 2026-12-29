@@ -313,12 +313,47 @@ On `/stats.html`, **Workshop occupancy** lists shops by latest receipt, newest f
 
 **Recent Unparsed messages** shows the six latest distinct rejected messages across snapshot, floorplan and Mongo change topics. Snapshot failures show the full original payload and specific error. Receiving the same topic and full payload again refreshes its timestamp and moves its row to the top. Different messages can share the same 24-byte preview. A valid `LOCATION_NAME` reading counts as parsed even without a matching shop tile. Restarting the service clears this history.
 
-An unset or empty `FLOORPLAN_SVG_PATH` selects `shop_indicators_strip_named.svg` in the active `welcomepi/` package. To select other artwork, set one of these in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi`.
+### Choose individual tiles
+
+Set `FLOORPLAN_TILES` in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi`. This example shows Laser, Woodshop and Metalshop from left to right on HDMI and the LAN board.
+
+```ini
+FLOORPLAN_TILES=Laser,wood,Mt
+```
+
+Mix names, sensor aliases and letter codes. Each comma-separated entry matches a whole name, ignoring capitalization and surrounding spaces. Empty entries are ignored. The first occurrence of each shop wins. For example, appending `,W,Paintt` logs warnings for a repeated Woodshop and an unknown shop. The three valid tiles stay in place.
+
+| Shop | Code | Sensor names and aliases |
+| --- | --- | --- |
+| Vestibule | V | front, hamshack |
+| Lobby | Li | lobby, kitchen, library |
+| Classroom | Cl | class |
+| Electronics | Es | electronics |
+| Lockers | Lr | lockers |
+| Metalshop | Mt | metal, weld, grind, machineshop |
+| Backlot | Bk | backlot, general |
+| Paint | Pa | paint |
+| Podcast | Pd | podcast |
+| Pool | Po | pool |
+| Textiles | Ti | textile, leather |
+| Autobay | Au | garage, auto |
+| Woodshop | W | wood |
+| Laser | La | laser |
+| Hall | H | hall |
+| Ramp | Ra | ramp |
+
+With at least one recognized shop, WelcomePi builds the strip in memory from [the bundled tiles](welcomepi/shop_tiles/). It centers the group, caps its height at 150% of the standard strip on that screen, and shrinks it to fit. **Workshop Activity** and **Workshop occupancy** on `/stats.html` still cover all 16 shops. This mode uses the sensor names above in table order, even for hidden shops. It ignores any custom SVG aliases. The list leaves MQTT subscriptions, the physical room map and reservation filters unchanged.
+
+If a recognized shop's file is missing or damaged, a labeled placeholder retains its position and shows occupancy. Check `sudo journalctl -b -u welcomepi.service` for the shop, filename and reason. Restore the file and run `sudo systemctl reload welcomepi` to rebuild the current selection without losing readings. A failed rebuild keeps the previous working strip. Restart the service to apply environment changes.
+
+### Use a complete strip
+
+If `FLOORPLAN_TILES` is unset, blank or contains no recognized shops, WelcomePi uses `FLOORPLAN_SVG_PATH` and that file's sensor labels. An unset or empty path selects `shop_indicators_strip_named.svg` in the active `welcomepi/` package. To select other artwork, set one of these in `/etc/welcomepi.env` and run `sudo systemctl restart welcomepi`.
 
 - `FLOORPLAN_SVG_PATH="North Wing.svg"` selects a file beside the bundled default.
 - `FLOORPLAN_SVG_PATH="/etc/welcomepi/North Wing.svg"` selects a persistent local file readable by the service account.
 
-Both setup scripts include all SVGs directly inside `welcomepi/`. Adding artwork there on GitHub's `master` branch triggers publication even when only SVGs change. Enrolled Pis install the new files under their original names on their next successful update. Before publishing a filename containing spaces, refresh older enrolled Pis once by transferring the updated scripts and running `sudo bash setup.sh install`. [Update maintenance](setup-pi0.MD#recovery-and-maintenance)
+Both setup scripts and initial enrollment include regular SVG files directly inside `welcomepi/` and `welcomepi/shop_tiles/`. Adding artwork there on GitHub's `master` branch triggers publication even when only SVGs change. Enrolled Pis install the new files under their original names on their next successful update. Before publishing a filename containing spaces, refresh older enrolled Pis once by transferring the updated scripts and running `sudo bash setup.sh install`. [Update maintenance](setup-pi0.MD#recovery-and-maintenance)
 
 Keep one labeled child group per tile inside the main group. Each label begins with the main name, followed by any aliases separated by `|`. Each tile has a white rounded background rectangle. After editing or restoring the SVG, run `sudo systemctl reload welcomepi`. At startup and on reload, a missing configured file produces an **ERROR** in the configured log and on stderr, and the kiosk tries the bundled default. If loading fails, a running kiosk keeps the previous drawing. Follow stderr with `sudo journalctl -b -u welcomepi.service -f`.
 

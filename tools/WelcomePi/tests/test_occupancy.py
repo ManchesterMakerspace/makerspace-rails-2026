@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageChops, ImageColor
 
+from welcomepi import shop_strip
 from welcomepi.app import Kiosk
 from welcomepi import __main__ as entry
 from welcomepi.config import Settings
@@ -151,6 +152,166 @@ class FilterAndPayload(unittest.TestCase):
                     client.on_message(client, None, SimpleNamespace(topic=topic, retain=retained, payload=b""))
         emit.assert_not_called()
         self.assertEqual(stats.mock_calls, [])
+
+
+class CustomStrip(unittest.TestCase):
+    def test_catalog_matches_the_bundled_files_and_all_identifiers(self):
+        shops = shop_strip.SHOPS
+        self.assertEqual(len(shops), 16)
+        self.assertEqual({s.name for s in shops}, {p.stem for p in shop_strip.TILE_DIR.glob("*.svg")})
+        default = Artwork.load(DEFAULT_SVG)
+        self.assertEqual([s.sensors for s in shops[:13]], [t.names for t in default.tiles])
+        self.assertAlmostEqual(default.ratio, shop_strip.STANDARD_RATIO)
+        for shop in shops:
+            with self.subTest(shop=shop.name):
+                source = ET.parse(shop_strip.TILE_DIR / (shop.name + ".svg"))
+                self.assertEqual(source.findtext(SVG + "title"), f"{shop.name} ({shop.code})")
+                self.assertEqual(source.find(SVG + "g/" + SVG + "g").get(LABEL), "|".join(shop.sensors))
+                for identifier in (shop.name, shop.code, *shop.sensors):
+                    self.assertEqual(shop_strip.select_shops(identifier.swapcase()), [shop])
+        with self.assertNoLogs("welcomepi.occupancy.artwork", "WARNING"):
+            root = shop_strip.compose(shops)
+            ids = [node.get("id") for node in root.iter() if node.get("id")]
+            self.assertEqual(len(ids), len(set(ids)))
+            art = Artwork.load(DEFAULT_SVG, ",".join(s.code for s in shops))
+        self.assertEqual([t.names for t in art.tiles], [s.sensors for s in shops])
+        self.assertEqual(art.size[0], 1920)
+
+    def test_configured_order_aliases_and_fallback(self):
+        cfg = Settings.load(dict(ENV, FLOORPLAN_TILES=" La, wood ,MT,W,Paintt, Laser, ,garage "))
+        with self.assertLogs("welcomepi.occupancy.artwork", "WARNING") as warnings:
+            art = Artwork.load("unused.svg", cfg.floorplan_tiles)
+        self.assertEqual([t.names[0] for t in art.tiles], ["laser", "wood", "metal", "garage"])
+        self.assertEqual(len(warnings.output), 3)
+        self.assertIn("Paintt", " ".join(warnings.output))
+        with TemporaryDirectory() as folder:
+            path = Path(folder, "custom.svg")
+            write_lobby_variant(path, "north|library")
+            state = Occupancy()
+            state.install(Artwork.load(path, "Li,W"))
+            with self.assertLogs("welcomepi.occupancy.message", "WARNING"):
+                for key in ("north", "W"):
+                    self.assertFalse(state.receive(*floorplan("floorplan/" + key, b"on", 0)[1:]))
+            self.assertTrue(state.receive(*floorplan("floorplan/kitchen", b"on", 1)[1:]))
+            for value in ("", " , ", "../Laser,wrong"):
+                with self.subTest(value=value):
+                    old = Artwork.load(path, value)
+                    self.assertIn("north", [t.names[0] for t in old.tiles])
+                    self.assertFalse(old.custom)
+                    state.install(old)
+                    self.assertTrue(state.receive(*floorplan("floorplan/north", b"on", 2)[1:]))
+
+    def test_display_selection_does_not_filter_history_stats_or_change_sensor_priority(self):
+        cfg = Settings.load(dict(ENV, FLOORPLAN_TILES="wood,La"))
+        k = Kiosk(cfg, Mock(), Mock(), Mock(output=None))
+        self.addCleanup(k.close)
+        before = k.lamps
+        k.strip_dirty = False
+        with self.assertNoLogs("welcomepi.occupancy.message", "WARNING"):
+            k.handle(floorplan("floorplan/WELD/WOOD", b"60", 1))
+            k.handle(floorplan("floorplan/leather", b"on", 2))
+        self.assertEqual(k.lamps, before)
+        self.assertFalse(k.strip_dirty)
+        self.assertEqual(len(k.occupancy.rows()), 16)
+        self.assertEqual(dict(k.occupancy.activity(2))["metal"][-1], 60)
+        self.assertIn(b"textile</th><td>green</td><td>100%</td>", k.stats.stats_html())
+        self.assertNotIn(b"floorplan/leather", k.stats.stats_html().split(b"<h2>Recent Unparsed messages</h2>")[1])
+        k.handle(floorplan("floorplan/laser", b"purple", 3))
+        self.assertEqual(k.lamps[1], ((None, 0), ("purple", 100)))
+        k.handle(floorplan("floorplan/wood", b"42", 4))
+        self.assertEqual(k.lamps[1], (("green", 42), ("purple", 100)))
+
+    def test_short_list_size_insets_and_lan(self):
+        state = Occupancy()
+        standard = Artwork.load(DEFAULT_SVG)
+        for selection in ("W", "Laser,wood,Mt"):
+            state.install(Artwork.load(DEFAULT_SVG, selection))
+            snapshot = state.snapshot()
+            self.assertLessEqual(snapshot[0].size[1], 192)
+            for size in ((1280, 720), (720, 1280), (800, 480)):
+                insets = (10, 5, 20, 15)
+                band, (x, y) = lamp_strip(size, Screen(0), 0, False, insets, snapshot)
+                width = size[0] - 30
+                self.assertEqual(x, 10 + (width - band.width) // 2)
+                self.assertEqual(y, size[1] - 15 - band.height)
+                self.assertEqual(band.height, round(width / standard.ratio) * 3 // 2)
+                png, _ = encode_board(NOW, {}, 0, 0, insets, 0, None, 1, snapshot, size=size)
+                with Image.open(BytesIO(png)) as image:
+                    self.assertEqual(image.crop((x, y, x + band.width, y + band.height)).tobytes(),
+                                     band.tobytes())
+
+    def test_local_reminder_leaves_the_cached_strip_clean_for_the_lan_board(self):
+        cfg = Settings.load(dict(ENV, FLOORPLAN_TILES="wood,La"))
+        display = Mock(lost_signal=False)
+        display.probe.return_value = False
+        display.output.size = (800, 480)
+        k = Kiosk(cfg, Mock(), Mock(), display, clock=lambda: 0)
+        self.addCleanup(k.close)
+        k.paint(0, NOW)
+        k.handle(floorplan("floorplan/laser", b"on", 1))
+        band, xy = lamp_strip(display.output.size, k.screen, k.variant, k.dimmed, cfg.insets, k.lamps)
+        before = band.tobytes()
+        k.visible_reminder = Image.new("RGB", (10, 10), "purple"), xy
+        k.paint(1, NOW)
+        display.output.present_strip.assert_called_once()
+        shown, position = display.output.present_strip.call_args.args
+        self.assertEqual(position, xy)
+        self.assertEqual(shown.getpixel((0, 0)), (128, 0, 128))
+        self.assertEqual(band.tobytes(), before)
+
+    def test_missing_or_broken_art_keeps_a_live_slot_and_recovers_on_reload(self):
+        source = shop_strip.TILE_DIR
+        cfg = Settings.load(dict(ENV, FLOORPLAN_TILES="Li,La,Mt"))
+        with TemporaryDirectory() as folder, patch.object(shop_strip, "TILE_DIR", Path(folder)):
+            for name in ("Lobby.svg", "Metalshop.svg"):
+                Path(folder, name).write_bytes((source / name).read_bytes())
+            laser = Path(folder, "Laser.svg")
+            with self.assertLogs("welcomepi.occupancy.artwork", "WARNING") as warnings:
+                k = Kiosk(cfg, Mock(), Mock(), Mock(output=None))
+            self.addCleanup(k.close)
+            self.assertIn("Laser.svg", warnings.output[0])
+            k.handle(floorplan("floorplan/laser", b"on", 1))
+            art, colors = k.lamps
+            self.assertEqual([t.names[0] for t in art.tiles], ["lobby", "laser", "metal"])
+            self.assertEqual(colors, ((None, 0), ("green", 100), (None, 0)))
+            slot = art.tiles[1]
+            drawn = slot.draw("white", "black", *colors[1])
+            self.assertIn((0, 128, 0), {rgb for _, rgb in drawn.getcolors(drawn.width * drawn.height)})
+            self.assertIsNotNone(slot.ink.crop((40, 50, 150, 150)).getbbox())
+
+            def reload():
+                future = k.work.submit(Artwork.load, cfg.floorplan_svg_path, cfg.floorplan_tiles)
+                k.jobs["floorplan_art", ()] = future
+                future.exception(timeout=10)
+                k.result("floorplan_art", (), future)
+
+            real = (source / "Laser.svg").read_bytes()
+            for data in (b"broken", (source / "Lobby.svg").read_bytes(),
+                         real.replace(b'<rect ', b'<rect visibility="hidden" ')):
+                laser.write_bytes(data)
+                previous = k.lamps[0]
+                with self.assertLogs("welcomepi.occupancy.artwork", "WARNING"):
+                    reload()
+                self.assertIsNot(previous, k.lamps[0])
+                self.assertEqual(slot.ink.tobytes(), k.lamps[0].tiles[1].ink.tobytes())
+            laser.write_bytes(real)
+            with self.assertNoLogs("welcomepi.occupancy.artwork", "WARNING"):
+                reload()
+            self.assertNotEqual(slot.ink.tobytes(), k.lamps[0].tiles[1].ink.tobytes())
+            self.assertEqual(k.lamps[1], colors)
+            self.assertEqual(dict(k.occupancy.activity(1))["laser"][-1], 100)
+            previous = k.lamps
+            with patch("welcomepi.occupancy.raster", side_effect=OSError("render failed")), \
+                    self.assertLogs("welcomepi", "WARNING"):
+                reload()
+            self.assertIs(k.lamps, previous)
+
+    def test_all_missing_files_are_still_recognized_shops(self):
+        with TemporaryDirectory() as folder, patch.object(shop_strip, "TILE_DIR", Path(folder)), \
+                self.assertLogs("welcomepi.occupancy.artwork", "WARNING") as warnings:
+            art = Artwork.load(DEFAULT_SVG, "front,Es,W")
+        self.assertEqual(len(warnings.output), 3)
+        self.assertEqual([tile.names[0] for tile in art.tiles], ["front", "electronics", "wood"])
 
 
 class WorkshopStrip(unittest.TestCase):

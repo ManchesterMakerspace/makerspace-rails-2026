@@ -170,6 +170,7 @@ class Settings:
     rails_http_headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     iotplotter_feed_id: str = field(default="", repr=False)
     iotplotter_api_key: str = field(default="", repr=False)
+    floorplan_tiles: str = ""
 
     @property
     def reservation_scope(self):
@@ -292,6 +293,7 @@ class Settings:
                    location_names=tuple(name.strip().casefold() for name in re.split(r"[,|]", env.get("LOCATION_NAME", ""))
                                         if name.strip()),
                    floorplan_svg_path=artwork_path,
+                   floorplan_tiles=env.get("FLOORPLAN_TILES", ""),
                    room_map_path=DEFAULT_MAP.parent / room_map,
                    floorplan_on_idle=enabled(env.get("WELCOMEPI_FLOORPLAN_ON_IDLE")),
                    floorplan_idle_snapshots=enabled(env.get("WELCOMEPI_FLOORPLAN_IDLE_SNAPSHOTS")),

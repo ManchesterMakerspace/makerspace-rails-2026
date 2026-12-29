@@ -66,6 +66,8 @@ These are the virtual environment and dependency installation commands the insta
 
 The installer also provisions `rsvg-convert` from `librsvg2-bin` and the service's artwork reload command. For an enrolled Pi, transfer the updated installer and run `sudo bash setup.sh install` during host maintenance before rolling out the occupancy lamps. Allow read access to both floorplan topic spellings. During commissioning, check a sensor reading on the board and in `/stats.html`, then tap a fob while readings are arriving and check the welcome frame timing in the log. [Workshop lamps](README.md#workshop-occupancy-lamps)
 
+To [choose individual tiles](README.md#choose-individual-tiles), set `FLOORPLAN_TILES=Laser,wood,Mt` in `/etc/welcomepi.env` and restart the service. Check that all three icons appear. If you see only labeled placeholders, verify that the active package contains the SVGs in `welcomepi/shop_tiles/`. Use the updated transfer and install scripts for a fresh Pi. Enrolled Pis get the tiles with the runtime update.
+
 ```sh
 sudo /usr/bin/python3 -m venv --system-site-packages /opt/welcomepi/.venv
 sudo /opt/welcomepi/.venv/bin/python -m pip install -r requirements.txt

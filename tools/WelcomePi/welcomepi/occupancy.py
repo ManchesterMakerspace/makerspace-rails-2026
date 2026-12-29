@@ -11,11 +11,10 @@ from PIL import Image, ImageChops, ImageColor, ImageOps
 
 from .logs import FLOORPLAN_ART_LOG, FLOORPLAN_MESSAGE_LOG
 from .mqtt_receipt import MessagePreview
+from .shop_strip import LABEL, SHOPS, SVG, compose, height_limit, placeholder, plate_for, select_shops
 
 
 DEFAULT_SVG = Path(__file__).with_name("shop_indicators_strip_named.svg")
-SVG = "{http://www.w3.org/2000/svg}"
-LABEL = "{http://www.inkscape.org/namespaces/inkscape}label"
 
 
 def raster(root, width, height):
@@ -45,23 +44,18 @@ class Tile:
         return ImageChops.add(image, ImageOps.colorize(self.plate, "black", tint))
 
 
-def is_plate(rect):
-    fill = rect.get("fill", "")
-    for declaration in rect.get("style", "").split(";"):
-        name, _, value = declaration.partition(":")
-        if name.strip().lower() == "fill":
-            fill = value.strip()
-    return rect.get("rx") and fill.lower() in ("white", "#fff", "#ffffff")
-
-
 @dataclass(frozen=True, eq=False)
 class Artwork:
     size: tuple
     ratio: float
     tiles: tuple
+    custom: bool = False
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, floorplan_tiles=""):
+        selection = select_shops(floorplan_tiles)
+        if selection:
+            return cls.from_svg(compose(selection), selection)
         path = Path(path)
         try:
             data = path.read_bytes()
@@ -71,12 +65,17 @@ class Artwork:
                 raise
             FLOORPLAN_ART_LOG.error("Floorplan SVG missing: %s. Falling back to %s", path, DEFAULT_SVG)
             data = DEFAULT_SVG.read_bytes()
-        root = ET.fromstring(data)
+        return cls.from_svg(ET.fromstring(data))
+
+    @classmethod
+    def from_svg(cls, root, selection=(), retry=True):
         _, _, width, height = map(float, root.attrib.get("viewBox", "").replace(",", " ").split())
         if not (width >= height > 0 and math.isfinite(width / height)):
             raise ValueError("Expected a horizontal SVG viewBox")
         ratio = width / height
-        size = (1920, max(1, round(1920 / ratio)))
+        # Bound both mask buffers before rasterizing a short strip on a Pi Zero.
+        pixels = min(1920, round(height_limit(1920) * ratio)) if selection else 1920
+        size = (pixels, max(1, round(pixels / ratio)))
         main = root.find(SVG + "g")
         shops = []
         keys = set()
@@ -87,37 +86,46 @@ class Artwork:
             if names[0].casefold() in keys:
                 raise ValueError("Duplicate main workshop name")
             keys.add(names[0].casefold())
-            # The authored tile is the white rounded rectangle. It can be nested,
-            # transformed, or painted after other artwork (the vestibule).
-            plates = [rect for rect in group.iter(SVG + "rect") if is_plate(rect)]
-            if len(plates) != 1:
-                raise ValueError(f"Expected one white tile background for {names[0]}")
-            shops.append((names, plates[0]))
+            shops.append((names, plate_for(group, names[0])))
         if not shops or len(shops) > 65535:
             raise ValueError("Expected labeled workshop tiles")
 
         # Two renders preserve all SVG paint order, inline styles and antialiasing.
         # Changing only the plate's red channel from 0 to 255 measures precisely
         # how much background shows through each pixel of the finished artwork.
-        for _, plate in shops:
-            plate.set("style", plate.get("style", "") + ";fill:#000000")
+        backgrounds = [(plate, plate.get("style", "")) for _, plate in shops]
+        for plate, style in backgrounds:
+            plate.set("style", style + ";fill:#000000")
         black = raster(root, *size)
-        for index, (_, plate) in enumerate(shops, 1):
-            plate.set("style", plate.get("style") + f";fill:#ff{index:04x}")
+        for index, (plate, style) in enumerate(backgrounds, 1):
+            plate.set("style", style + f";fill:#ff{index:04x}")
         marked = raster(root, *size)
+        for plate, style in backgrounds:
+            plate.set("style", style)
         coverage = ImageChops.subtract(marked.convert("RGBa").getchannel("R"),
                                        black.convert("RGBa").getchannel("R"))
         ink = ImageChops.subtract(black.getchannel("A"), coverage)
         solid = coverage.point(lambda x: 255 if x == 255 else 0)
         green, blue = marked.getchannel("G"), marked.getchannel("B")
         spans = []
+        missing = []
         for index, (names, _) in enumerate(shops, 1):
             tagged = ImageChops.multiply(green.point(lambda v: 255 if v == index >> 8 else 0),
                                          blue.point(lambda v: 255 if v == index % 256 else 0))
             box = ImageChops.multiply(tagged, solid).getbbox()
             if box is None:
+                if selection and retry:
+                    missing.append(index - 1)
+                    continue
                 raise ValueError(f"No visible tile background for {names[0]}")
             spans.append((box[0], box[2], index))
+        if missing:
+            # A valid XML file can still hide its plate. Replace all such slots in one retry.
+            for i in missing:
+                tile = placeholder(selection[i], "no visible background")
+                tile.attrib.update({key: main[i][0].get(key) for key in ("x", "y", "width", "height")})
+                main[i][0] = tile
+            return cls.from_svg(root, selection, retry=False)
         # Keep the gaps and strokes around each tile. XML order controls topic
         # matching, while the coordinates in the drawing control placement.
         spans.sort()
@@ -128,7 +136,7 @@ class Artwork:
                 raise ValueError("Workshop tile backgrounds overlap")
             box = (start, 0, end, size[1])
             tiles[index] = Tile(shops[index - 1][0], start, black.crop(box), coverage.crop(box), ink.crop(box))
-        return cls(size, ratio, tuple(tiles[i] for i in sorted(tiles)))
+        return cls(size, ratio, tuple(tiles[i] for i in sorted(tiles)), bool(selection))
 
     @lru_cache(maxsize=2)
     def draw(self, size, paper, ink, lamps):
@@ -204,6 +212,7 @@ class Lamp:
 class Occupancy:
     def __init__(self):
         self.art = None
+        self.groups = ()
         self.lamps = {}
         self.last_receipt = None
         self.history_bucket = None
@@ -221,21 +230,21 @@ class Occupancy:
 
     def activity(self, tick):
         self.advance_history(tick)
-        return tuple((tile.names[0], bytes(self.lamps[tile.names[0].casefold()].history))
-                     for tile in self.art.tiles) if self.art else ()
+        return tuple((names[0], bytes(self.lamps[names[0].casefold()].history)) for names in self.groups)
 
     def install(self, art):
-        self.lamps = {tile.names[0].casefold(): self.lamps.get(tile.names[0].casefold(), Lamp())
-                      for tile in art.tiles}
+        # Sensor priority and activity history are independent of the selected display order.
+        self.groups = tuple(shop.sensors for shop in SHOPS) if art.custom else tuple(t.names for t in art.tiles)
+        self.lamps = {names[0].casefold(): self.lamps.get(names[0].casefold(), Lamp()) for names in self.groups}
         self.art = art
 
     def receive(self, message, payload, parsed_location=False):
         self.last_receipt = message.when
         topic = message.topic
         folded_topic = topic.casefold()
-        for tile in self.art.tiles if self.art else ():
-            if any(name.casefold() in folded_topic for name in tile.names):
-                lamp = self.lamps[tile.names[0].casefold()]
+        for names in self.groups:
+            if any(name.casefold() in folded_topic for name in names):
+                lamp = self.lamps[names[0].casefold()]
                 lamp.latest = message
                 value = appearance(payload)
                 if value is not None:
@@ -264,10 +273,9 @@ class Occupancy:
 
     def snapshot(self):
         if self.art:
-            return self.art, tuple((lamp.color, lamp.opacity) for lamp in self.lamps.values())
+            visible = (self.lamps[tile.names[0].casefold()] for tile in self.art.tiles)
+            return self.art, tuple((lamp.color, lamp.opacity) for lamp in visible)
 
     def rows(self):
-        if not self.art:
-            return ()
-        return tuple((tile.names[0], lamp.color, lamp.opacity, lamp.latest)
-                     for tile, lamp in zip(self.art.tiles, self.lamps.values()))
+        return tuple((names[0], lamp.color, lamp.opacity, lamp.latest)
+                     for names, lamp in zip(self.groups, self.lamps.values()))

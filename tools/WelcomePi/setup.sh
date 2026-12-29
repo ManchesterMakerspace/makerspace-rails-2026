@@ -125,7 +125,11 @@ else
         'from PIL import Image; import pykms, pymongo, paho.mqtt.client, qrcode, nfc; print("Pillow", Image.__version__, "and kiosk dependencies imported")'
 
     install -m 0644 "$source_dir"/welcomepi/*.py "$app/welcomepi/"
-    find "$source_dir/welcomepi" -maxdepth 1 -type f -iname '*.svg' -exec install -m 0644 -t "$app/welcomepi/" -- {} +
+    for dir in welcomepi welcomepi/shop_tiles; do
+        [[ -d "$source_dir/$dir" && ! -L "$source_dir/$dir" ]] || continue
+        install -d -m 0755 "$app/$dir"
+        find "$source_dir/$dir" -maxdepth 1 -type f -iname '*.svg' -exec install -m 0644 -t "$app/$dir/" -- {} +
+    done
     install -m 0644 "$source_dir/pi0/check.py" "$app/pi0/check.py"
     install -m 0644 "$source_dir/requirements.txt" "$app/requirements.txt"
 fi
