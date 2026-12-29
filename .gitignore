@@ -31,9 +31,10 @@ production.env
 test.env
 .env
 
-# Local ESP32 display credentials
+# Local ESP32 display credentials and build output
 /tools/UpNext/Config.h
-/tools/ESP32OccupancyLamps/Config.h
+/tools/ESP32OccupancyLamps/[Cc]onfig.h
+/tools/ESP32OccupancyLamps/build/
 
 ## Environment normalization:
 /.bundle

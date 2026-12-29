@@ -208,6 +208,7 @@ static void publishHealth(uint64_t now) {
 
 void setup() {
     Serial.begin(115200);
+    delay(500);
     nextDecay = uptimeMs() + DecayMs;
     stripReady = rmtInit(LED_DATA_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 20000000);
     if (!stripReady) log_e("Cannot initialize RMT on pin %d", LED_DATA_PIN);
@@ -219,6 +220,7 @@ void setup() {
     if (!WiFi.mode(WIFI_STA)) log_e("Cannot initialize Wi-Fi station");
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    delay(500);
     configureMqtt();
 }
 
