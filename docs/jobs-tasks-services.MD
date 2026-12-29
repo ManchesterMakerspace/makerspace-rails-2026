@@ -162,6 +162,21 @@ retried using the same submission ID. An interruption after Slack accepts
 bytes but before MongoDB commits can leave an unlinked private Slack file.
 No Slack file is deleted by Rails.
 
+## ESP32 workshop occupancy lamps
+
+The [ESP32OccupancyLamps sketch](../tools/ESP32OccupancyLamps/README.md) starts
+on the device at power-up. It subscribes to `floorplan/#` and `/floorplan/#`
+and drives WS2812B lamps from in-memory sensor readings. The installer sets
+the lamp order, output, Wi-Fi and MQTT settings in a local `Config.h` and
+uploads the sketch from Arduino IDE. It runs independently of Rails and WelcomePi.
+
+The device sends non-retained JSON to `health/ESP32OccupancyLamps/<Wi-Fi MAC>`
+by default at each connection and every 17 minutes. The broker publishes the
+offline last will on unexpected disconnects. During outages sensor readings
+continue to decay. The first LED of each lamp flashes blue once for Wi-Fi or
+amber twice for MQTT. See the [diagnostic guide](../tools/ESP32OccupancyLamps/README.md#outages-and-diagnostics)
+for serial logging, counters, recovery and memory limits.
+
 ## WelcomePi entrance display
 
 `VolunteerFeeds` builds the public and kiosk bounty and leaderboard JSON. `VolunteerFeedAccess` checks the volunteer gate and current station credentials on each protected JSON request. `VolunteerFeedCache` keeps versioned, environment- and database-scoped Redis entries for two hours. Readers share entries across Rails restarts. Bounties get a new key at Manchester midnight. `VolunteerFeedSource` marks the affected feed before a relevant save, atomic set or destroy. Request and transaction batches coalesce writes. The final writer rebuilds from committed MongoDB data, including after rollback or partial failure. Readers bypass an active writer. Redis publication checks the generation so an older read cannot replace newer data. Redis errors are logged and MongoDB supplies the projection while Redis is unavailable.
