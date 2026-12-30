@@ -138,8 +138,12 @@ Rails.application.routes.draw do
       # Member sees their own checkouts
       resources :tool_checkouts, only: [:index]
       resources :fix_tickets, only: [:index, :show, :create, :update] do
-        collection { get :catalog }
+        collection do
+          get :catalog
+          post :photos
+        end
         member do
+          get 'photos/:photo_id', action: :photo
           post :notes
           post :withdraw
           post :assignments

@@ -34,8 +34,17 @@ Authenticated `GET /api/home` includes `memberOrientationUrl` (web URL or null).
   See [member API and controls](checkout.MD#tool-galleries).
 - Machine-only `POST /api/integrations/ledger/tools/:id/photos` takes
   signed JSON and returns a photo ID. [Signing and retries](jobs-tasks-services.MD#tool-photo-storage-and-validation)
-  do not use member sessions. The existing signature-verified
-  `POST /slack/events` also accepts Slack `file_deleted` events.
+  do not use member sessions.
+
+## Ticket photographs and Slack events
+
+`POST /slack/events` accepts signed Slack `file_deleted` and channel
+`message` events, including private groups. Workspace and channel checks
+restrict ticket imports and forward invitations. See [the Slack flow](fix-tickets.MD#direct-replies-and-forwarded-messages).
+`POST /api/fix_tickets/photos` stages an authenticated member's base64 photo
+with an upload ID. `GET /api/fix_tickets/:id/photos/:photo_id` returns a
+non-cacheable inline JPEG only after checking current ticket access.
+Ticket photos are excluded from the public catalog and volunteer feeds.
 
 ## Reservation announcement interactions and shop settings
 

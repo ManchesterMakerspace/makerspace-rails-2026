@@ -46,7 +46,25 @@ class FixTicketsController < ApplicationController
     render_ticket(FixTicketService.update!(id: params[:id], actor: current_member, attributes: body), detail: true)
   end
   def notes
-    render_ticket(FixTicketService.note!(id: params[:id], actor: current_member, note: params[:note], respond_as: params[:respond_as]), detail: true)
+    render_ticket(FixTicketService.note!(id: params[:id], actor: current_member, note: params[:note],
+      respond_as: params[:respond_as], photo_ids: params.fetch(:photo_ids, []), submission_key: params[:submission_key]), detail: true)
+  end
+  def photos
+    id = FixTicketPhotoUpload.stage!(current_member, params[:upload_id], params[:image_base64])
+    render json: { photoId: id }, status: :created
+  rescue ToolPhotoFile::Invalid
+    render json: { error: 'Choose a still JPEG or PNG up to 10 MiB and 25 megapixels.' }, status: :unprocessable_entity
+  rescue ToolPhotoFile::Unavailable
+    render json: { error: 'Photo processing is unavailable. Resubmit the photo later.' }, status: :service_unavailable
+  end
+  def photo
+    bytes = FixTicketPhotos.read(find_ticket, params[:photo_id])
+    response.set_header('X-Content-Type-Options', 'nosniff')
+    send_data bytes, type: 'image/jpeg', disposition: 'inline', filename: 'ticket-photo.jpg'
+  rescue ToolPhotoFile::Missing
+    head :not_found
+  rescue ToolPhotoFile::Unavailable
+    head :service_unavailable
   end
   def withdraw
     render_ticket(FixTicketService.withdraw!(id: params[:id], actor: current_member), detail: true)

@@ -46,7 +46,7 @@ Creation validates catalog visibility inside the reporter transaction. Hidden sh
 
 Assignment events use a neutral Member actor and omit assignee-name deltas in history and Slack delivery, including older stored events. New events omit those deltas at write time. Current assignee lists remain visible; no event labels a named assignee as the reporter. Already delivered Slack messages are not rewritten. Ordinary task claim capabilities retain privileged prerequisite exemptions; linked repair bounties always require prerequisites.
 
-Discussion notes require at least two non-whitespace characters and at most 10000 characters. The portal disables confirmation until valid; the shared service enforces the same rule for portal, Slack, and API submissions, including nonblank notes attached to state changes.
+Written discussion notes require at least two non-whitespace characters and a maximum of 10,000 characters. Photo-only follow-ups are allowed. Resolution, reopening and other transitions that require a written explanation still require it.
 
 The portal's Default View uses `mode=all`, combining all tickets the current viewer may read (with the existing nonterminal status filter initially selected). Priority, Created, and Last update table headers toggle server-side sorting, reset the page, and preserve the other filters in the URL.
 
@@ -98,7 +98,29 @@ Reporters cannot claim their own linked repair bounties, including privileged re
 
 Slack filter dialogs retain selected tool and assignee IDs when changing other filters. Shop-linked bounty creation and automatic cancellation refresh the volunteer canvas after commit. Direct cancellation of a claimed or pending linked bounty is blocked under the ticket transaction lock: release the claim or reject pending work first so claim-derived ticket access is removed by the existing cleanup flow.
 
-Configure the optional `SLACK_TICKETS_CHANNEL` only after testing the destination. Full ticket notes are visible to channel participants, including notes on otherwise private tickets. Human thread replies are not imported. Shop/tool announcements are independently opt-in and contain designated summaries only.
+Configure the optional `SLACK_TICKETS_CHANNEL` only after testing the destination. Full ticket notes and shared pictures are visible to channel participants, including people who cannot open a private ticket. Shop/tool announcements are independently opt-in and contain designated summaries only.
+
+### Attachments and repair evidence
+
+Use **Report a problem**, **Add note** or **Change status** in the portal or the corresponding private `/fix` and `/fix-tickets` forms. Attach up to three still JPEG/PNG images per submission, each at most 10 MiB and 25 megapixels. A new ticket still needs a title and description. Attach proof while resolving or use **Add note** afterward without reopening the ticket. A reporter who is also assigned must choose how to respond, even with pictures alone. Use the reporter role to keep an anonymous report anonymous. The bot uses a generic filename and a re-encoded JPEG stripped of metadata. Faces, labels and written content can still identify people.
+
+The portal stages each photo through authenticated `POST /api/fix_tickets/photos` using `uploadId` and raw `imageBase64`. Supply the returned `photoId` values as `photo_ids` with the ticket mutation, plus a stable `submission_key` for retries. The server claims these expiring, member-specific selections once in the ticket transaction. Invalid or reused references reject the submission. Individual processing failures leave the other pictures, valid text and status changes intact. A wholly failed photo-only submission leaves no blank public note. Check the ticket history for processing and failure indicators. Resubmit failed pictures through **Add note**. Linked senders can also receive a private failure notice.
+
+The delivery job creates or repairs the central root before sharing each processed picture as a file reply in that thread. With central publication disabled, the bot stores the photo privately. Ticket readers can enlarge photos in the portal. Slack detail links to the protected ticket. Bot-file deletion or retention leaves an unavailable marker. A transient read error can be retried.
+
+### Direct replies and forwarded messages
+
+A human photo reply to a matched ticket root imports the first three valid photos and one shared plain-text caption from any active, unexpired member linked to Slack. The uploader appears by name only, including when also the reporter. This grants no ticket rights. Use a private form for anonymous contributions. The original post already supplies the thread reply. The bot keeps a separate private copy, so removing the original or its message leaves the imported copy and caption. Plain text, edits to replies and bot posts are ignored.
+
+When **Fix Tickets Channel** and **RM Channel** resolve to distinct channel IDs, an eligible original author can receive a DM for a top-level forward into Fix Tickets. The bot needs one unambiguous Slack message reference and author, even if only a partial preview is available. It ignores the forwarder's commentary. **Review ticket** opens an editable report with available text (up to 3,000 characters), removable photo choices and optional Slack file links. Missing details can be supplied manually. The total is three selected photos including replacements. Other file links keep Slack permissions and start unchecked. Anonymous submitters must acknowledge that these links may reveal the uploader. **Dismiss** or waiting 24 hours closes the invitation. Only an explicit submission creates a ticket.
+
+### Deployment checks
+
+Run `bundle exec rake data:ensure_unique_indexes` on the replica set before enabling uploads. Install Pillow for the existing tool photo processor on both web and job hosts. Deploy Rails before the portal bundle. The portal uses the existing authenticated request wrapper and needs no generated client release. Keep the same application key across workers. Apply [the Slack manifest](../slack-bot-manifest.json), reinstall if scopes change and invite the bot to the selected channels. Check bot file read/write, channel/group history and lookup, DM access, signed events, workspace identity and interactive callbacks. Verify `message.channels`, `message.groups` and `file_deleted` delivery in a test workspace.
+
+Exercise shared and distinct channel IDs, private channels, delayed previews, missing history access, a named reply by an anonymous reporter, a deleted original, a deleted bot copy and a retried delivery. Check that a forward sends only an invitation to its author. Confirm that the bot can read the selected files and post under the correct root. Keep [WikiPages PR #21](https://github.com/ManchesterMakerspace/WikiPages/pull/21) in draft until both applications are deployed and the Slack configuration is verified. Merging the wiki PR publishes the instructions.
+
+### Delivery recovery
 
 Events and recipients are saved in the mutation transaction. Per-ticket delivery jobs preserve revision order; delivery receipts and pre-send intents are persisted without changing ticket timestamps. Uncertain sends reconcile Slack history by stable client message ID before resending. A history permission or network failure keeps the event pending rather than assuming deletion. Invite the bot to destination channels and grant the history scopes in the manifest. Thread reconciliation must be exercised against the workspace token in staging; missing history access must be resolved before enabling publication.
 
@@ -134,7 +156,7 @@ Ticket titles and ad-hoc tool names accept ASCII letters, digits, spaces, and `.
 
 Linked-bounty claims require the prerequisite tool checkouts even for admins, board members, and RMs. Staff assignment edits retain existing manual grants without converting claim-only grants to manual ones; releasing the claim therefore removes only its derived access. Authenticated ticket, outage, bounty-detail, and system-config operations declare the `_member-interface_session` cookie through the OpenAPI `sessionAuth` scheme. The executable system-config contract documents `security.ticket_open_limit` and its admin-only positive-integer update.
 
-The catalog includes a creation-unavailable reason for deep-linked reporting dialogs. Authenticated bounty detail returns viewer-specific claim/completion capabilities and is not cacheable. Central Slack replies include only state, confirmation, assignments, discussion notes, announcement notes, and bounty activity; edits to unrelated ticket fields are not published. Reusable OpenAPI schemas describe ticket pages/details, capabilities/history, catalog data, reveal results, and affected reservations.
+The catalog includes a creation-unavailable reason for deep-linked reporting dialogs. Authenticated bounty detail returns viewer-specific claim/completion capabilities and is not cacheable. Central Slack replies include only state, confirmation, assignments, discussion notes, photo attachments, announcement notes, and bounty activity; edits to unrelated ticket fields are not published. Reusable OpenAPI schemas describe ticket pages/details, capabilities/history, catalog data, reveal results, and affected reservations.
 
 Ticket list reads apply authorization and filters before a page/count `$facet`, then batch-load related records through `FixTicketContext`. This read-only context belongs to one response; write transactions and delivery-time authorization use fresh records. The presenter and policy retain authorization and reporter redaction checks.
 

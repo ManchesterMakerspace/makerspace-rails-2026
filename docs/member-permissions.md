@@ -2,6 +2,21 @@
 
 Admins and board members can view Active Fobs via `GET /api/admin/analytics/active_fobs` and filter `GET /api/members` by `fobExpiresOn=YYYY-MM-DD` or `fobReason` using the reason code from the snapshot. Both filters intersect the normal member scope and return each holder once. When combined, both must match the same fob. Resource Manager directory access alone does not grant either capability. Existing admin update permissions apply to renewal reasons. Only staff with audit access can read Other explanations.
 
+## Repair ticket photos
+
+Reporters, assignees and authorized staff can attach pictures with a note or as
+a standalone follow-up, including after resolution. Existing status permissions
+and required written explanations apply. A dual-role reporter chooses reporter
+or assignee attribution for photos too. Each download requires current ticket
+read access. Public visibility alone does not authorize adding portal notes.
+
+A direct photo reply in the matching Slack thread is a separate contribution
+path for any fully active, unexpired member with a current Slack link. The
+displayed name carries no ticket role. It grants no ticket access, assignment
+or notification entitlement. Invitations from forwards go only to the verified
+eligible original author and respect direct notification suppression.
+See [ticket photos and privacy](fix-tickets.MD#attachments-and-repair-evidence).
+
 ## Member Orientation setting
 
 Only admins can save or clear `member_orientation_url` in Portal Settings → Templates. Rails checks this on the setting update even for board members. The destination is member-visible. This setting grants no access and adds no permission record.

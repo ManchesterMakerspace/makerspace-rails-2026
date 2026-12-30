@@ -12,8 +12,22 @@ class FixTicketDelivery
       "Ticket ##{ticket.id}: #{escape(ticket.title)}\n#{ticket.status.tr('_', ' ')} · #{ticket.confirmation.tr('_', ' ')}\n#{escape(ticket.shop&.name)} #{escape(ticket.tool&.name || ticket.uncatalogued_tool)}\n#{ticket.show_identity ? "Submitter: #{escape(FixTicketPresenter.member_label(ticket.reporter_id, ticket))}\n" : ""}#{url(ticket)}"
     end
     def call(ticket, event)
+      central = SystemConfig.slack_tickets_channel
+      team = ENV['SLACK_TEAM_ID'].presence || Service::SlackConnector.slack_team_id.to_s
+      if event.photos.any?
+        if central.present? && event.central_enabled && event.kind != 'slack_photo'
+          root = root!(ticket, event, Service::SlackConnector.resolved_channel_id(central), team)
+        end
+        FixTicketPhotoTransfer.new(ticket, event).call(channel: root && ticket.slack_ticket_channel_id, thread_ts: root)
+        if event.photo_only? && !event.photo_saved?
+          event.set(completed_at: Time.current, delivery_error: nil)
+          return
+        end
+      end
       text = "Ticket ##{ticket.id}: #{escape(ticket.title)}\n"
-      text += event.kind == 'created' ? 'A report was opened.' : "#{escape(FixTicketPresenter.event_actor(event, ticket))}: #{event.kind}"
+      activity = event.kind == 'slack_photo' ? 'added a photo' : event.kind
+      text += event.kind == 'created' ? 'A report was opened.' : "#{escape(FixTicketPresenter.event_actor(event, ticket))}: #{activity}"
+      text += "\nPhotos attached to ticket." if event.photo_saved? && event.kind != 'slack_photo'
       FixTicketPresenter.event_changes(event).slice(*CENTRAL_FIELDS).each { |key, pair| text += "\n#{escape(key.tr('_', ' '))}: #{escape(Array(pair).last)}" }
       text += "\n#{escape(event.note)}" if event.note.present?
       if event.kind == 'bounty'
@@ -22,15 +36,12 @@ class FixTicketDelivery
         text += "\nA volunteer bounty is available: #{link}"
       end
       text += "\n#{url(ticket)}"
-      if event.unscoped_staff_notification
+      if event.unscoped_staff_notification && event.kind != 'slack_photo'
         channel = Service::SlackConnector.resource_managers_channel
         publish(event, 'unscoped-staff', Service::SlackConnector.resolved_channel_id(channel), text)
       end
-      central = SystemConfig.slack_tickets_channel
-      if central.present? && event.central_enabled && (%w[created assigned note bounty].include?(event.kind) || (event.kind == 'updated' && (event.note.present? || (event.field_changes.keys & (CENTRAL_FIELDS + REFERENCE_FIELDS)).any?)))
-        channel = Service::SlackConnector.resolved_channel_id(central)
-        team = ENV['SLACK_TEAM_ID'].presence || Service::SlackConnector.slack_team_id.to_s
-        root = root!(ticket, event, channel, team)
+      if central.present? && event.central_enabled && !event.photo_only? && (%w[created assigned note bounty].include?(event.kind) || (event.kind == 'updated' && (event.note.present? || (event.field_changes.keys & (CENTRAL_FIELDS + REFERENCE_FIELDS)).any?)))
+        root ||= root!(ticket, event, Service::SlackConnector.resolved_channel_id(central), team)
         central_text = (event.field_changes.keys & REFERENCE_FIELDS).any? ? "#{text}\n#{summary(ticket)}" : text
         publish(event, 'central', ticket.slack_ticket_channel_id, central_text, thread_ts: root, broadcast: event.kind == 'bounty', namespace: team) unless event.kind == 'created'
       end
@@ -73,7 +84,7 @@ class FixTicketDelivery
         end
       end
       key = "root-#{channel}-#{ticket.slack_ticket_ts || 'initial'}"
-      response = post(event, key, channel, summary(ticket))
+      response = post(event, key, channel, "#{summary(ticket)}\nPhotos you reply with here and their captions are copied to the ticket under your name. Deleting the original file or reply leaves the ticket copy intact, subject to Slack retention. For anonymous reports use /fix.")
       # Collection update intentionally does not touch the user-visible updated_at.
       ticket.set(slack_ticket_ts: response.fetch('ts'), slack_ticket_channel_id: response.fetch('channel'), slack_ticket_team_id: team)
       ticket.slack_ticket_ts

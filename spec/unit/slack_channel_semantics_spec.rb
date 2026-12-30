@@ -92,7 +92,8 @@ RSpec.describe 'Slack staff channel semantics' do
       def self.event_changes(_event); {}; end
     end)
     ticket = double(id: 17, title: 'Broken lathe', announce_to_slack: false)
-    event = double(kind: 'note', note: 'Needs review', unscoped_staff_notification: true,
+    event = double(kind: 'note', note: 'Needs review', photos: [], photo_saved?: false, photo_only?: false,
+      unscoped_staff_notification: true,
       central_enabled: false, recipients: [], set: nil)
     allow(SystemConfig).to receive(:slack_tickets_channel).and_return('')
     allow(FixTicketDelivery).to receive(:url).and_return('https://example.test/fix-tickets/17')

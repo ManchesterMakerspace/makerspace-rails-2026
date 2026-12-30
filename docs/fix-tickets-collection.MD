@@ -1,7 +1,7 @@
 # Fix-ticket collections and lifecycle
 
-Verified against the local Rails implementation on 2026-10-05. This describes
-stored MongoDB documents, not the redacted API representation. See also
+This describes the ticket data model, including photo attachments and their
+stored MongoDB documents. The API redacts internal fields. See also
 [repair-ticket operations](fix-tickets.MD), the [collection inventory](mongodb-collections.MD),
 [jobs and services](jobs-tasks-services.MD), and the [API specification](../swagger/v1/swagger.json).
 
@@ -11,6 +11,7 @@ stored MongoDB documents, not the redacted API representation. See also
 | --- | --- | --- |
 | `fix_tickets` | [FixTicket](../app/models/fix_ticket.rb) | Current report, status, assignments, visibility, linked bounty/reward, and Slack delivery-chain state. |
 | `fix_ticket_events` | [FixTicketEvent](../app/models/fix_ticket_event.rb) | Ordered ticket history and transactional Slack notification outbox. Business events are retained; their delivery bookkeeping is mutable. |
+| `fix_ticket_photo_uploads` | [FixTicketPhotoUpload](../app/models/fix_ticket_photo_upload.rb) | Temporary normalized images awaiting a ticket write or Slack delivery. |
 | `fix_ticket_reveals` | [FixTicketReveal](../app/models/fix_ticket_reveal.rb) | Restricted record of each acknowledged admin reporter-identity reveal. |
 
 New ticket `_id` values are positive sequence integers from
@@ -79,7 +80,8 @@ stateDiagram-v2
    assignments. Assignment alone does not change ticket status. The service
    requires new assignees to be fully active and unexpired; it does not reapply
    that requirement to existing assignment permissions on each note/status edit.
-3. **Notes and confirmation.** Notes require at least two non-whitespace
+3. **Notes and confirmation.** A follow-up can consist entirely of photos.
+   Written notes require at least two non-whitespace
    characters and at most 10,000 characters. A reporter who is also an assignee
    must choose `respond_as: reporter` or `assignee`; this is saved as private
    `note_role`. Confirmation is independent of status. Changing to
@@ -155,7 +157,6 @@ server schema or foreign-key constraint.
 | `reporter_id` | ObjectId | Model presence required; service sets current reporter. Read-only in model. Private attribution. |
 | `title` | String | Model presence required; maximum 150 characters; allowed ASCII letters, digits, spaces and `. , _ ( ) / -`. Format checked on creation/change. |
 | `description` | String | Model presence required; maximum 10,000 characters. |
-| `image_url` (proposed) | String; optional, no default | Full image/view URL associated with the initial report, such as a Google Drive file URL. Stores a reference only, not image bytes. Not yet declared or accepted by the current application. |
 | `category` | String; no default | Model inclusion required: `damaged`, `broken`, `missing`, `donation_offer`, `other`. |
 | `submission_key` | String | Model presence required; creation service requires 8–100 word characters or hyphens. Read-only; idempotency scope is reporter plus key. |
 | `status` | String; `open` | Model inclusion required: `open`, `in_progress`, `waiting_for_parts`, `resolved`, `rejected`, `withdrawn`. |
@@ -204,6 +205,7 @@ MongoDB provides the unique `_id` index. Explicit model indexes are:
 | `{ shop_id: 1, tool_id: 1, status: 1 }` | Catalog scope/status lookup. |
 | `{ priority: 1, created_at: 1 }` | Priority/creation ordering. |
 | `{ updated_at: -1 }` | Recent business activity ordering. |
+| `{ slack_ticket_team_id: 1, slack_ticket_channel_id: 1, slack_ticket_ts: 1 }` | Sparse lookup for direct replies. Imports require exactly one matching ticket. |
 
 ## `fix_ticket_events` schema and delivery lifecycle
 
@@ -217,9 +219,11 @@ arrays, booleans, and timestamps fill the other fields. There is no `updated_at`
 | `_id` | ObjectId; generated | Event identity and basis for stable Slack message IDs. |
 | `ticket_id` | `FixTicketId` | Parent integer/legacy ObjectId ticket ID. |
 | `actor_id` | ObjectId | Acting member; private, projected through privacy-aware actor labels. |
-| `kind` | String | Service writes `created`, `updated`, `note`, `assigned`, `bounty`, `reward`; no model enum validation. |
+| `kind` | String | Service writes `created`, `updated`, `note`, `slack_photo`, `assigned`, `bounty`, `reward`; no model enum validation. |
 | `note` | String | Optional validated service note; full discussion text. |
-| `image_url` (proposed) | String; optional, no default | Full image/view URL associated with this individual event or discussion message, such as a Google Drive file URL. Stores a reference only, not image bytes. Not yet declared or accepted by the current application. |
+| `photos` | Array of embedded hashes, default `[]` | Up to three ordered images on a creation, update, note or direct Slack contribution. |
+| `file_links` | Array of embedded hashes, default `[]` | Author-selected Slack file pages with `label` and `url` from a forwarded report. |
+| `submission_digest` | String, optional | Private retry key for a submission or direct Slack message. The reporter transaction serializes the duplicate check. |
 | `note_role` | String | Optional captured author context: `reporter`, `assignee`, or nil for staff/legacy notes. Private. |
 | `field_changes` | Hash; `{}` | Typically field name to `[before, after]`; assignment events omit `assignees` deltas. Presenter additionally redacts legacy deltas/catalog references. |
 | `recipients` | Array; `[]` | Deduplicated member ObjectIds selected at event creation; delivery rechecks current access/suppression. |
@@ -234,7 +238,8 @@ arrays, booleans, and timestamps fill the other fields. There is no `updated_at`
 
 Explicit indexes: unique `{ ticket_id: 1, revision: 1 }` and nonunique
 `{ completed_at: 1, created_at: 1 }`, in addition to unique `_id`. Neither is
-sparse/partial or TTL. The compound uniqueness is not a substitute for required
+sparse/partial or TTL. A separate sparse index on `photos.digest` supports deletion events.
+The compound uniqueness is not a substitute for required
 field validation: direct malformed writes can occupy null-valued unique keys.
 
 [FixTicketDeliveryJob](../app/jobs/fix_ticket_delivery_job.rb) processes incomplete
@@ -261,31 +266,30 @@ and do not duplicate the central destination. Missing optional shop destinations
 are skipped. DMs require an existing member, current ticket access, an unsuppressed
 direct-notification state, and a linked Slack user. Full notes in a configured
 central channel can be seen by its participants regardless of portal access.
-Human Slack replies are not imported. See the operational guide for configuration.
+Direct Slack photo replies are stored as `slack_photo` events with a single caption in `note`. They do not expose a ticket role or add a ticket permission.
 
-### Proposed image URL references
+### Photo storage and delivery
 
-The proposed `image_url` field belongs on both `fix_tickets` and
-`fix_ticket_events` (the existing collection name is singular `ticket`). A ticket
-URL represents the initial report's photo; an event URL represents the photo
-attached to that particular follow-up message. Each field holds one URL, for
-example `https://drive.google.com/file/d/<file-id>/view`. It is optional, so
-reports and discussion messages can continue without a photo. A Drive view URL
-opens a file viewer; it is not necessarily a direct image URL suitable for an
-inline image element.
+The initial report's pictures belong to the `created` event. A photo has an opaque
+UUID `id` and `status` of `pending`, `ready`, `failed` or `unavailable`. Internal
+fields can include a source position, encrypted Slack input ID (`source`), encrypted
+allocated bot file ID (`file`) and SHA-256 deletion lookup key (`digest`). Only the
+opaque ID and status appear in the photo API representation. A lost completion
+response can be checked against the allocated ID without repeating the upload.
+A failed file loses its Slack references. A deleted stored file retains an
+unavailable marker. A deleted original does not affect the independent copy.
 
-This is a documented schema proposal, not implemented behavior. The current
-models do not declare `image_url`, and the service input allowlists and API
-presenters do not support it. No required-field validation, URL validation,
-index, upload handling, or Slack rendering has been implemented for these
-fields. Implementing them requires corresponding model, service, presentation,
-and API contract changes.
+## `fix_ticket_photo_uploads` staging lifecycle
 
-Only the URL would be stored in MongoDB; image content remains in Google Drive
-or another external host. Saving a URL does not grant access to the image.
-Drive sharing must allow the intended viewers, and a member-readable shared
-folder can expose a photo more widely than its private ticket. Keep reporter
-identity out of filenames and URL labels, consistently with ticket privacy.
+The top-level collection uses a deterministic string `_id` for retry safety,
+a random `photo_id`, member ObjectId `actor_id`, normalized BSON binary JPEG
+`bytes`, boolean `claimed` and time `expires_at`. The actor/photo index supports
+one-use claims and delivery. An absolute TTL index on `expires_at` expires
+unclaimed records after one hour. Claiming in the ticket transaction extends
+the deadline to 24 hours. The worker removes staging bytes after processing.
+Portal requests and direct Slack imports use staging. A private Slack form
+instead supplies encrypted source IDs for the worker to process. No image
+bytes are stored on tickets or their events. Legacy records need no backfill.
 
 ## `fix_ticket_reveals` schema and privacy lifecycle
 
@@ -316,23 +320,24 @@ name/ID, or `Former member`/nil if deleted. Responses are `no-store`.
 Ordinary history and API output use the presenter rather than raw documents.
 Reporter attribution is hidden unless creation consent permits it; reveal records
 are deliberately separate from board-readable general audits. Restrict database
-and backup access accordingly. No automatic retention/purge or cascade cleanup
-is declared on these three models, and no ticket delete API is provided.
+and backup access accordingly. Tickets, events and reveals have no automatic
+purge or cascade cleanup. There is no ticket delete API.
 
 ## Deployment and verification references
 
 Index declarations do not install indexes on an existing database. The release
 entry point [data:ensure_unique_indexes](../lib/tasks/unique_indexes.rake) calls
-`create_indexes` for all three models. Run `bundle exec rake data:ensure_unique_indexes`
+`create_indexes` for all four models. Run `bundle exec rake data:ensure_unique_indexes`
 before enabling submissions; `fix_tickets:ensure_indexes` is a compatibility
 alias. Existing duplicates cause unique index creation to fail; resolve them
-without discarding attribution/history. None of these indexes expires records.
+without discarding attribution/history. Only the staging TTL expires records.
 
 Relevant executable coverage includes
 [service lifecycle/transactions](../spec/services/fix_ticket_service_spec.rb),
 [policy](../spec/services/fix_ticket_policy_spec.rb),
 [privacy projections](../spec/services/fix_ticket_presentation_privacy_spec.rb),
 [Slack delivery](../spec/services/fix_ticket_delivery_spec.rb),
+[photo permissions and transfers](../spec/requests/fix_ticket_photos_spec.rb),
 [lease handling](../spec/services/fix_ticket_delivery_lease_spec.rb),
 [assignment expiration](../spec/services/fix_ticket_assignee_expiration_spec.rb),
 [mixed ticket IDs](../spec/models/fix_ticket_id_spec.rb), and

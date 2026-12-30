@@ -3,7 +3,7 @@ class FixTicketPresenter
   # reporter. Use the same neutral representation for every assignment event,
   # including historical events and queued deliveries. Current assignees stay visible.
   def self.event_actor(event, ticket, context: nil)
-    if event.note.present? && event.note_role == 'assignee'
+    if event.kind == 'slack_photo' || ((event.note.present? || event.photos.any?) && event.note_role == 'assignee')
       return context ? context.member_name(event.actor_id) : Member.where(id: event.actor_id).first&.fullname || 'Former member'
     end
     event.kind == 'assigned' ? 'Member' : member_label(event.actor_id, ticket, context: context)
@@ -56,8 +56,12 @@ class FixTicketPresenter
     end
     result[:reporter] = { id: ticket.reporter_id.to_s, name: context.member_name(ticket.reporter_id) } if ticket.show_identity
     if detail
-      result[:events] = context.events.map do |event|
-        { id: event.id.to_s, kind: event.kind, note: event.note, changes: event_changes(event, policy: policy, context: context),
+      result[:events] = context.events.filter_map do |event|
+        next if event.photo_only? && !event.photo_saved? && event.actor_id != member.id
+        note = event.note unless event.kind == 'slack_photo' && !event.photo_saved?
+        { id: event.id.to_s, kind: event.kind, note: note, changes: event_changes(event, policy: policy, context: context),
+          photos: event.photos.map { |p| { id: p['id'], status: p['status'] } },
+          fileLinks: event.file_links.map { |link| { label: link['label'], url: link['url'] } },
           actor: event_actor(event, ticket, context: context), createdAt: event.created_at }
       end
       result[:deliveryFailed] = !!policy.staff? && context.events.any? { |event| !event.delivery_error.nil? }

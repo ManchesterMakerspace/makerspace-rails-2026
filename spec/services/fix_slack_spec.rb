@@ -23,6 +23,96 @@ RSpec.describe FixSlack do
     expect(tool[:element][:type]).to eq('external_select')
     expect(JSON.parse(view[:private_metadata])['submission_key']).to be_present
   end
+
+  describe 'private photo forms' do
+    let(:ticket) { create(:fix_ticket, reporter_id: member.id, assignee_ids: [member.id]) }
+    before do
+      allow(described_class).to receive(:member!).and_return(member)
+      allow(Service::SlackConnector).to receive(:open_modal) { |_, view| @modal = view }
+    end
+
+    def open_form(action)
+      return described_class.new_view(member) if action == 'new'
+      data = { id: ticket.id.to_s, revision: ticket.revision }
+      described_class.interaction('type' => 'block_actions', 'trigger_id' => 'trigger',
+        'actions' => [{ 'action_id' => "fix_#{action}", 'value' => data.to_json }])
+      @modal
+    end
+
+    def submit_form(view, fields, files = [])
+      values = fields.to_h { |key, value| [key, { key => { value: value } }] }
+      values[:photos] = { photos: { type: 'file_input', files: files.map { |id| { id: id, url_private: 'private' } } } }
+      described_class.interaction('type' => 'view_submission', 'view' => {
+        'callback_id' => view[:callback_id], 'private_metadata' => view[:private_metadata],
+        'state' => { 'values' => values.deep_stringify_keys }
+      })
+    end
+
+    it 'offers optional JPEG and PNG uploads on reports, notes and status changes with stable metadata' do
+      %w[new note status].each do |action|
+        view = open_form(action)
+        input = view[:blocks].find { |block| block[:block_id] == 'photos' }
+        expect(input).to include(optional: true)
+        expect(input[:element]).to include(type: 'file_input', filetypes: %w[jpg jpeg png], max_files: 3)
+        expect(JSON.parse(view[:private_metadata])['submission_key']).to be_present
+        expect(view.to_json).to include('people without ticket access')
+      end
+    end
+
+    it 'rejects empty, invalid and over-limit notes' do
+      view = open_form('note')
+      expect(submit_form(view, { note: '' })[:errors]).to have_key('note')
+      expect(submit_form(view, { note: 'x' }, ['F1'])[:errors]).to have_key('note')
+      expect(submit_form(view, { note: 'ok' }, %w[F1 F2 F3 F4])[:errors]).to have_key('photos')
+      expect(FixTicketEvent.count).to eq(0)
+    end
+
+    it 'preserves an anonymous report and queues the three signed file IDs once', requires_transactions: true do
+      view = open_form('new')
+      fields = { title: 'Guard', category: 'broken', description: 'The guard is loose' }
+      2.times do
+        result = submit_form(view, fields, %w[F1 F2 F3])
+        expect(result[:response_action]).to eq('update')
+        expect(result[:view].to_json).to include('3 pending', 'View attachments in the portal')
+        expect(result[:view].to_json).not_to include(member.fullname, 'url_private')
+      end
+      expect(FixTicket.count).to eq(1)
+      expect(FixTicketEvent.count).to eq(1)
+      photos = FixTicketEvent.first.photos
+      ids = photos.map { |photo| FixTicketPhotos.encryptor.decrypt_and_verify(photo['source'], purpose: "input/#{photo['id']}") }
+      expect(ids).to eq(%w[F1 F2 F3])
+    end
+
+    it 'keeps written resolution notes mandatory and supports later photo-only proof in either role', requires_transactions: true do
+      status = open_form('status')
+      fields = { status: 'resolved', note: '', respond_as: 'assignee' }
+      expect(submit_form(status, fields, ['F1'])[:errors]).to have_key('note')
+      fields[:note] = 'Guard reattached'
+      2.times { expect(submit_form(status, fields, ['F1'])[:response_action]).to eq('update') }
+      expect(ticket.reload.status).to eq('resolved')
+      expect(FixTicketEvent.count).to eq(1)
+      expect(FixTicketEvent.first.note).to eq(fields[:note])
+      expect(FixTicketEvent.first.photos.size).to eq(1)
+      note = open_form('note')
+      expect(submit_form(note, { note: nil, respond_as: nil }, ['F2'])[:errors]).to have_key('respond_as')
+      2.times { expect(submit_form(note, { note: nil, respond_as: 'reporter' }, ['F2'])[:response_action]).to eq('update') }
+      expect(ticket.reload.status).to eq('resolved')
+      expect(FixTicketEvent.count).to eq(2)
+      proof = FixTicketEvent.where(kind: 'note').first
+      expect(proof.note).to be_nil
+      expect(proof.note_role).to eq('reporter')
+      expect(proof.photos.size).to eq(1)
+    end
+
+    it 'uses the direct contributor name and caption without displaying raw file references or reporter status' do
+      ticket.set(assignee_ids: [])
+      FixTicketEvent.create!(ticket_id: ticket.id, actor_id: member.id, kind: 'slack_photo',
+        note: 'Fitted and tested', photos: [{ 'status' => 'ready', 'id' => 'private-id' }], revision: 1)
+      blocks = described_class.detail(member, ticket.id)[:blocks].to_json
+      expect(blocks).to include("#{member.fullname} added a photo", 'Fitted and tested', '1 ready')
+      expect(blocks).not_to include('Reporter', 'Submitter', 'private-id')
+    end
+  end
   it 'prepopulates the shop dropdown with every non-hidden shop in name order' do
     woodworking = create(:shop, name: 'Woodworking', disabled: false)
     electronics = create(:shop, name: 'Electronics', disabled: nil)

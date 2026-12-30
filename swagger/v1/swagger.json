@@ -3617,9 +3617,25 @@
           }
         }
       },
+      "FixTicketPhotoIds": {
+        "type": "array",
+        "maxItems": 3,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "One-use staged selections belonging to this member. Upload each through POST /fix_tickets/photos."
+      },
       "FixTicketUpdate": {
         "type": "object",
         "properties": {
+          "photo_ids": {
+            "$ref": "#/components/schemas/FixTicketPhotoIds"
+          },
+          "submission_key": {
+            "type": "string"
+          },
           "respond_as": {
             "type": "string",
             "enum": [
@@ -3765,7 +3781,7 @@
               },
               "private_metadata": {
                 "type": "string",
-                "description": "JSON-encoded ticket ID, revision, query or submission key."
+                "description": "JSON-encoded ticket ID, revision, query, submission key or signed invitation token."
               },
               "state": {
                 "type": "object",
@@ -3774,7 +3790,7 @@
                     "type": "object",
                     "additionalProperties": {
                       "type": "object",
-                      "description": "Block IDs map to action IDs and value, selected_option or selected_options."
+                      "description": "Block IDs map to action IDs and value, selected_option, selected_options or files."
                     }
                   }
                 }
@@ -4927,6 +4943,50 @@
             "type": "string",
             "nullable": true
           },
+          "photos": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "ready",
+                    "failed",
+                    "unavailable"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "status"
+              ]
+            }
+          },
+          "fileLinks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "required": [
+                "label",
+                "url"
+              ]
+            }
+          },
           "changes": {
             "type": "object",
             "additionalProperties": {
@@ -4945,6 +5005,8 @@
           "kind",
           "actor",
           "note",
+          "photos",
+          "fileLinks",
           "changes",
           "createdAt"
         ]
@@ -13061,6 +13123,130 @@
         }
       }
     },
+    "/fix_tickets/photos": {
+      "post": {
+        "summary": "Stage a photo for a report, note or status change",
+        "tags": [
+          "Fix tickets"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Selection available to its owner for one hour",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "photoId"
+                  ],
+                  "properties": {
+                    "photoId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "403": {
+            "description": "Requires current membership or note access to an existing ticket"
+          },
+          "422": {
+            "description": "Invalid image or upload ID"
+          },
+          "503": {
+            "description": "Photo processing unavailable"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "imageBase64",
+                  "uploadId"
+                ],
+                "properties": {
+                  "imageBase64": {
+                    "type": "string",
+                    "format": "byte",
+                    "description": "Still JPEG or PNG, 10 MiB and 25 megapixels maximum"
+                  },
+                  "uploadId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/fix_tickets/{id}/photos/{photo_id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "photo_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "summary": "View a ticket photo with current ticket read permission",
+        "tags": [
+          "Fix tickets"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private JPEG",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "404": {
+            "description": "Unavailable photo or ticket outside viewer scope"
+          },
+          "503": {
+            "description": "Slack unavailable"
+          }
+        }
+      }
+    },
     "/fix_tickets": {
       "get": {
         "summary": "List authorized repair tickets",
@@ -13311,6 +13497,9 @@
                   "submission_key": {
                     "type": "string"
                   },
+                  "photo_ids": {
+                    "$ref": "#/components/schemas/FixTicketPhotoIds"
+                  },
                   "shop_id": {
                     "type": "string",
                     "nullable": true
@@ -13540,10 +13729,34 @@
                     "maxLength": 10000,
                     "pattern": "\\S[\\s\\S]*\\S",
                     "description": "Requires at least two non-whitespace characters."
+                  },
+                  "photo_ids": {
+                    "$ref": "#/components/schemas/FixTicketPhotoIds"
+                  },
+                  "submission_key": {
+                    "type": "string"
                   }
                 },
-                "required": [
-                  "note"
+                "anyOf": [
+                  {
+                    "required": [
+                      "note"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "photo_ids"
+                    ],
+                    "properties": {
+                      "photo_ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
                 ]
               }
             }
@@ -13590,8 +13803,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {},
-                "required": []
+                "properties": {}
               }
             }
           }
@@ -13647,8 +13859,7 @@
                   "unassign_self": {
                     "type": "boolean"
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -13737,8 +13948,7 @@
                     },
                     "description": "Non-hidden tools in the ticket shop. Affected tools are independent of prerequisites."
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -13802,8 +14012,7 @@
                       "reject"
                     ]
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -13863,8 +14072,7 @@
                   "acknowledged": {
                     "type": "boolean"
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -13914,8 +14122,7 @@
                   "out_of_service": {
                     "type": "boolean"
                   }
-                },
-                "required": []
+                }
               }
             }
           }
@@ -13961,8 +14168,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {},
-                "required": []
+                "properties": {}
               }
             }
           }
@@ -14141,7 +14347,7 @@
             "url": "/"
           }
         ],
-        "description": "Handles /fix and /fix-tickets. new opens a prepopulated Shop dropdown containing all non-hidden shops in name order, preceded by No Shop Selected. A matching non-hidden channel shop is selected by default; otherwise No Shop Selected is selected. Other lists default to the matching shop channel filter. show returns an ephemeral, paginated list of all authorized open tickets (including public and approver scope), prefixed Tickets in SHOP NAME: in a shop channel. Ticket numbers accept an optional # prefix. Modal input blocks include persistent labels and hints.",
+        "description": "Handles /fix and /fix-tickets. new opens a prepopulated Shop dropdown containing all non-hidden shops in name order, preceded by No Shop Selected. A matching non-hidden channel shop is selected by default; otherwise No Shop Selected is selected. Other lists default to the matching shop channel filter. show returns an ephemeral, paginated list of all authorized open tickets (including public and approver scope), prefixed Tickets in SHOP NAME: in a shop channel. Ticket numbers accept an optional # prefix. Modal input blocks include persistent labels and hints. Reports, notes and status changes accept up to three JPEG or PNG photos. A follow-up can contain only photos. Resolving requires a written note.",
         "tags": [
           "Slack"
         ],
@@ -19663,6 +19869,171 @@
         }
       }
     },
+    "/slack/events": {
+      "post": {
+        "summary": "Verify Slack Events API deliveries and route supported events",
+        "servers": [
+          {
+            "url": "/"
+          }
+        ],
+        "tags": [
+          "Slack"
+        ],
+        "operationId": "slackEvents",
+        "security": [],
+        "description": "Requires a valid Slack v0 signature over the raw body and a timestamp within five minutes. Deduplicates supported event callbacks by event_id. Handles team_join, user_change and file_deleted synchronously. For the configured workspace, queues potential human ticket photo replies and top-level Slack message shares, including delayed message_changed previews. The job checks the configured channel and imports only eligible direct photo replies. Verified original authors may receive a private invitation when the resolved RM and Fix Tickets channels differ. A forward alone never creates a ticket. Bot and unsupported events are ignored.",
+        "parameters": [
+          {
+            "name": "X-Slack-Request-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Slack-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Empty acknowledgment, or JSON containing the challenge for URL verification"
+          },
+          "400": {
+            "description": "Invalid JSON or missing event ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Invalid signature, missing signing secret or stale timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Delivery already in progress or enqueue refused, retry later"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "example": "event_callback"
+                  },
+                  "challenge": {
+                    "type": "string",
+                    "description": "For url_verification."
+                  },
+                  "team_id": {
+                    "type": "string",
+                    "description": "Required to process ticket events."
+                  },
+                  "event_id": {
+                    "type": "string",
+                    "description": "Required for supported event callbacks."
+                  },
+                  "event": {
+                    "type": "object",
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "subtype": {
+                        "type": "string"
+                      },
+                      "channel": {
+                        "type": "string"
+                      },
+                      "ts": {
+                        "type": "string"
+                      },
+                      "thread_ts": {
+                        "type": "string"
+                      },
+                      "user": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "file_id": {
+                        "type": "string"
+                      },
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "object"
+                        }
+                      },
+                      "attachments": {
+                        "type": "array",
+                        "items": {
+                          "type": "object"
+                        },
+                        "description": "Slack-generated message share or unfurl metadata."
+                      },
+                      "message": {
+                        "type": "object",
+                        "description": "Nested message for delayed previews."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/slack/interactions": {
       "post": {
         "summary": "Handles signed Slack modal and reservation announcement interactions",
@@ -19705,8 +20076,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/FixSlackInteractionResponse",
                   "type": "object",
-                  "description": "Empty acknowledgement, modal clear action, field validation errors, or a modal update containing a checkout/reservation view or explanatory alert",
+                  "description": "Empty acknowledgement, suggestions, modal clear action, field validation errors, or a modal update containing a Fix, checkout or reservation view or explanatory alert",
                   "properties": {
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
                     "response_action": {
                       "type": "string",
                       "enum": [
@@ -19738,7 +20115,10 @@
                             "checkout_request_submit",
                             "reservation_submit",
                             "volunteer_claim_decision",
-                            "volunteer_review_result"
+                            "volunteer_review_result",
+                            "fix_list",
+                            "fix_detail",
+                            "fix_error"
                           ]
                         },
                         "private_metadata": {
@@ -19838,8 +20218,8 @@
                 "properties": {
                   "payload": {
                     "type": "string",
-                    "pattern": "\"type\"\\s*:\\s*\"(view_submission|block_actions|view_closed)\"",
-                    "description": "JSON-encoded Slack interaction. Reservation views accept view_submission, view_closed, and block_actions; checkout_modal accepts block_actions and view_submission. Message block_actions with action_id reservation_open and value shop ID open the reservation modal for the clicking linked active member, including from tool-users channels. The server acknowledges with {}, opens errors privately, and omits the announcement response_url so submission outcomes use DM fallback. Block actions include actions and current view state. Checkout field errors use checkout_note. Echo the opaque private_metadata unchanged; do not construct it from this example. Submissions supply view.state.values.checkout_note.checkout_note.value (optional string, maximum 128 characters). Menu values are active, request_tools, volunteer and requests; checkout_request_select uses a persisted request ID for checkout requests or volunteer:<request_id> for volunteer rows; other selectors use persisted record IDs.",
+                    "pattern": "\"type\"\\s*:\\s*\"(view_submission|block_actions|block_suggestion|view_closed)\"",
+                    "description": "JSON-encoded Slack interaction. Fix callbacks require the configured workspace, linked user and current permissions. fix_new, fix_forward, fix_note and fix_status accept up to three JPEG or PNG uploads in view.state.values.photos.photos.files as Slack file objects with id. Add note allows photos alone. Written descriptions and resolution notes remain required. fix_review_draft and fix_dismiss_draft use a signed author-bound token valid for 24 hours. fix_forward requires the same token in private_metadata. original_photos and file_links use selected_options from the invitation. Original and new photos count together. Anonymous reports with file links must select acknowledged in link_privacy. Fix block_suggestion requests return filtered options. Reservation views accept view_submission, view_closed, and block_actions; checkout_modal accepts block_actions and view_submission. Message block_actions with action_id reservation_open and value shop ID open the reservation modal for the clicking linked active member, including from tool-users channels. The server acknowledges with {}, opens errors privately, and omits the announcement response_url so submission outcomes use DM fallback. Block actions include actions and current view state. Checkout field errors use checkout_note. Echo the opaque private_metadata unchanged; do not construct it from this example. Submissions supply view.state.values.checkout_note.checkout_note.value (optional string, maximum 128 characters). Menu values are active, request_tools, volunteer and requests; checkout_request_select uses a persisted request ID for checkout requests or volunteer:<request_id> for volunteer rows; other selectors use persisted record IDs.",
                     "example": "{\"type\":\"block_actions\",\"user\":{\"id\":\"U12345678\"},\"actions\":[{\"block_id\":\"checkout_menu\",\"action_id\":\"checkout_menu_select\",\"selected_option\":{\"text\":{\"type\":\"plain_text\",\"text\":\"View my checkouts\"},\"value\":\"active\"}}],\"view\":{\"id\":\"V12345678\",\"hash\":\"view-hash\",\"callback_id\":\"checkout_modal\",\"private_metadata\":\"\\u003copaque signed metadata returned by views.open\\u003e\",\"state\":{\"values\":{}}}}"
                   }
                 },

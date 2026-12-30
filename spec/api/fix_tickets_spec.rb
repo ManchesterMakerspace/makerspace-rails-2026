@@ -4,6 +4,61 @@ RSpec.describe 'Fix tickets', type: :request do
   let(:member) { create(:member, :current) }
   let(:id) { create(:fix_ticket, reporter_id: member.id).id.to_s }
   include_context 'authenticated ticket request'
+  let(:staged_photo) { FixTicketPhotoUpload.store!(member, SecureRandom.uuid, 'jpeg'.b) }
+
+  path '/fix_tickets/photos' do
+    post 'Stage a photo for a report, note or status change' do
+      tags 'Fix tickets'
+      security [sessionAuth: []]
+      consumes 'application/json'
+      produces 'application/json'
+      parameter name: :image, in: :body, schema: { type: :object, required: %w[imageBase64 uploadId],
+        properties: { imageBase64: { type: :string, format: :byte, description: 'Still JPEG or PNG, 10 MiB and 25 megapixels maximum' },
+          uploadId: { type: :string, format: :uuid } } }
+      let(:image) { { imageBase64: 'aW1hZ2U=', uploadId: SecureRandom.uuid } }
+      before { allow(ToolPhotoFile).to receive(:normalize).and_return('jpeg'.b) }
+      response '201', 'Selection available to its owner for one hour' do
+        schema type: :object, required: %w[photoId], properties: { photoId: { type: :string, format: :uuid } }
+        run_test!
+      end
+      response('401', 'Session required') { before { sign_out member }; run_test! }
+      response '403', 'Requires current membership or note access to an existing ticket' do
+        before { member.set(expirationTime: 1.day.ago.to_i * 1000) }
+        run_test!
+      end
+      response('422', 'Invalid image or upload ID') { let(:image) { {} }; run_test! }
+      response '503', 'Photo processing unavailable' do
+        before { allow(ToolPhotoFile).to receive(:normalize).and_raise(ToolPhotoFile::Unavailable) }
+        run_test!
+      end
+    end
+  end
+
+  path '/fix_tickets/{id}/photos/{photo_id}' do
+    parameter name: :id, in: :path, type: :string
+    parameter name: :photo_id, in: :path, type: :string
+    get 'View a ticket photo with current ticket read permission' do
+      tags 'Fix tickets'
+      security [sessionAuth: []]
+      produces 'image/jpeg'
+      let(:photo_id) { SecureRandom.uuid }
+      before do
+        file = FixTicketPhotos.encryptor.encrypt_and_sign('FABC', purpose: "#{id}/#{photo_id}")
+        FixTicketEvent.create!(ticket_id: id, kind: 'created', photos: [{ 'id' => photo_id, 'file' => file, 'status' => 'ready' }])
+        allow(ToolPhotoFile).to receive(:download).and_return('jpeg')
+      end
+      response '200', 'Private JPEG' do
+        metadata[:response][:content] = { 'image/jpeg' => { schema: { type: :string, format: :binary } } }
+        run_test! { |response| expect(response.headers['Cache-Control']).to include('no-store') }
+      end
+      response('401', 'Session required') { before { sign_out member }; run_test! }
+      response('404', 'Unavailable photo or ticket outside viewer scope') { before { sign_in create(:member, :current) }; run_test! }
+      response '503', 'Slack unavailable' do
+        before { allow(ToolPhotoFile).to receive(:download).and_raise(ToolPhotoFile::Unavailable) }
+        run_test!
+      end
+    end
+  end
   path '/fix_tickets' do
     get 'List authorized repair tickets' do
       tags 'Fix tickets'
@@ -32,11 +87,16 @@ RSpec.describe 'Fix tickets', type: :request do
         type: :object, required: %w[title description category submission_key], additionalProperties: false,
         properties: { title: { type: :string, maxLength: 150, pattern: FixTicket::SAFE_NAME_PATTERN }, description: { type: :string, maxLength: 10000 },
           category: { type: :string, enum: FixTicket::CATEGORIES }, submission_key: { type: :string },
+          photo_ids: { '$ref' => '#/components/schemas/FixTicketPhotoIds' },
           shop_id: { type: :string, nullable: true }, tool_id: { type: :string, nullable: true }, uncatalogued_tool: { type: :string, pattern: "(?:#{FixTicket::SAFE_NAME_PATTERN})|^$" },
           priority: { type: :integer, minimum: 1, maximum: 10, nullable: true }, show_identity: { type: :boolean, description: 'Show submitter identity. Defaults to true for donation_offer and false otherwise; fixed at creation.' }, i_broke_it: { type: :boolean }, i_can_fix_it: { type: :boolean }, public_read_only: { type: :boolean } }
       }
       let(:submission) { { title: 'Drill', description: 'Failed switch', category: 'broken', submission_key: SecureRandom.uuid } }
-      response('200', 'Created, or previously accepted idempotent submission') { schema '$ref' => '#/components/schemas/FixTicketDetail'; run_test!(requires_transactions: true) }
+      response '200', 'Created, or previously accepted idempotent submission' do
+        schema '$ref' => '#/components/schemas/FixTicketDetail'
+        let(:submission) { super().merge(photo_ids: [staged_photo]) }
+        run_test!(requires_transactions: true)
+      end
       response '401', 'A signed-in member session is required' do
         schema '$ref' => '#/components/schemas/FixError'
         before { sign_out member }
@@ -129,7 +189,7 @@ RSpec.describe 'Fix tickets', type: :request do
       consumes 'application/json'
       produces 'application/json'
       parameter name: :update, in: :body, schema: { '$ref' => '#/components/schemas/FixTicketUpdate' }
-      let(:update) { { note: 'Additional details' } }
+      let(:update) { { note: 'Additional details', photo_ids: [staged_photo], submission_key: SecureRandom.uuid } }
       response('200', 'Updated; operation-specific staff/assignee/reporter authorization applies') { schema '$ref' => '#/components/schemas/FixTicketDetail'; run_test!(requires_transactions: true) }
       response('503', 'MongoDB topology does not support atomic ticket writes') { schema '$ref' => '#/components/schemas/FixError' }
     end
@@ -149,7 +209,12 @@ RSpec.describe 'Fix tickets', type: :request do
         tags 'Fix tickets'
         security [sessionAuth: []]
         consumes 'application/json'
-        parameter name: :body, in: :body, schema: { type: :object, properties: properties, required: action == :notes ? ['note'] : [] }
+        input = { type: :object, properties: properties }
+        if action == :notes
+          input[:properties] = properties.merge(photo_ids: { '$ref' => '#/components/schemas/FixTicketPhotoIds' }, submission_key: { type: :string })
+          input[:anyOf] = [{ required: ['note'] }, { required: ['photo_ids'], properties: { photo_ids: { type: :array, minItems: 1, items: { type: :string } } } }]
+        end
+        parameter name: :body, in: :body, schema: input
         produces 'application/json'
         response '200', 'Action accepted; authorization and lifecycle validated server-side' do
           schema '$ref' => "#/components/schemas/#{ { reveal: 'FixReporterReveal', outage: 'FixOutageResult', retry_delivery: 'FixDeliveryQueued' }.fetch(action, 'FixTicketDetail') }"
@@ -171,7 +236,7 @@ RSpec.describe 'Fix tickets', type: :request do
           end
           let(:body) do
             case action
-            when :notes then { note: 'Further details' }
+            when :notes then { photo_ids: [staged_photo], submission_key: SecureRandom.uuid }
             when :assignments then { member_ids: [member.id.to_s] }
             when :bounty then { title: 'Repair drill', description: 'Replace switch', credit_value: 1, affected_tool_ids: [tool.id.to_s] }
             when :reward then { decision: 'reject' }
@@ -364,7 +429,7 @@ RSpec.describe 'Fix tickets', type: :request do
   end
   path '/slack/commands/fix' do
     post 'Open Fix tickets; Slack signature, workspace and linked member required', operation: { servers: [{ url: '/' }] } do
-      description 'Handles /fix and /fix-tickets. new opens a prepopulated Shop dropdown containing all non-hidden shops in name order, preceded by No Shop Selected. A matching non-hidden channel shop is selected by default; otherwise No Shop Selected is selected. Other lists default to the matching shop channel filter. show returns an ephemeral, paginated list of all authorized open tickets (including public and approver scope), prefixed Tickets in SHOP NAME: in a shop channel. Ticket numbers accept an optional # prefix. Modal input blocks include persistent labels and hints.'
+      description 'Handles /fix and /fix-tickets. new opens a prepopulated Shop dropdown containing all non-hidden shops in name order, preceded by No Shop Selected. A matching non-hidden channel shop is selected by default; otherwise No Shop Selected is selected. Other lists default to the matching shop channel filter. show returns an ephemeral, paginated list of all authorized open tickets (including public and approver scope), prefixed Tickets in SHOP NAME: in a shop channel. Ticket numbers accept an optional # prefix. Modal input blocks include persistent labels and hints. Reports, notes and status changes accept up to three JPEG or PNG photos. A follow-up can contain only photos. Resolving requires a written note.'
       tags 'Slack'
       consumes 'application/x-www-form-urlencoded'
       produces 'application/json'
