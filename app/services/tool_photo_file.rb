@@ -1,7 +1,7 @@
 require 'open3'
 require 'net/http'
 
-# Only the portal bot's own, private uploads are used as gallery images.
+# Galleries use private uploads. Ticket photos can also be shared in a thread.
 class ToolPhotoFile
   class Missing < StandardError; end
   class Unavailable < StandardError; end
@@ -25,13 +25,25 @@ class ToolPhotoFile
     raise Unavailable
   end
 
-  def self.client
-    raise Unavailable if ENV['SLACK_BOT_TOKEN'].blank?
-    Slack::Web::Client.new(token: ENV.fetch('SLACK_BOT_TOKEN'), timeout: 8, open_timeout: 3)
+  # Expose the allocated ID before the SDK completes (and potentially shares)
+  # an upload. A timeout after completion can then be checked without reposting.
+  class UploadClient < Slack::Web::Client
+    attr_accessor :on_allocate
+
+    def files_getUploadURLExternal(options = {})
+      super.tap { |response| on_allocate.call(response[:file_id]) }
+    end
   end
 
-  def self.upload(bytes)
-    result = client.files_upload_v2(filename: 'tool.jpg', content: bytes)
+  def self.client(klass = Slack::Web::Client)
+    raise Unavailable if ENV['SLACK_BOT_TOKEN'].blank?
+    klass.new(token: ENV.fetch('SLACK_BOT_TOKEN'), timeout: 8, open_timeout: 3)
+  end
+
+  def self.upload(bytes, filename: 'tool.jpg', **destination, &on_allocate)
+    uploader = on_allocate ? client(UploadClient) : client
+    uploader.on_allocate = on_allocate if on_allocate
+    result = uploader.files_upload_v2(filename: filename, content: bytes, **destination)
     id = result['files']&.first&.fetch('id', nil)
     raise Unavailable unless result['ok'] && id.present?
     id
@@ -54,6 +66,21 @@ class ToolPhotoFile
 
   def self.download(id)
     file = verify(id)
+    data = download_bytes(file, ['image/jpeg'])
+    raise Unavailable unless data.start_with?("\xFF\xD8".b) && data.end_with?("\xFF\xD9".b)
+    data
+  end
+
+  def self.import(id, author)
+    file = verify(id)
+    unless author.present? && file['user'] == author && !file['is_external'] &&
+        file['size'].to_i.between?(1, MAX_BYTES) && %w[image/jpeg image/png].include?(file['mimetype'])
+      raise Invalid
+    end
+    normalize(Base64.strict_encode64(download_bytes(file, [file['mimetype']])))
+  end
+
+  def self.download_bytes(file, types)
     url = URI(file['url_private_download'].to_s)
     raise Unavailable unless url.is_a?(URI::HTTPS) && url.host == 'files.slack.com' && url.port == 443 && !url.userinfo
 
@@ -63,10 +90,9 @@ class ToolPhotoFile
         raise Unavailable if data.bytesize + chunk.bytesize > MAX_BYTES
         data << chunk
       end.tap do |response|
-        raise Unavailable unless response.is_a?(Net::HTTPSuccess) && response.content_type == 'image/jpeg'
+        raise Unavailable unless response.is_a?(Net::HTTPSuccess) && types.include?(response.content_type)
       end
     end
-    raise Unavailable unless data.start_with?("\xFF\xD8".b) && data.end_with?("\xFF\xD9".b)
     data
   rescue Missing
     raise
@@ -74,4 +100,5 @@ class ToolPhotoFile
     Rails.logger.warn("[ToolPhoto] download failed: #{e.class}")
     raise Unavailable, 'Slack download failed', cause: nil
   end
+  private_class_method :download_bytes
 end

@@ -1906,6 +1906,36 @@ is introduced; these receipts remain internal task/event data.
 
 `FixTicketDeliveryRecoveryJob` runs every ten minutes in config/schedule.rb; it re-enqueues tickets with undelivered events, including events whose original queue enqueue failed. External schedulers may run `bundle exec rake fix_tickets:recover_deliveries` every ten minutes instead. `data:ensure_unique_indexes` creates repair ticket, event, and reveal indexes alongside the core indexes during deployment. `fix_tickets:ensure_indexes` remains a compatibility alias for that task. FixTicketService owns transactional mutations/outbox creation; FixTicketPolicy owns scopes/capabilities; FixTicketDelivery owns notification content and routing.
 
+The signed `POST /slack/events` controller queues `FixSlackMessageJob` on
+`slack` for workspace message candidates. The job suppresses argument logging,
+checks channel IDs and retries errors up to four attempts with polynomial backoff.
+There is no schedule or manual run. `FixSlackDraft` retrieves an exact Slack
+message or uses its verified partial preview. Only top-level forwards into a
+different channel from RM can prompt the original eligible author in production
+message mode. A per-original encrypted Redis record and signed author-bound
+buttons expire after 24 hours. Repeated shares, dismissals and uncertain DM
+results retain the reservation. Review and submission recheck identity and
+eligibility. `FixSlack` handles photo inputs and consent for named file links.
+
+`FixTicketPhotos` validates selected files, imports human photo replies with
+one caption, checks deletion digests and sends private failure notices.
+`FixTicketPhotoUpload` stages normalized JPEGs with expiry and one-use
+transactional claims. The deployment index task also creates the staging
+indexes and the event deletion lookup. `ToolPhotoFile` shares the existing
+Pillow processor and bot storage with ticket photos. It checks Slack input
+ownership, MIME type and size before processing. A signed `file_deleted`
+event or confirmed missing bot file marks affected ticket photos unavailable.
+
+`FixTicketPhotoTransfer` runs under the existing ticket delivery lease.
+It records an encrypted Slack allocation before sending bytes, shares files in
+the central thread or stores them privately and updates each photo separately.
+Direct replies are already shared, so their independent copies stay private.
+An uncertain completion triggers a file lookup with a thread check for shared
+uploads. Temporary lookup failures can retry within the event's first ten
+minutes without reposting. Failed photos release their staging data and leave
+successful files and written updates intact. A linked sender can receive a
+private resubmission notice. Follow [the rollout checks](fix-tickets.MD#deployment-checks).
+
 `FixSlack` builds the private `/fix new` and `/fix-tickets new` report modals at
 request time. Their Shop dropdown embeds all non-hidden shops in alphabetical
 order, with **No Shop Selected** first. A matching non-hidden channel shop is

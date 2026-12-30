@@ -5,6 +5,7 @@ describe "Slack interactions API", type: :request do
     post "Handles signed Slack modal and reservation announcement interactions",
       operation: { servers: [{ url: "/", description: "Application root" }] } do
       tags "SlackInteractions"
+      security []
       operationId "slackInteractions"
       description "The volunteer_review_open message button opens an authorized claim review. volunteer_claim_decision submissions use signed private_metadata and require a reason for release or rejection. Callbacks: checkout_modal accepts block_actions and view_submission; checkout_request_submit accepts legacy submissions; reservation_submit also accepts view_closed. Reservation block actions reservation_scope_changed, reservation_tools_changed, date, start_time and duration refresh the modal; tool choices, prerequisite warnings and duration options require checkouts valid through the computed reservation end. Checkout navigation calls views.update with the incoming view hash. Successful checkout submissions persist under the member/tool lock and enqueue request/cancellation announcements or approval invitations, DMs, success announcements and audit logging; request submissions also DM the linked requestor with the tool annotation or shop fallback; these Slack side effects, including volunteer-review and decision DMs, run in CheckoutNotificationJob outside the acknowledgement path. Submissions also enqueue replacement-first ephemeral outcome delivery and return response_action clear, even if enqueueing fails. The outcome job falls back to the submitting Slack user DM on replacement failure. Rejected submissions return response_action update with an explanatory modal, or errors keyed by input block ID. Checkout private_metadata is a signed, expiring contract containing member_id, optional shop_id, response_url, slack_user_id, step and optional record_id. Every transition reloads and authorizes these IDs. Display text is never an identifier. Checkout action IDs: checkout_menu_select, checkout_shop_select, checkout_tool_select, checkout_request_select, checkout_checkout_select, checkout_edit_note, checkout_cancel_request, checkout_approve_request, checkout_decline_request, checkout_approve_volunteer, checkout_decline_volunteer, checkout_back. Note input block/action ID: checkout_note. Declining a request requires a reason (at most 255 characters) in the required input with block/action ID checkout_reason; a missing or overlong reason returns errors keyed by checkout_reason, and a successful decline DMs the requester."
       consumes "application/x-www-form-urlencoded"
@@ -18,8 +19,12 @@ describe "Slack interactions API", type: :request do
         properties: {
           payload: {
             type: :string,
-            pattern: '"type"\s*:\s*"(view_submission|block_actions|view_closed)"',
-            description: "JSON-encoded Slack interaction. Reservation views accept view_submission, " \
+            pattern: '"type"\s*:\s*"(view_submission|block_actions|block_suggestion|view_closed)"',
+            description: "JSON-encoded Slack interaction. Fix callbacks require the configured workspace, linked user and current permissions. " \
+              "fix_new, fix_forward, fix_note and fix_status accept up to three JPEG or PNG uploads in view.state.values.photos.photos.files as Slack file objects with id. " \
+              "Add note allows photos alone. Written descriptions and resolution notes remain required. fix_review_draft and fix_dismiss_draft use a signed author-bound token valid for 24 hours. " \
+              "fix_forward requires the same token in private_metadata. original_photos and file_links use selected_options from the invitation. Original and new photos count together. " \
+              "Anonymous reports with file links must select acknowledged in link_privacy. Fix block_suggestion requests return filtered options. Reservation views accept view_submission, " \
               "view_closed, and block_actions; checkout_modal accepts block_actions and view_submission. Message block_actions with action_id reservation_open and value shop ID open the reservation modal for the clicking linked active member, including from tool-users channels. The server acknowledges with {}, opens errors privately, and omits the announcement response_url so submission outcomes use DM fallback. Block actions include actions and current view state. Checkout field errors use checkout_note. Echo the opaque private_metadata unchanged; do not construct it from this example. Submissions supply view.state.values.checkout_note.checkout_note.value (optional string, maximum 128 characters). Menu values are active, request_tools, volunteer and requests; checkout_request_select uses a persisted request ID for checkout requests or volunteer:<request_id> for volunteer rows; other selectors use persisted record IDs.",
             example: {
               type: "block_actions",
@@ -65,13 +70,14 @@ describe "Slack interactions API", type: :request do
         end
 
         schema type: :object,
-          description: "Empty acknowledgement, modal clear action, field validation errors, or a modal update containing a checkout/reservation view or explanatory alert",
+          description: "Empty acknowledgement, suggestions, modal clear action, field validation errors, or a modal update containing a Fix, checkout or reservation view or explanatory alert",
           properties: {
+            options: { type: :array, items: { type: :object } },
             response_action: { type: :string, enum: %w[clear update errors] },
             errors: { type: :object, additionalProperties: { type: :string }, description: "Input block ID to validation message, including checkout_note" },
             view: { type: :object, properties: {
               type: { type: :string, enum: ["modal"] },
-              callback_id: { type: :string, enum: %w[checkout_modal checkout_request_submit reservation_submit volunteer_claim_decision volunteer_review_result] },
+              callback_id: { type: :string, enum: %w[checkout_modal checkout_request_submit reservation_submit volunteer_claim_decision volunteer_review_result fix_list fix_detail fix_error] },
               private_metadata: { type: :string },
               blocks: { type: :array, items: { type: :object } }
             }, required: %w[type callback_id blocks] }

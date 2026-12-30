@@ -12,7 +12,13 @@ class Slack::EventsController < ApplicationController
     return head :ok unless payload['type'] == 'event_callback'
 
     event = payload['event'] || {}
-    return head :ok unless %w[team_join user_change file_deleted].include?(event['type'])
+    return head :ok unless %w[team_join user_change file_deleted message].include?(event['type'])
+
+    team = payload['team_id']
+    if event['type'] == 'message'
+      message = FixSlackMessageJob.candidate(team, event)
+      return head :ok unless message
+    end
 
     event_id = payload['event_id'].to_s
     return render json: { error: 'Missing event_id' }, status: :bad_request if event_id.blank?
@@ -23,11 +29,18 @@ class Slack::EventsController < ApplicationController
     return head :service_unavailable unless acquisition == :acquired
 
     begin
-      # No durable job queue is configured, so processing happens before
-      # acknowledging: if it fails, the dedup key is released and Slack's
-      # own webhook redelivery (with backoff) is what retries the event.
-      if event['type'] == 'file_deleted'
-        ToolPhotos.deleted(event['file_id'] || event['file'])
+      # Keep member and deletion processing synchronous for Slack's retry
+      # semantics. Channel lookups, draft construction and photos run off-request.
+      case event['type']
+      when 'message'
+        unless FixSlackMessageJob.perform_later(team, message)
+          REDIS.del(deduplication_key)
+          return head :service_unavailable
+        end
+      when 'file_deleted'
+        file_id = event['file_id'] || event['file']
+        ToolPhotos.deleted(file_id)
+        FixTicketPhotos.deleted(file_id) if FixSlack.workspace?(team)
       else
         Service::SlackUserEvents.process(event, event_id: event_id)
       end

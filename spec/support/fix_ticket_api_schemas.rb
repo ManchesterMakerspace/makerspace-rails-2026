@@ -42,7 +42,10 @@ module FixTicketApiSchemas
           prerequisite_tool_ids: { type: :array, items: { type: :string } },
           affected_tool_ids: array.call(string).merge(description: 'Non-hidden tools in the selected shop that this bounty affects. Independent of prerequisites. Pass [] to clear on edit.')
         } },
+    FixTicketPhotoIds: { type: :array, maxItems: 3, uniqueItems: true, items: { type: :string, format: :uuid },
+      description: 'One-use staged selections belonging to this member. Upload each through POST /fix_tickets/photos.' },
     FixTicketUpdate: { type: :object, properties: {
+        photo_ids: ref.call('FixTicketPhotoIds'), submission_key: string,
         respond_as: { type: :string, enum: %w[assignee reporter], description: 'Required for notes when the viewer is both reporter and assignee.' },
         revision: { type: :integer }, status: { type: :string, enum: FixTicket::STATUSES }, confirmation: { type: :string, enum: FixTicket::CONFIRMATIONS },
         note: { type: :string, maxLength: 10000, description: 'Nonblank notes require at least two non-whitespace characters. State transitions may require a note.' }, title: { type: :string, maxLength: 150, pattern: FixTicket::SAFE_NAME_PATTERN }, description: { type: :string }, category: { type: :string },
@@ -53,8 +56,8 @@ module FixTicketApiSchemas
       type: { type: :string, enum: %w[block_suggestion block_actions view_submission] },
       team: object.call({ id: string }), user: object.call({ id: string }), action_id: string, value: string,
       actions: array.call(object.call({ action_id: string, value: string })),
-      view: { type: :object, properties: { id: string, callback_id: string, private_metadata: { type: :string, description: 'JSON-encoded ticket ID, revision, query or submission key.' },
-        state: { type: :object, properties: { values: { type: :object, additionalProperties: { type: :object, description: 'Block IDs map to action IDs and value, selected_option or selected_options.' } } } } } } } },
+      view: { type: :object, properties: { id: string, callback_id: string, private_metadata: { type: :string, description: 'JSON-encoded ticket ID, revision, query, submission key or signed invitation token.' },
+        state: { type: :object, properties: { values: { type: :object, additionalProperties: { type: :object, description: 'Block IDs map to action IDs and value, selected_option, selected_options or files.' } } } } } } } },
     FixSlackInteractionResponse: { anyOf: [
       { type: :object, maxProperties: 0 },
       object.call({ options: array.call(object.call({ text: object.call({ type: { type: :string, enum: ['plain_text'] }, text: string }), value: string })) }),
@@ -117,6 +120,9 @@ module FixTicketApiSchemas
     FixTicketCapabilities: object.call(capabilities),
     FixTicket: object.call(ticket.merge(reporter: person.merge(description: 'Submitter identity, present only when they chose to show it at creation.')), ticket.keys),
     FixTicketEvent: object.call({ id: string, kind: string, actor: string, note: nullable_string,
+      photos: { type: :array, maxItems: 3, items: object.call({ id: string,
+        status: { type: :string, enum: %w[pending ready failed unavailable] } }) },
+      fileLinks: array.call(object.call({ label: string, url: { type: :string, format: :uri } })),
       changes: { type: :object, additionalProperties: { type: :array, items: {} }, description: 'Redacted before/after values; assignment-name deltas omitted and assignment actors neutralized to avoid identifying the reporter.' }, createdAt: timestamp }),
     FixTicketDetail: { allOf: [ref.call('FixTicket'), object.call({ events: array.call(ref.call('FixTicketEvent')), deliveryFailed: boolean })] },
     FixTicketPage: object.call({ tickets: array.call(ref.call('FixTicket')), total: integer, page: integer, pageSize: integer }),

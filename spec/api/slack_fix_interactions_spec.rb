@@ -25,13 +25,26 @@ RSpec.describe 'Signed Fix interactions', type: :request do
       security []
       consumes 'application/x-www-form-urlencoded'
       produces 'application/json'
-      description 'Requires a valid Slack HMAC signature and timestamp within five minutes. Fix interactions also validate workspace and linked member, then recheck action permissions. payload is a JSON-encoded FixSlackInteractionPayload. Assignee-filter suggestions are restricted to members assigned to tickets the caller can view; staff assignment searches still require ticket management rights and current candidate membership. Suggestions return options; buttons acknowledge with {} and update the Slack view; modal submissions return update/view or errors keyed by block ID. Existing non-Fix interactions remain supported.'
+      description 'Requires a valid Slack HMAC signature and timestamp within five minutes. Fix interactions also validate workspace and linked member, then recheck action permissions. payload is a JSON-encoded FixSlackInteractionPayload. Assignee-filter suggestions are restricted to members assigned to tickets the caller can view. Staff assignment searches still require ticket management rights and current candidate membership. Suggestions return options, buttons acknowledge with {}, and modal submissions return update/view or errors keyed by block ID. Reports, notes and status changes accept up to three Slack photos including selected originals. A note can consist entirely of photos. Forwarded drafts use signed, expiring author-bound invitations and require explicit acknowledgment for anonymous Slack file links. Existing non-Fix interactions remain supported.'
       parameter name: :'X-Slack-Request-Timestamp', in: :header, required: true, schema: { type: :string }
       parameter name: :'X-Slack-Signature', in: :header, required: true, schema: { type: :string }
       parameter name: :body, in: :body, required: true, schema: { type: :object, required: ['payload'], properties: {
         payload: { type: :string, description: 'JSON encoding of #/components/schemas/FixSlackInteractionPayload', example: '{"type":"block_suggestion","action_id":"fix_search_shop_id","value":"Wood","team":{"id":"T123"},"user":{"id":"U123"}}' } } }
       response('200', 'Options, acknowledgment, updated modal, or block validation errors') do
         schema '$ref' => '#/components/schemas/FixSlackInteractionResponse'
+        it 'enforces the Slack attachment limit before saving' do |example|
+          files = (1..4).map { |index| { id: "F#{index}" } }
+          send_interaction(identity.merge(type: 'view_submission', view: { callback_id: 'fix_note', private_metadata: '{}',
+            state: { values: { photos: { photos: { type: 'file_input', files: files } } } } }))
+          assert_response_matches_metadata(example.metadata)
+          expect(response.parsed_body.fetch('errors')).to have_key('photos')
+        end
+        it 'rejects a signed Slack submission with a tampered forwarded draft token' do |example|
+          send_interaction(identity.merge(type: 'view_submission', view: { callback_id: 'fix_forward',
+            private_metadata: { token: 'tampered' }.to_json, state: { values: { title: { title: { value: 'Repair' } } } } }))
+          assert_response_matches_metadata(example.metadata)
+          expect(response.parsed_body.dig('errors', 'title')).to include('invitation')
+        end
         it 'restricts assignee filter suggestions to the caller\'s visible tickets' do |example|
           assignee = create(:member, :current)
           create(:member, :current, firstname: 'Unrelated')

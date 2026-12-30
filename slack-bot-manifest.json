@@ -87,6 +87,8 @@
       "request_url": "https://YOUR_MEMBER_PORTAL_HOST/slack/events",
       "bot_events": [
         "file_deleted",
+        "message.channels",
+        "message.groups",
         "team_join",
         "user_change"
       ]

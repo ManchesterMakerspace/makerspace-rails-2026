@@ -65,6 +65,7 @@ class FixTicket
   index({ shop_id: 1, tool_id: 1, status: 1 })
   index({ priority: 1, created_at: 1 })
   index({ updated_at: -1 })
+  index({ slack_ticket_team_id: 1, slack_ticket_channel_id: 1, slack_ticket_ts: 1 }, sparse: true)
 
   def active? = ACTIVE.include?(status)
   def shop = Shop.where(id: shop_id).first

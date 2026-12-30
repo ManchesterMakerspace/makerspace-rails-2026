@@ -21,7 +21,7 @@ RSpec.describe 'data:ensure_unique_indexes' do
   end
 
   it 'creates all repair and calendar indexes and safely repeats the operation' do
-    models = [FixTicket, FixTicketEvent, FixTicketReveal, GoogleEvent]
+    models = [FixTicket, FixTicketEvent, FixTicketPhotoUpload, FixTicketReveal, GoogleEvent]
     models.each { |model| model.collection.drop }
     2.times do
       task.reenable
@@ -32,6 +32,10 @@ RSpec.describe 'data:ensure_unique_indexes' do
           index = actual.find { |candidate| candidate['key'] == specification.key.stringify_keys }
           expect(index).to be_present
           expect(index['unique']).to be(true) if specification.options[:unique]
+          expect(index['sparse']).to be(true) if specification.options[:sparse]
+          if model == FixTicketPhotoUpload && index['key'] == { 'expires_at' => 1 }
+            expect(index['expireAfterSeconds']).to eq(0)
+          end
         end
       end
     end

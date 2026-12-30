@@ -485,8 +485,11 @@ use the repository's Mongoid index deployment process for each environment.
 
 ## Repair tickets
 
+The sparse `fix_tickets` index on `slack_ticket_team_id, slack_ticket_channel_id, slack_ticket_ts` matches incoming Slack photo replies to a single current root.
+
 - `fix_tickets`: new `_id` values are integers allocated by `Ticket.pull` from the `counter` collection's `tickets` sequence; legacy ObjectIds remain supported. Reporter identity (restricted), report fields, current/submitted priority, status/confirmation, member ObjectId assignments/provenance, visibility, bounty/reward references, revision and business timestamps. Slack root ts/channel/team and delivery_job_id/delivery_job_until (the queued/retrying chain reservation) are operational fields and do not advance updated_at.
-- `fix_ticket_events`: append-only redacted-output event history and transactional notification outbox. actor_id and recipients are restricted; field_changes contains publishable changes. Delivery receipts/errors are internal.
+- `fix_ticket_events`: append-only redacted-output event history and transactional notification outbox. actor_id and recipients are restricted; field_changes contains publishable changes. Delivery receipts/errors are internal. Embedded photos include an opaque ID, status, protected Slack references and a sparse `photos.digest` deletion lookup index. Events can hold opt-in Slack file links and a private submission digest. A `slack_photo` event preserves the caption independently of the source message.
+- `fix_ticket_photo_uploads` stores short-lived normalized JPEG bytes for portal selections and direct Slack imports. The deterministic string primary key deduplicates staging. A compound `actor_id, photo_id` index supports transactional claims. The `expires_at` TTL index expires abandoned selections after one hour or claimed uploads after 24 hours. Delivery removes processed records. Run `bundle exec rake data:ensure_unique_indexes` before deployment. See [photo storage](fix-tickets-collection.MD#photo-storage-and-delivery).
 - `fix_ticket_reveals`: admin-only privacy access audit; intentionally separate from board-readable audit_logs.
 
 Ticket references in events, reveals, volunteer tasks and credits accept integer
