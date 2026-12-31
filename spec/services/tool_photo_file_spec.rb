@@ -1,6 +1,36 @@
 require 'rails_helper'
 
 RSpec.describe ToolPhotoFile do
+  it 'keeps known Slack causes and drops credentials, paths and raw exception messages' do
+    sdk = double('Slack')
+    allow(described_class).to receive(:client).and_return(sdk)
+    allow(sdk).to receive(:files_upload_v2).and_raise(Slack::Web::Api::Errors::SlackError.new(
+      'not_in_channel api_key=private Bearer xoxb-private https://signed.example/?secret=value'))
+    expect { described_class.upload('jpeg') }.to raise_error(described_class::Unavailable) do |error|
+      expect(error.message).to eq('Slack returned not_in_channel. Ask an admin to check bot access to the channel.')
+      expect(error.cause).to be_nil
+    end
+    allow(sdk).to receive(:files_upload_v2).and_raise(Timeout::Error, 'password=private')
+    expect { described_class.upload('jpeg') }.to raise_error(described_class::Unavailable, 'Slack timed out. Try again later.')
+    allow(sdk).to receive(:files_upload_v2).and_raise(RuntimeError, 'private')
+    expect { described_class.upload('jpeg') }.to raise_error(described_class::Unavailable, 'Slack did not confirm the upload.')
+  end
+
+  it 'distinguishes missing and incorrectly encoded data before running the decoder' do
+    expect { described_class.normalize('') }.to raise_error(described_class::Invalid, /empty/)
+    expect { described_class.normalize('??') }.to raise_error(described_class::Invalid, /incorrectly encoded/)
+  end
+
+  it 'distinguishes decoder limits without showing its stderr' do
+    { 3 => /exceeds 25 megapixels/, 4 => /multiple frames/ }.each do |code, reason|
+      allow(Open3).to receive(:capture3).and_return(['', 'private', double(exitstatus: code)])
+      expect { described_class.normalize('dGVzdA==') }.to raise_error(described_class::Invalid) do |error|
+        expect(error.message).to match(reason)
+        expect(error.message).not_to include('private')
+      end
+    end
+  end
+
   it 'exposes the allocation before the Slack SDK sends bytes and completes a thread upload' do
     sdk = described_class::UploadClient.new(token: 'dummy')
     allow(described_class).to receive(:client).with(described_class::UploadClient).and_return(sdk)

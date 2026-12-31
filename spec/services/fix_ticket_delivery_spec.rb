@@ -12,6 +12,41 @@ RSpec.describe FixTicketDelivery do
     allow(ENV).to receive(:[]).with('SLACK_TEAM_ID').and_return('T_TEST')
     allow(ShortUrl).to receive(:base_url).and_return('https://portal.example.com')
   end
+  it 'keeps one central root and one threaded note when RM and ticket settings resolve to the same channel' do
+    SystemConfig.set('slack_channel_rm', '#repairs')
+    allow(Service::SlackConnector).to receive(:find_channel_id).with('#repairs').and_return('C1234567890')
+    created = FixTicketEvent.create!(ticket_id: ticket.id, actor_id: reporter.id, revision: 0,
+      kind: 'created', unscoped_staff_notification: true)
+    event.set(unscoped_staff_notification: true)
+    expect(client).to receive(:chat_postMessage).with(hash_including(channel: 'C1234567890', thread_ts: nil))
+      .once.and_return('ts' => '10.1', 'channel' => 'C1234567890')
+    expect(client).to receive(:chat_getPermalink).with(channel: 'C1234567890', message_ts: '10.1')
+    expect(client).to receive(:chat_postMessage).with(hash_including(channel: 'C1234567890', thread_ts: '10.1',
+      text: include('Switch &lt;@USER&gt; failed'))).once.and_return('ts' => '10.2', 'channel' => 'C1234567890')
+    described_class.call(ticket, created)
+    described_class.call(ticket.reload, event)
+    expect(event.reload.delivered.keys).not_to include('unscoped-staff-0')
+  end
+
+  it 'still alerts the separate RM channel about an unscoped report' do
+    SystemConfig.set('slack_channel_rm', 'C9876543210')
+    event.set(unscoped_staff_notification: true, kind: 'created', note: nil)
+    %w[C9876543210 C1234567890].each do |channel|
+      expect(client).to receive(:chat_postMessage).with(hash_including(channel: channel, thread_ts: nil))
+        .once.and_return('ts' => '10.1', 'channel' => channel)
+    end
+    described_class.call(ticket, event)
+  end
+
+  it 'allows the RM alert for an event created before central publication was enabled' do
+    SystemConfig.set('slack_channel_rm', 'C1234567890')
+    event.set(unscoped_staff_notification: true, central_enabled: false)
+    expect(client).to receive(:chat_postMessage).with(hash_including(channel: 'C1234567890', thread_ts: nil))
+      .once.and_return('ts' => '10.1', 'channel' => 'C1234567890')
+    described_class.call(ticket, event)
+    expect(event.reload.delivered.keys).to eq(['unscoped-staff-0'])
+  end
+
   it 'uses a saved channel override for new events and delivery' do
     allow(ENV).to receive(:[]).with('SLACK_TICKETS_CHANNEL').and_return(nil)
     SystemConfig.set('slack_channel_tickets', 'C9876543210')

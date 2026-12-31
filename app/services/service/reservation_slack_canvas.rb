@@ -20,6 +20,11 @@ module Service
         end
 
         Service::ToolCheckoutSlackCanvas.rebuild_all!
+        begin
+          Service::FixTicketSlackCanvas.rebuild!
+        rescue StandardError => error
+          failures << "Open Tickets: #{error.class}"
+        end
 
         return if failures.empty?
 

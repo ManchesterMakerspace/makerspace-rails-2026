@@ -137,9 +137,12 @@ RSpec.describe Service::ReservationSlackCanvas do
       allow(described_class).to receive(:sync!)
       allow(Service::VolunteerSlackCanvas).to receive(:sync!)
       allow(Service::ToolCheckoutSlackCanvas).to receive(:rebuild_all!)
+      allow(Service::FixTicketSlackCanvas).to receive(:rebuild!)
     end
 
     it "rebuilds today and tomorrow and refreshes owners only for shops with canvases" do
+      expect(Service::ToolCheckoutSlackCanvas).to receive(:rebuild_all!).ordered
+      expect(Service::FixTicketSlackCanvas).to receive(:rebuild!).ordered
       travel_to(zone.local(2026, 7, 24, 0, 0)) do
         described_class.rebuild_all!
       end
@@ -165,7 +168,11 @@ RSpec.describe Service::ReservationSlackCanvas do
           create_if_needed: true,
           sync_owner_access: true
         )
-      expect(Service::ToolCheckoutSlackCanvas).to have_received(:rebuild_all!)
+    end
+
+    it "reports an Open Tickets failure without leaking the Slack payload" do
+      allow(Service::FixTicketSlackCanvas).to receive(:rebuild!).and_raise('sensitive payload')
+      expect { described_class.rebuild_all! }.to raise_error('Slack canvas rebuild failed for Open Tickets: RuntimeError')
     end
 
     it "rebuilds a shop without cached canvases when a reservation enters the display window" do

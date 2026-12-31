@@ -60,7 +60,13 @@ class FixTicketPresenter
         next if event.photo_only? && !event.photo_saved? && event.actor_id != member.id
         note = event.note unless event.kind == 'slack_photo' && !event.photo_saved?
         { id: event.id.to_s, kind: event.kind, note: note, changes: event_changes(event, policy: policy, context: context),
-          photos: event.photos.map { |p| { id: p['id'], status: p['status'] } },
+          photos: event.photos.map do |photo|
+            item = { id: photo['id'], status: photo['status'] }
+            if photo['status'] == 'failed' && event.actor_id == member.id && photo['reason'].present?
+              item[:failureReason] = photo['reason']
+            end
+            item
+          end,
           fileLinks: event.file_links.map { |link| { label: link['label'], url: link['url'] } },
           actor: event_actor(event, ticket, context: context), createdAt: event.created_at }
       end

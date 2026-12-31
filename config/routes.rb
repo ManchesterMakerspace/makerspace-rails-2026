@@ -141,6 +141,7 @@ Rails.application.routes.draw do
         collection do
           get :catalog
           post :photos
+          post :photo_failure
         end
         member do
           get 'photos/:photo_id', action: :photo

@@ -26,7 +26,9 @@ class FixTicketPhotos
           (ids + files).uniq.size == (ids + files).size &&
           ids.all? { |id| id.is_a?(String) && PHOTO_ID.match?(id) } &&
           files.all? { |id| id.is_a?(String) && FILE_ID.match?(id) }
-        raise Error::UnprocessableEntity.new('Choose up to three different photos.')
+        reason = 'Choose up to three different photos.'
+        FixTicketPhotoFailure.record!('selection', reason)
+        raise Error::UnprocessableEntity.new(reason)
       end
       ids.any? || files.any?
     end
@@ -69,7 +71,7 @@ class FixTicketPhotos
       return if FixTicketEvent.where(ticket_id: ticket.id, submission_digest: source).exists?
       # Do not hold the reporter transaction across Slack requests or decoding.
       staged = {}
-      skipped = []
+      skipped = {}
       seen = Set.new
       Array(message['files']).each_with_index do |file, index|
         next unless file.is_a?(Hash) && file['user'].in?([nil, user]) && FILE_ID.match?(file['id'].to_s)
@@ -79,20 +81,25 @@ class FixTicketPhotos
         type = file['mimetype'].to_s
         next if type.present? && !type.start_with?('image/') && type != 'application/octet-stream'
         if type.start_with?('image/') && !%w[image/jpeg image/png].include?(type)
-          skipped << index + 1
+          skipped[index + 1] = 'Choose a still JPEG or PNG.'
           next
         end
         key = Digest::SHA256.hexdigest("#{source}/#{file['id']}")
         if staged.length >= LIMIT
-          skipped << index + 1
+          skipped[index + 1] = 'Only three photos can be imported per reply.'
         else
           bytes = ToolPhotoFile.import(file['id'], user)
           staged[FixTicketPhotoUpload.store!(member, key, bytes)] = index + 1
         end
-      rescue ToolPhotoFile::Missing, ToolPhotoFile::Invalid, ToolPhotoFile::Unavailable
-        skipped << index + 1
+      rescue ToolPhotoFile::Failure => error
+        skipped[index + 1] = FixTicketPhotoFailure.reason(error)
       end
-      notify(user, "Attachments #{skipped.join(', ')} were not imported. Resubmit up to three valid photos per reply.") if skipped.any?
+      if skipped.any?
+        skipped.each do |position, reason|
+          FixTicketPhotoFailure.record!('Slack reply', reason, ticket_id: ticket.id, position: position)
+        end
+        notify(user, "Attachments #{skipped.keys.join(', ')} were not imported. #{failure_summary(skipped)} Resubmit up to three valid photos per reply.")
+      end
       return if staged.empty?
       imported = false
       FixTicketService.transaction(ticket.reporter_id) do
@@ -109,6 +116,12 @@ class FixTicketPhotos
       return unless imported
       FixTicketService.enqueue(ticket)
       nil
+    end
+
+    def failure_summary(failures)
+      failures.group_by { |_, reason| reason }.map do |reason, entries|
+        "#{entries.one? ? 'Photo' : 'Photos'} #{entries.map(&:first).join(', ')} failed to upload. #{reason}".strip
+      end.join(' ')
     end
 
     def notify(user, message)

@@ -13,6 +13,10 @@ class FixTicketService
           block.call
         end
       end
+    rescue FixTicketPhotoFailure::SelectionUnavailable
+      # Write after rollback so the audit survives a rejected selection.
+      FixTicketPhotoFailure.record!('selection', FixTicketPhotoFailure::SELECTION)
+      raise
     rescue Mongo::Error::TransactionsNotSupported => error
       # Only this topology error is safe to expose verbatim. Do not turn other
       # database errors into public responses or retry these writes nonatomically.
@@ -23,7 +27,16 @@ class FixTicketService
       )
     end
     def capacity!(member)
-      raise Error::Forbidden.new unless member&.fully_active_unexpired?
+      unless member&.fully_active_unexpired?
+        reason = if member&.status != 'activeMember'
+          'Your membership is not fully active. Check your membership status in the portal.'
+        elsif member.expirationTime.blank?
+          'Your membership has no expiration date on file. Ask an admin to check your membership.'
+        else
+          'Your membership has expired. Renew it in the portal.'
+        end
+        raise Error::Forbidden.new("Unable to open a new ticket. #{reason}")
+      end
       return if %w[admin board_member].include?(member.role)
       n = count(member)
       raise Error::UnprocessableEntity.new("You have #{n} open tickets (limit #{limit}). Withdraw or close tickets before adding another.") if n >= limit
@@ -85,7 +98,9 @@ class FixTicketService
       raise Error::UnprocessableEntity.new('show_identity must be a boolean') unless [true, false].include?(attrs['show_identity'])
       raise Error::UnprocessableEntity.new('Submission key is required') unless attrs['submission_key'].to_s.match?(/\A[\w-]{8,100}\z/)
       result = nil
+      shifted = []
       transaction(actor.id) do
+        shifted.clear
         member = Member.find(actor.id)
         result = FixTicket.where(reporter_id: member.id, submission_key: attrs['submission_key']).first
         next if result
@@ -105,6 +120,7 @@ class FixTicketService
           end
           chain.reverse_each do |other|
             other.update!(priority: other.priority == 10 ? nil : other.priority + 1)
+            shifted << other.id
           end
         end
         result.save!
@@ -112,6 +128,8 @@ class FixTicketService
           file_links: links, submission_digest: FixTicketPhotos.digest(member, nil, slack_source))
       end
       enqueue(result)
+      # Priority shifts also advance those tickets' last-updated timestamps.
+      shifted.each { |id| FixTicketSlackCanvasSyncJob.enqueue_for(id) }
       result.reload
     end
     def mutate!(id:, actor:, revision: nil, submission_digest: nil)
@@ -350,6 +368,9 @@ class FixTicketService
       FixTicketDeliveryJob.perform_later(ticket.id.to_s)
     rescue StandardError => error
       Rails.logger.warn("Fix ticket delivery enqueue failed: #{error.class}")
+    ensure
+      # Canvas maintenance has its own retry chain, independent of messages.
+      FixTicketSlackCanvasSyncJob.enqueue_for(ticket.id)
     end
     def enqueue_canvas(shop_id)
       VolunteerSlackCanvasSyncJob.perform_later(shop_id.to_s)

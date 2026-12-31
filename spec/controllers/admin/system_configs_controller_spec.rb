@@ -109,6 +109,15 @@ RSpec.describe Admin::SystemConfigsController, type: :controller do
       allow(Service::SlackChannelCache).to receive(:lookup)
     end
 
+    it "requests a full canvas refresh when either ticket destination changes" do
+      allow(FixTicketSlackCanvasSyncJob).to receive(:enqueue_for)
+      %w[slack_channel_tickets slack_channel_rm slack_channel_logs].each do |key|
+        put :update_setting, params: { key: key, value: '#repairs' }, format: :json
+        expect(response).to have_http_status(:ok)
+      end
+      expect(FixTicketSlackCanvasSyncJob).to have_received(:enqueue_for).with(no_args).twice
+    end
+
     it "defaults resource managers and members relations to their separate channels" do
       get :index, format: :json
       channels = JSON.parse(response.body).fetch("slack")

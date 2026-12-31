@@ -6,6 +6,7 @@ RSpec.describe 'Fix ticket photos', type: :request do
   let(:ticket) { create(:fix_ticket, reporter_id: member.id) }
   let(:path) { "/api/fix_tickets/#{ticket.id}" }
   let(:client) { double('Slack') }
+  let(:failure_audits) { AuditLog.where(event_type: 'ticket_photo_upload_failed') }
   include_context 'authenticated ticket request'
 
   before do
@@ -39,6 +40,29 @@ RSpec.describe 'Fix ticket photos', type: :request do
     sign_out viewer
     post '/api/fix_tickets/photos', params: {}, as: :json
     expect(response).to have_http_status(:unauthorized)
+  end
+
+  it 'audits processing failures before a ticket exists without storing the request or member' do
+    allow(ToolPhotoFile).to receive(:normalize).and_raise(ToolPhotoFile::Invalid.new(:too_large))
+    post '/api/fix_tickets/photos', params: { uploadId: SecureRandom.uuid, imageBase64: 'private-image' }, as: :json
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body['failureReason']).to include('exceeds 10 MiB')
+    log = failure_audits.sole
+    expect(log.after_snapshot).to eq('stage' => 'portal', 'reason' => response.parsed_body['failureReason'])
+    expect([log.actor_id, log.actor_name, log.ip_address, log.slack_channel]).to all(be_nil)
+    expect(log.to_json).not_to include('private-image', member.id.to_s, member.fullname)
+  end
+
+  it 'records browser failure codes only and rejects arbitrary or unauthenticated reports' do
+    post '/api/fix_tickets/photo_failure', params: { code: 'network', message: 'Bearer private-token' }, as: :json
+    expect(response).to have_http_status(:no_content)
+    post '/api/fix_tickets/photo_failure', params: { code: 'private-token' }, as: :json
+    expect(response).to have_http_status(:unprocessable_content)
+    sign_out member
+    post '/api/fix_tickets/photo_failure', params: { code: 'read' }, as: :json
+    expect(response).to have_http_status(:unauthorized)
+    expect(failure_audits.sole.slack_message).to include('connection to the portal failed')
+    expect(failure_audits.sole.to_json).not_to include('private-token')
   end
 
   context 'when writing a ticket', requires_transactions: true do
@@ -113,6 +137,7 @@ RSpec.describe 'Fix ticket photos', type: :request do
       post "#{path}/notes", params: { photo_ids: [ids.first, foreign] }, as: :json
       expect(response).to have_http_status(:unprocessable_entity)
       expect(FixTicketPhotoUpload.where(claimed: true)).to be_empty
+      expect(failure_audits.where('after_snapshot.reason' => FixTicketPhotoFailure::SELECTION).count).to eq(1)
       post "#{path}/notes", params: { photo_ids: ids.first(3) }, as: :json
       expect(response).to have_http_status(:ok), response.body
       post "#{path}/notes", params: { photo_ids: [ids.first] }, as: :json
@@ -127,9 +152,39 @@ RSpec.describe 'Fix ticket photos', type: :request do
       FixTicketDelivery.call(ticket, event)
       expect(event.reload.completed_at).to be_present
       expect(event.photos.first['status']).to eq('failed')
+      expect(failure_audits.sole.resource_id).to eq(ticket.id)
+      get path
+      expect(response.parsed_body['events'].first['photos'].first['failureReason']).to include('unavailable')
       sign_in viewer
       get path
       expect(response.parsed_body['events']).to be_empty
+    end
+
+    it 'audits each failed transfer once and shows safe details only to the uploader' do
+      ticket.set(public_read_only: true)
+      SlackUser.create!(member_id: member.id, slack_id: 'UMEMBER')
+      allow(FixTicketPhotos).to receive(:notify)
+      allow(ToolPhotoFile).to receive(:upload).and_raise(
+        ToolPhotoFile::Unavailable.new('missing_scope token=xoxb-private https://signed.example/secret'))
+      post "#{path}/notes", params: { note: 'Repair evidence', photo_ids: [stage, stage] }, as: :json
+      event = FixTicketEvent.where(ticket_id: ticket.id).sole
+      2.times { FixTicketPhotoTransfer.new(ticket, event.reload).call }
+      expect(failure_audits.map { |log| log.after_snapshot['position'] }).to contain_exactly(1, 2)
+      failure_audits.each do |log|
+        expect(log.resource_id).to eq(ticket.id)
+        expect(log.after_snapshot['reason']).to include('Slack returned missing_scope.', 'app permissions')
+        expect(log.to_json).not_to include('UMEMBER', member.id.to_s, member.fullname, 'xoxb', 'signed.example')
+      end
+      expect(FixTicketPhotos).to have_received(:notify).with('UMEMBER', include('missing_scope')).once
+      expect(event.photos.to_json).not_to include('xoxb', 'signed.example')
+      get path
+      expect(response.parsed_body['events'].sole['photos'].pluck('failureReason')).to eq([failure_audits.first.after_snapshot['reason']] * 2)
+      expect(FixSlack.detail(member, ticket.id).to_json).to include('missing_scope')
+      sign_in viewer
+      get path
+      expect(response.body).to include('Repair evidence', 'failed')
+      expect(response.body).not_to include('failureReason', 'missing_scope')
+      expect(FixSlack.detail(viewer, ticket.id).to_json).not_to include('missing_scope')
     end
 
     it 'keeps the status, text and good photos when one Slack file is missing' do
@@ -146,7 +201,8 @@ RSpec.describe 'Fix ticket photos', type: :request do
       expect(ticket.status).to eq('resolved')
       expect(event.reload.note).to eq('Fixed')
       expect(event.photos.pluck('status')).to eq(%w[ready failed])
-      expect(FixTicketPhotos).to have_received(:notify).with('UMEMBER', include('2')).once
+      expect(FixTicketPhotos).to have_received(:notify).with('UMEMBER', include('Photo 2 failed to upload', 'missing or has expired')).once
+      expect(failure_audits.sole.after_snapshot['reason']).to include('missing or has expired')
     end
 
     it 'reconciles a lost upload response against the existing thread without sharing twice' do
@@ -164,7 +220,25 @@ RSpec.describe 'Fix ticket photos', type: :request do
         'shares' => { 'public' => { 'C1234567890' => [{ 'thread_ts' => '1.01' }] } })
       FixTicketDelivery.call(ticket, event)
       expect(event.reload.photos.pluck('status')).to eq(['ready'])
+      expect(failure_audits).to be_empty
       expect(FixTicketPhotoUpload.count).to eq(0)
+    end
+
+    it 'preserves the original safe Slack cause through a retry and audits only the final failure' do
+      post "#{path}/notes", params: { photo_ids: [stage] }, as: :json
+      event = FixTicketEvent.where(ticket_id: ticket.id).sole
+      expect(ToolPhotoFile).to receive(:upload).once.and_yield('FALLOCATED')
+        .and_raise(ToolPhotoFile::Unavailable.new('not_in_channel?token=private'))
+      allow(ToolPhotoFile).to receive(:verify).and_raise(ToolPhotoFile::Unavailable.new(:timeout))
+      expect { FixTicketPhotoTransfer.new(ticket, event).call }.to raise_error(ToolPhotoFile::Unavailable)
+      expect(failure_audits).to be_empty
+      expect(event.reload.photos.to_json).not_to include('private', 'FALLOCATED')
+      allow(ToolPhotoFile).to receive(:verify).and_raise(ToolPhotoFile::Missing)
+      FixTicketPhotoTransfer.new(ticket, event.reload).call
+      reason = failure_audits.sole.after_snapshot.fetch('reason')
+      expect(reason).to include('not_in_channel', 'missing or has expired')
+      expect(event.reload.photos.sole['reason']).to eq(reason)
+      expect(failure_audits.sole.to_json).not_to include('private', 'FALLOCATED')
     end
 
     it 'imports one independent copy and caption from a linked non-reader without echoing or giving access' do
@@ -182,6 +256,8 @@ RSpec.describe 'Fix ticket photos', type: :request do
       event = FixTicketEvent.where(ticket_id: ticket.id).sole
       expect(event.photos.size).to eq(3)
       expect(FixTicketPhotos).to have_received(:notify).with('U1234567890', include('1, 5')).once
+      expect(failure_audits.map { |log| log.after_snapshot['position'] }).to contain_exactly(1, 5)
+      expect(failure_audits.map(&:slack_message).join).to include('JPEG or PNG', 'Only three')
       expect(ToolPhotoFile).to have_received(:import).with('FA', 'U1234567890').once
       expect(ToolPhotoFile).to receive(:upload).with('jpeg', filename: 'ticket-photo.jpg').exactly(3).times.and_return('FA1', 'FB1', 'FC1')
       FixTicketDelivery.call(ticket, event)

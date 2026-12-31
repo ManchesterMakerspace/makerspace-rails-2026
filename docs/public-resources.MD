@@ -42,7 +42,12 @@ Authenticated `GET /api/home` includes `memberOrientationUrl` (web URL or null).
 `message` events, including private groups. Workspace and channel checks
 restrict ticket imports and forward invitations. See [the Slack flow](fix-tickets.MD#direct-replies-and-forwarded-messages).
 `POST /api/fix_tickets/photos` stages an authenticated member's base64 photo
-with an upload ID. `GET /api/fix_tickets/:id/photos/:photo_id` returns a
+with an upload ID. An unsuccessful selection returns a safe `failureReason`.
+Authenticated `POST /api/fix_tickets/photo_failure` accepts a JSON `code`
+(`read`, `network`, `response`, `too_large` or `session`) to audit a browser
+failure without collecting any file or diagnostic text. It returns 204 on
+success, 401 without a session or 422 for an unknown code.
+`GET /api/fix_tickets/:id/photos/:photo_id` returns a
 non-cacheable inline JPEG only after checking current ticket access.
 Ticket photos are excluded from the public catalog and volunteer feeds.
 

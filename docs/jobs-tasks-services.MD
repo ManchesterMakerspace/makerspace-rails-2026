@@ -152,6 +152,9 @@ add/remove/invalidation audit events and serves the [daily image](public-catalog
 [ToolPhotoFile](../app/services/tool_photo_file.rb) decodes bounded JPEG/PNG
 input via [Python 3 and Pillow](../scripts/tool_photo.py) and uploads a
 metadata-free JPEG up to 1920 pixels per side via the portal bot, privately.
+The decoder returns exit code 2 for unreadable images, 3 for images over
+25 megapixels and 4 for multiple frames. Rails uses these codes without
+exposing the decoder's stderr.
 Install python3-pil on non-container hosts and allow 14 MiB JSON requests.
 Use files:read and files:write and subscribe to file_deleted on the signed
 Slack Events route. Keep the bot and Rails encryption key stable.
@@ -868,8 +871,10 @@ notification intent. `FixTicketDelivery` sends those events to the configured
 `slack_channel_rm` (**RM Channel**), defaulting to `resource_managers` when the
 setting is absent or blank. The separate **Members Relations Channel** uses
 `slack_channel_admin`, defaulting to `members_relations`.
-This is independent of the optional central ticket feed and uses the normal
-delivery receipts/retry handling. Scoped tickets retain their RM/approver routing.
+When both destinations resolve to one channel and central delivery is enabled
+for the event, the central root or reply covers the staff notification. A
+disabled central feed still allows RM alerts. Scoped tickets retain their
+RM/approver routing. Delivery receipts and retry handling still apply.
 
 <!-- markdownlint-disable MD013 -->
 
@@ -1099,7 +1104,7 @@ job wrapper records `job_status_<admin key>` with a completion time and
 | `garbage_collect` | `gc` | `RAILS_ENV=production bundle exec rake gc` | Deletes invoicing Redis cache entries older than 30 days and reports success or failure to the logs channel. This does not invoke Ruby's memory garbage collector. Only the job wrapper records status. |
 | `db_backup` | `db:backup` | `RAILS_ENV=production bundle exec rake backup` | Runs `mongodump` against `MLAB_URI`, writes a dated archive below `dump/`, uploads it to the configured Google Drive backup folder, removes the temporary MongoDB config file, and reports to the logs channel. The API-displayed and Whenever-scheduled name `db:backup` does not currently exist; the working task is `backup`. Only the job wrapper records status. |
 | `card_expiration_check` | `card_on_file_expiration_check` | `RAILS_ENV=production bundle exec rake card_on_file_expiration_check` | Finds active subscribers whose Braintree cards expire in the current Eastern-time month, caches the affected count and card types in Redis until next month, DMs members who have Slack identities, and reports every affected member to Member Relations. Only the job wrapper records status. |
-| `reservation_canvas_rebuild` | `reservations:rebuild_slack_canvases` | `RAILS_ENV=production bundle exec rake reservations:rebuild_slack_canvases` | Processes every shop, but rebuilds today's and tomorrow's reservation canvases only when the shop already has either canvas or has a blocking reservation/blackout in that two-day window. Thus it does not provision empty reservation canvases for an inactive shop. It creates a missing daily canvas when the shop qualifies, refreshes agendas and owner access, and stores its ID. Slack does not attach a newly created canvas to the shop channel header; after its first build, a channel manager must manually attach each daily canvas to its respective shop channel with Slack's **+** button. For every shop, including shops skipped by the reservation path, the command calls volunteer-canvas synchronization with `create_if_needed: true` and owner-access synchronization. That call still leaves a shop unchanged when it has no Slack channel (or the channel cannot be resolved), and it creates a missing volunteer canvas only when the shop has at least one claimable top-level task or active event dated today or later. The command also rebuilds every recorded checkout canvas; it warns the interface-log Slack channel and writes an audit entry for a failed checkout canvas before continuing to the next shop. It retries reservation Slack rate limits and fails after collecting reservation/volunteer failures. Only the job wrapper records status. |
+| `reservation_canvas_rebuild` | `reservations:rebuild_slack_canvases` | `RAILS_ENV=production bundle exec rake reservations:rebuild_slack_canvases` | Processes every shop, but rebuilds today's and tomorrow's reservation canvases only when the shop already has either canvas or has a blocking reservation/blackout in that two-day window. Thus it does not provision empty reservation canvases for an inactive shop. It creates a missing daily canvas when the shop qualifies, refreshes agendas and owner access, and stores its ID. Slack does not attach a newly created canvas to the shop channel header; after its first build, a channel manager must manually attach each daily canvas to its respective shop channel with Slack's **+** button. For every shop, including shops skipped by the reservation path, the command calls volunteer-canvas synchronization with `create_if_needed: true` and owner-access synchronization. That call still leaves a shop unchanged when it has no Slack channel (or the channel cannot be resolved), and it creates a missing volunteer canvas only when the shop has at least one claimable top-level task or active event dated today or later. The command also rebuilds every recorded checkout canvas; it warns the interface-log Slack channel and writes an audit entry for a failed checkout canvas before continuing to the next shop. The final step fully rebuilds Open Tickets when production ticket and RM channels are distinct. It retries reservation Slack rate limits and reports collected reservation, volunteer and Open Tickets failures. Only the job wrapper records status. |
 | `membership_expiration_notice` | `membership_expiration_notice` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'MembershipExpirationNoticeJob.perform_now'`. | Finds active, non-landlord members with no Braintree subscription (`subscription` not true and `subscription_id` blank) and no active Earned Membership whose `expirationTime` falls exactly 3 days out, and emails each a renewal reminder; separately finds the same population whose `expirationTime` fell exactly 1 day ago and emails an expired notice. Each email is sent at most once per expiration -- the sent state is keyed to the exact `expirationTime` value, so it resets automatically once the member renews to a new date. Only the job wrapper records status. |
 | `member_reminders` | `member_reminders` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'MemberReminderJob.perform_now'`. | Sends the two member reminder emails, each only while its flag is on (`fob_reminder_enabled`, `signup_reminder_enabled`; both off by default, so nothing is sent until an admin enables them). The fob reminder goes to members who paid but have no fob; the signup reminder goes to `pending` members who signed up and have not paid or been issued a fob. A held gift counts as payment on the recipient’s redemption date and suppresses the signup reminder. The first payment across held gifts and member invoices sets the fob reminder date. Both send on day 8 (the `fob_reminder_days` / `signup_reminder_days` setting, default 7, plus one) and again 14 days later, never after 30 days, at most one per member per run, with a matching Slack DM when the member has a linked Slack account. Sent state is kept on the member (`fob_reminder_count`, `fob_reminder_last_sent_at`, `signup_reminder_count`, `signup_reminder_last_sent_at`). Each member is handled separately, so one failure is reported and the rest continue. Only the job wrapper records status. |
 | `volunteer_event_reminder` | `volunteer_event_reminder` | **No Rake task currently exists.** Use `RAILS_ENV=production bundle exec rails runner 'VolunteerEventReminderJob.perform_now'`. | Updates claimant DMs for unfinished work older than five hours and sends/retries eligible task-reviewer or event RM DMs; posts or updates Members Relations Channel reminders after more than five days and retries saved final-outcome updates. See the volunteer approval reminder workflow below. Individual delivery failures do not fail the complete scan. |
@@ -1270,7 +1275,7 @@ an unscheduled job as unused.
 | `rake backup` | Daily 04:00 | Dumps the Mongo database with `mongodump` and uploads the archive to Google Drive (`Service::GoogleDrive.upload_backup`). |
 | `rake gc` | Daily 23:30 | Cleans up old invoicing Redis keys. Skips unless today is the day of month set by `SystemConfig::GARBAGE_COLLECT_DAY`. |
 | `bundle exec rake card_expiration_check` | Daily 03:00 | |
-| `bundle exec rake reservations:rebuild_slack_canvases` | Daily 05:30 | |
+| `bundle exec rake reservations:rebuild_slack_canvases` | Daily 05:30 | Reconciles reservations and refreshes reservation, volunteer and checkout canvases, then Open Tickets. |
 | `rake invoice_review` | Daily 06:30 | Built-in production Sunday guard, so it only does work on Sundays. |
 | `bin/rails runner "SlackProfileSyncJob.perform_now"` | Daily 07:00 | Only does work while `slack_profile_sync_enabled` is on. |
 | `bin/rails runner "VolunteerEventReminderJob.perform_now"` | Daily 08:00 | |
@@ -1410,7 +1415,7 @@ synchronous diagnostic invocation where one is useful.
 | `Service::SlackChannelCache.rebuild!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::SlackChannelCache.rebuild!'` | Rebuilds and swaps the Redis public-channel cache. Prefer the Rake task, which also records admin-visible status through its job. |
 | `Service::MemberProvisioning.reconcile_all!` | `RAILS_ENV=production bundle exec rails runner 'Service::MemberProvisioning.reconcile_all!'` | Implements hourly Slack/Drive reconciliation. It can change remote Slack membership and Google Drive permissions; it is not a read-only audit. |
 | `Service::CardExpirationCheck.run!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::CardExpirationCheck.run!'` | Performs the Braintree query, Redis cache update, member DMs, and Member Relations notifications. Prefer the job if admin-visible status is required. |
-| `Service::ReservationSlackCanvas.rebuild_all!` | `RAILS_ENV=production bundle exec rails runner 'Service::ReservationSlackCanvas.rebuild_all!'` | Rebuilds the two rolling reservation canvases only for shops with an existing daily canvas or relevant blocking reservation/blackout; it does not create empty canvases for other shops. It calls volunteer-canvas synchronization for every shop, but a shop needs a resolvable Slack channel, and a missing volunteer canvas is created only when a claimable top-level task or current/future active event exists. Newly created reservation canvases require manual attachment to their Slack shop-channel headers. Prefer the Rake task or job for the normal operational path. |
+| `Service::ReservationSlackCanvas.rebuild_all!` | `RAILS_ENV=production bundle exec rails runner 'Service::ReservationSlackCanvas.rebuild_all!'` | Rebuilds the two rolling reservation canvases only for shops with an existing daily canvas or relevant blocking reservation/blackout; it does not create empty canvases for other shops. It calls volunteer-canvas synchronization for every shop, but a shop needs a resolvable Slack channel, and a missing volunteer canvas is created only when a claimable top-level task or current/future active event exists. Newly created reservation canvases require manual attachment to their Slack shop-channel headers. It also rebuilds checkout canvases and finally calls `Service::FixTicketSlackCanvas.rebuild!`. Prefer the Rake task or job for the normal operational path. |
 | `Service::GoogleDrive.upload_backup` | Do not call alone; use `RAILS_ENV=production bundle exec rake backup`. | Uploads the archive created by the backup task to Google Drive. Calling it directly requires an existing archive filename and does not create a database dump. |
 | `Service::MembershipExpirationNotice.run!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::MembershipExpirationNotice.run!'` | Performs the daily membership-expiration-notice scan and email sends described above. Outside production, it logs each candidate date window and the comma-delimited names (or `nil`) in the expiring-soon and expired lists. Prefer the job if admin-visible status is required. |
 | `Service::MemberReminders.run!` | `RAILS_ENV=production bundle exec rails runner 'pp Service::MemberReminders.run!'` | Performs the fob-reminder and signup-reminder scans and sends the emails and Slack DMs described above, returning the number sent for each (`{ fob: n, signup: n }`); a reminder whose flag is off is skipped. Prefer the job if admin-visible status is required. |
@@ -1921,6 +1926,31 @@ is introduced; these receipts remain internal task/event data.
 
 ## Repair ticket delivery
 
+`FixTicketSlackCanvasSyncJob` runs on the default queue with polynomial
+backoff and up to five attempts. `FixTicketService` queues a ticket ID after
+commit, including IDs whose priority shifted during creation.
+`Service::FixTicketAssigneeExpiration` also queues changed tickets.
+Saving either channel in Admin Settings queues a full refresh. Enqueue
+errors log the exception class. Canvas failures leave ticket writes and the
+notification queue intact. The daily rebuild repairs missed updates.
+
+`Service::FixTicketSlackCanvas` checks production routing, a configured
+ticket destination, distinct resolved RM and ticket channel IDs and the
+workspace ID. Under a renewable `FixTicketDeliveryLease` it reads current
+ticket data without attribution fields. It attaches a channel-readable
+**Open Tickets** tab via [canvases.create](https://docs.slack.dev/reference/methods/canvases.create/)
+and stores the ID per workspace and channel in `system_configs`. A change
+of destination leaves old tabs untouched. See [visibility and setup](fix-tickets.MD#open-tickets-in-slack).
+
+For incremental updates, [canvases.sections.lookup](https://docs.slack.dev/reference/methods/canvases.sections.lookup/)
+locates the exact ticket marker. [canvases.edit](https://docs.slack.dev/reference/methods/canvases.edit/)
+inserts missing active entries at the start, replaces one matching section
+or deletes a closed entry. A deleted tab is recreated. Ambiguous sections,
+incomplete builds and edit conflicts trigger a full refresh. Full builds
+replace content newest first, appending additional batches as needed.
+**Reservation Canvas Rebuild** invokes the full refresh synchronously after
+checkouts and includes failures by exception class in its status.
+
 `FixTicketDeliveryJob` delivers each ticket's pending events in revision order under a renewable per-ticket Redis lease (`FixTicketDeliveryLease`). It creates/repairs central Slack roots, posts threaded/broadcast updates, optional shop summaries and recipient DMs. Stable per-event delivery IDs and persisted receipts support retries; failures do not roll back committed tickets. Retry policy: polynomial backoff, eight attempts. A MongoDB reservation (delivery_job_id and delivery_job_until on the ticket) admits only one queued/running/retrying job chain per ticket. Enqueue failure, success, or exhausted retries release it by matching job ID. Every enqueue and running lease heartbeat renews the reservation for 24 hours beyond the current/scheduled time; an abandoned reservation can then be replaced, and stale job IDs stop without spawning retries. Events arriving during delivery are rechecked after release. Reservation writes never advance the ticket update timestamp.
 
 `FixTicketDeliveryRecoveryJob` runs every ten minutes in config/schedule.rb; it re-enqueues tickets with undelivered events, including events whose original queue enqueue failed. External schedulers may run `bundle exec rake fix_tickets:recover_deliveries` every ten minutes instead. `data:ensure_unique_indexes` creates repair ticket, event, and reveal indexes alongside the core indexes during deployment. `fix_tickets:ensure_indexes` remains a compatibility alias for that task. FixTicketService owns transactional mutations/outbox creation; FixTicketPolicy owns scopes/capabilities; FixTicketDelivery owns notification content and routing.
@@ -1945,6 +1975,17 @@ Pillow processor and bot storage with ticket photos. It checks Slack input
 ownership, MIME type and size before processing. A signed `file_deleted`
 event or confirmed missing bot file marks affected ticket photos unavailable.
 
+`FixTicketPhotoFailure` writes a portal `ticket_photo_upload_failed` audit
+directly, avoiding automatic actor and IP capture. There is no channel post.
+It records browser-reported codes, staging and selection failures (after
+rollback for a rejected claim), skipped Slack reply images and definitive
+transfer failures, independently of DM availability. `ToolPhotoFile`
+maps validation, configuration, transport and known Slack errors to safe
+messages. Raw exceptions and signed URLs never become failure details.
+The API returns a staging reason privately and the ticket presenter limits
+later reasons to the uploader. Browser-only reports require a connection
+and an authenticated session. The portal retries on reconnect if still open.
+
 `FixTicketPhotoTransfer` runs under the existing ticket delivery lease.
 It records an encrypted Slack allocation before sending bytes, shares files in
 the central thread or stores them privately and updates each photo separately.
@@ -1954,6 +1995,11 @@ uploads. Temporary lookup failures can retry within the event's first ten
 minutes without reposting. Failed photos release their staging data and leave
 successful files and written updates intact. A linked sender can receive a
 private resubmission notice. Follow [the rollout checks](fix-tickets.MD#deployment-checks).
+
+`FixSlack` checks workspace identity, the Slack user ID, its current portal
+link and membership status. `FixTicketService.capacity!` explains inactive,
+missing-expiration, expired and capped reporting eligibility. Failures
+from slash commands are ephemeral and leave list access rules unchanged.
 
 `FixSlack` builds the private `/fix new` and `/fix-tickets new` report modals at
 request time. Their Shop dropdown embeds all non-hidden shops in alphabetical

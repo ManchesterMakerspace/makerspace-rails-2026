@@ -4960,6 +4960,10 @@
                     "failed",
                     "unavailable"
                   ]
+                },
+                "failureReason": {
+                  "type": "string",
+                  "description": "Safe failure detail visible only to the uploader of a failed photo."
                 }
               },
               "required": [
@@ -13198,13 +13202,73 @@
             "description": "Session required"
           },
           "403": {
-            "description": "Requires current membership or note access to an existing ticket"
+            "description": "Requires current membership or note access to an existing ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "failureReason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "failureReason": {
+                      "type": "string",
+                      "description": "Safe, audited reason for this failed selection."
+                    }
+                  }
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid image or upload ID"
+            "description": "Invalid image or upload ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "failureReason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "failureReason": {
+                      "type": "string",
+                      "description": "Safe, audited reason for this failed selection."
+                    }
+                  }
+                }
+              }
+            }
           },
           "503": {
-            "description": "Photo processing unavailable"
+            "description": "Photo processing unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "failureReason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "failureReason": {
+                      "type": "string",
+                      "description": "Safe, audited reason for this failed selection."
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -13225,6 +13289,55 @@
                   "uploadId": {
                     "type": "string",
                     "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/fix_tickets/photo_failure": {
+      "post": {
+        "summary": "Audit a browser-side ticket photo upload failure",
+        "tags": [
+          "Fix tickets"
+        ],
+        "security": [
+          {
+            "sessionAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Browser failure recorded without file or member details"
+          },
+          "401": {
+            "description": "Session required"
+          },
+          "422": {
+            "description": "Unknown failure code"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "network",
+                      "response",
+                      "too_large",
+                      "session"
+                    ]
                   }
                 }
               }
@@ -14410,7 +14523,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Private response; opens an authorized modal",
+            "description": "Private response with authorized content or the specific workspace, Slack link, membership or reporting restriction",
             "content": {
               "application/json": {
                 "schema": {
