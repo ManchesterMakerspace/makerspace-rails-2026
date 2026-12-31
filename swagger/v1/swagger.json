@@ -6485,11 +6485,13 @@
           "Subscriptions"
         ],
         "operationId": "adminListSubscriptions",
+        "description": "A current member subscription ID or customerId defaults to subscriptions created from the start of 181 days ago through today in Eastern time. Either date overrides that range. Unmatched searches return an empty list.",
         "parameters": [
           {
             "name": "startDate",
             "in": "query",
             "required": false,
+            "description": "Inclusive creation start, Eastern YYYY-MM-DD or timestamp.",
             "schema": {
               "type": "string"
             }
@@ -6498,6 +6500,7 @@
             "name": "endDate",
             "in": "query",
             "required": false,
+            "description": "Inclusive creation end, Eastern YYYY-MM-DD or timestamp.",
             "schema": {
               "type": "string"
             }
@@ -6506,6 +6509,7 @@
             "name": "search",
             "in": "query",
             "required": false,
+            "description": "Subscription ID or member search. A current member subscription ID also finds earlier membership subscriptions on that member’s invoices.",
             "schema": {
               "type": "string"
             }
@@ -6544,6 +6548,9 @@
         "responses": {
           "200": {
             "description": "subscription found"
+          },
+          "422": {
+            "description": "Invalid or reversed billing dates"
           },
           "401": {
             "description": "User not authenticated"
@@ -6591,7 +6598,7 @@
           "Transactions"
         ],
         "operationId": "adminListTransaction",
-        "description": "Combines processor transactions with local gift redemptions. Gift status filters are Held and Redeemed.",
+        "description": "Combines processor transactions with local gift redemptions. Gift status filters are Held and Redeemed. With memberId or customerId and neither date, both sources cover the start of 181 days ago through today in Eastern time.",
         "parameters": [
           {
             "name": "memberId",
@@ -6606,6 +6613,7 @@
             "name": "startDate",
             "in": "query",
             "required": false,
+            "description": "Inclusive creation start, Eastern YYYY-MM-DD or timestamp.",
             "schema": {
               "type": "string"
             }
@@ -6614,6 +6622,7 @@
             "name": "endDate",
             "in": "query",
             "required": false,
+            "description": "Inclusive creation end, Eastern YYYY-MM-DD or timestamp.",
             "schema": {
               "type": "string"
             }
@@ -7503,6 +7512,7 @@
           "Invoices"
         ],
         "operationId": "adminListInvoices",
+        "description": "For admins and Board members filtering by memberId, omitted dates cover the start of 181 days ago through today in Eastern time. Either explicit bound overrides the default range.",
         "parameters": [
           {
             "name": "pageNum",
@@ -7534,6 +7544,32 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "startDate",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive invoice creation start, Eastern YYYY-MM-DD or timestamp.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "endDate",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive invoice creation end, Eastern YYYY-MM-DD or timestamp.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "orphaned",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -7618,6 +7654,9 @@
         "responses": {
           "200": {
             "description": "invoices found"
+          },
+          "422": {
+            "description": "Invalid or reversed billing dates"
           },
           "403": {
             "description": "User unauthorized"

@@ -1,6 +1,7 @@
 class Admin::Billing::SubscriptionsController < Admin::BillingController
   def index
-    subs = ::BraintreeService::Subscription.get_subscriptions(@gateway, construct_query)
+    query = construct_query
+    subs = query ? ::BraintreeService::Subscription.get_subscriptions(@gateway, query) : []
     return render_with_total_items(subs, { :each_serializer => BraintreeService::SubscriptionSerializer, adapter: :attributes })
   end
 
@@ -52,48 +53,44 @@ class Admin::Billing::SubscriptionsController < Admin::BillingController
   end
 
   def construct_query
+    query_params = subscription_query_params
+    term = query_params[:search].presence
+    member = Member.find_by(subscription_id: term) if term
+    ids = subscription_ids(term, member) if term
+    return if term && ids.empty?
+
+    if query_params[:customer_id].present?
+      customer = Member.find_by(customer_id: query_params[:customer_id])
+      return unless customer&.subscription_id.present?
+    end
+    dates = BillingHistoryRange.bounds(query_params, member_scoped: member.present? || customer.present?)
+
     Proc.new do |search|
-      query_params = subscription_query_params
-
-      unless query_params[:search].nil?
-        # NOTE: Mongoid::Criteria is never nil, even when it matches zero
-        # records — it's an empty enumerable. ||= can never reassign here,
-        # so each fallback must check .count == 0 explicitly and reassign
-        # with = , not ||=, or the chain silently never falls through and
-        # the search filter gets dropped entirely (returning every
-        # subscription instead of the intended match).
-        resources = Member.where(subscription_id: query_params[:search])
-        if resources.count == 0
-          resources = Rental.where(subscription_id: query_params[:search])
-        end
-        if resources.count == 0
-          resources = Group.where(subscription_id: query_params[:search])
-        end
-        if resources.count == 0
-          resources = Member.search(query_params[:search])
-        end
-        sub_ids = resources.map(&:subscription_id).reject { |m| m.nil? }
-        search.ids.in(sub_ids) unless sub_ids.empty?
-      end
-
-      unless query_params[:customer_id].nil?
-        member = Member.find_by(customer_id: query_params[:customer_id])
-        if member && member.subscription_id
-          search.id.is(member.subscription_id)
-        end
-      end
-
-      if (query_params[:end_date] && query_params[:start_date])
-        search.created_at.between(query_params[:start_date], query_params[:end_date])
-      elsif query_params[:start_date]
-        search.created_at >= query_params[:start_date]
-      elsif query_params[:end_date]
-        search.created_at <= query_params[:end_date]
+      search.ids.in(ids) if ids
+      search.id.is(customer.subscription_id) if customer
+      if dates[:start_date] && dates[:end_date]
+        search.created_at.between(dates[:start_date], dates[:end_date])
+      elsif dates[:start_date]
+        search.created_at >= dates[:start_date]
+      elsif dates[:end_date]
+        search.created_at <= dates[:end_date]
       end
 
       query_array(query_params[:subscription_status], search.status) unless query_params[:subscription_status].nil?
       query_array(query_params[:plan_id], search.plan_id) unless query_params[:plan_id].nil?
     end
+  end
+
+  def subscription_ids(term, member)
+    # Manage Subscription links carry the current ID. Past membership
+    # subscriptions remain associated with the member on their invoices.
+    if member
+      previous = Invoice.where(member_id: member.id, resource_class: 'member').distinct(:subscription_id)
+      return ([member.subscription_id] + previous).compact_blank.uniq
+    end
+    return [term] if Rental.where(subscription_id: term).exists? || Group.where(subscription_id: term).exists?
+
+    Member.search(term).map(&:subscription_id).compact_blank.uniq
   end
 
   def subscription_query_params

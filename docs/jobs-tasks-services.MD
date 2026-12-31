@@ -94,6 +94,25 @@ with scoped processor results, applying filters and a shared result limit.
 Gift details are local. Both refund paths reject the prefix before contacting
 the processor. Billing access and existing session gates still apply.
 
+### Admin member billing history
+
+`BillingHistoryRange` resolves inclusive creation dates for the admin invoice,
+transaction and subscription lists at request time. An admin or Board member
+filtering invoices by member, transactions by member or customer, or subscriptions
+by a current member subscription ID or customer gets midnight 181 calendar days
+ago through the end of today in America/New_York when both dates are omitted.
+Either bound replaces the default and leaves the other side open. Calendar dates
+use Eastern day boundaries, including daylight saving changes. ISO and HTTP
+timestamps retain their supplied instants. Invalid or reversed dates return 422.
+Unscoped lists have no server-imposed default dates.
+
+Invoice dates refer to creation, including unpaid invoices. Filtering precedes
+pagination and the orphan check. Processor and local gift transactions share
+the same date bounds. Manage Subscription searches the linked subscription ID
+and prior membership subscription IDs from that member’s invoices. An unmatched
+search returns no rows. Older subscriptions can be found by clearing just the
+start date. These reads have no billing writes, background work or status records.
+
 ## Active fobs and expiration changes
 
 On demand, `ActiveFobs` selects active cards once for both analytics distributions. Its holder lookup applies the same eligibility and Eastern day boundaries to Members. Reason filtering classifies each eligible fob with the same evidence as the snapshot, including estimates, before deduplicating member IDs. `FobExpirationReasons` reads projected member and household records, matching payment coverage and audit history in batches. It prefers recorded reasons for that expiration, then exact events, then estimates from payment history, active earned membership, subscription or nonmember validity. A shared expiration follows the primary. Applied subscription invoices count as `subscription`. Other applied invoices count as `braintree_prepaid` when they have a transaction ID and `cash_check` otherwise. A historical offline invoice without a confirmation marker counts as estimated. Older `paid` reasons use matching invoice history. Missing payment methods without invoice evidence remain unrecorded. Ambiguous or missing evidence can remain unrecorded. These reads never update access or billing.

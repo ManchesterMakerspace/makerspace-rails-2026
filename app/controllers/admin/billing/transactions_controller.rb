@@ -3,6 +3,7 @@ class Admin::Billing::TransactionsController < Admin::BillingController
 
   def index
     member = history_member
+    history_filters.merge!(BillingHistoryRange.bounds(history_filters, member_scoped: member.present?))
     render_history(member) do |limit|
       ::BraintreeService::Transaction.get_transactions(@gateway, construct_query(member), limit, discount_filter)
     end
