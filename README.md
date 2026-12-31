@@ -146,7 +146,9 @@ Current [GitHub Actions](.github/workflows/ci.yml) builds React, runs Jest and
 four-worker RSpec, checks production asset compilation, and runs Playwright from
 the UI checkout. E2E uses complete compiled React assets served by Rails on 3035,
 `APP_URL`, absolute `RAILS_DIR`, a verified replica set, Redis, and real Braintree
-sandbox credentials. It resets/seeds disposable test data. Follow the
+sandbox credentials. Both RSpec and Playwright use the real photo decoder.
+Install Pillow for the Python interpreter used by Rails (`python3-pil` for
+`/usr/bin/python3` on Ubuntu). Playwright resets/seeds disposable test data. Follow the
 [React handbook](../makerspace-react-2026/AGENTS.md#5-testing-and-completion-criteria)
 (or the [React repository](https://github.com/ManchesterMakerspace/makerspace-react-2026))
 before running `npx playwright test` in that checkout. `RAILS_CONTAINER` uses its
