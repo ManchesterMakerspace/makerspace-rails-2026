@@ -8,22 +8,24 @@ class Admin::InvoicesController < AdminOrRmController
   before_action :authorize_invoice_action, only: [:index, :create, :update, :destroy]
 
   def index
+    filters = invoice_query_params
+    dates = BillingHistoryRange.bounds(filters, member_scoped: invoice_admin? && filters[:member_id].present?)
+    invoices = Invoice.without_open_gifts
+    invoices = fee_invoices_only(invoices) unless invoice_admin?
+    invoices = invoices.where(:member_id.in => Array(filters[:member_id])) if filters[:member_id].present?
+    invoices = invoices.where(:created_at.gte => dates[:start_date]) if dates[:start_date]
+    invoices = invoices.where(:created_at.lte => dates[:end_date]) if dates[:end_date]
+
     # Special case: orphaned invoices (subscription cancelled but invoices not cleaned up)
-    if invoice_query_params[:orphaned] == 'true'
-      orphaned = Invoice.orphaned
-      # Invoice.orphaned uses Array#select internally, so it returns a plain
-      # Array, not a chainable Mongoid::Criteria — fee_invoices_only's
-      # .where call would raise NoMethodError on an Array. Filter with
-      # Array#select here instead for this one path.
-      orphaned = orphaned.select { |invoice| invoice.resource_class == "fee" } unless invoice_admin?
-      return render json: orphaned, each_serializer: InvoiceSerializer, adapter: :attributes
+    if filters[:orphaned] == 'true'
+      return render json: invoices.orphaned, each_serializer: InvoiceSerializer, adapter: :attributes
     end
 
-    @queries = invoice_query_params.keys.map do |k|
+    @queries = filters.except(:member_id, :start_date, :end_date).keys.map do |k|
       key = k.to_sym
 
       if key === :settled
-        query = query_to_bool(invoice_query_params[:settled],
+        query = query_to_bool(filters[:settled],
           {"$or" => [
             { :settled_at.ne => nil },
             { :transaction_id.ne => nil },
@@ -36,7 +38,7 @@ class Admin::InvoicesController < AdminOrRmController
           ]},
         )
       elsif key === :past_due
-        query = query_to_bool(invoice_query_params[:past_due],
+        query = query_to_bool(filters[:past_due],
           {"$or" => [
             { settled_at: nil },
             { transaction_id: nil }
@@ -49,19 +51,17 @@ class Admin::InvoicesController < AdminOrRmController
             { :membership_paid_confirmed_at.ne => nil }, :due_date.gte => Time.now] }
         )
       elsif bool_params.include?(key)
-        query = query_bool_by_name(invoice_query_params[key], key)
+        query = query_bool_by_name(filters[key], key)
       elsif array_params.include?(key)
-        query = query_array_by_name(invoice_query_params[key], key)
+        query = query_array_by_name(filters[key], key)
       elsif exist_params.include?(key)
-        query = query_existance_by_name(invoice_query_params[key], key)
+        query = query_existance_by_name(filters[key], key)
       end
 
       build_query(query)
     end
 
-    invoices = @queries.length > 0 ? Invoice.where(@queries.reduce(&:merge)) : Invoice.all
-    invoices = invoices.without_open_gifts
-    invoices = fee_invoices_only(invoices) unless invoice_admin?
+    invoices = invoices.where(@queries.reduce(&:merge)) if @queries.any?
     invoices = query_resource(invoices) # Query with the usual sorting, paging and searching
 
     return render_with_total_items(invoices, { each_serializer: InvoiceSerializer, adapter: :attributes })
@@ -237,7 +237,8 @@ class Admin::InvoicesController < AdminOrRmController
   end
 
   def invoice_query_params
-    params.permit(:settled, :past_due, :refunded, :refund_requested, :orphaned, :plan_id => [], :resource_class => [], :resource_id => [], :member_id => [])
+    params.permit(:settled, :past_due, :refunded, :refund_requested, :orphaned, :start_date, :end_date, :member_id,
+      plan_id: [], resource_class: [], resource_id: [], member_id: [])
   end
 
   def bool_params
@@ -245,7 +246,7 @@ class Admin::InvoicesController < AdminOrRmController
   end
 
   def array_params
-    [:resource_class, :resource_id, :member_id, :plan_id]
+    [:resource_class, :resource_id, :plan_id]
   end
 
   def exist_params

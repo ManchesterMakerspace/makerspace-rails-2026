@@ -93,6 +93,17 @@ RSpec.describe Admin::InvoicesController, type: :controller do
       expect(response).to have_http_status(200)
       expect(parsed_response.first['id']).to eq(invoice2.id.to_s)
     end
+
+    it "keeps the general list unbounded and scopes orphaned dues by member and creation date" do
+      old = create(:invoice, member: member, resource_class: 'fee', subscription_id: 'old', created_at: 1.year.ago)
+      recent = create(:invoice, member: member, resource_class: 'fee', subscription_id: 'recent')
+      other = create(:invoice, subscription_id: 'other')
+      get :index, format: :json
+      expect(response.parsed_body.pluck('id')).to contain_exactly(old.id.to_s, recent.id.to_s, other.id.to_s)
+
+      get :index, params: { memberId: [member.id.to_s], orphaned: 'true' }, format: :json
+      expect(response.parsed_body.pluck('id')).to eq([recent.id.to_s])
+    end
   end
 
   describe "POST #create" do
@@ -247,17 +258,12 @@ RSpec.describe Admin::InvoicesController, type: :controller do
       expect(response).to have_http_status(403)
     end
 
-    # Regression for the orphaned-invoices Array/Criteria bug: Invoice.orphaned
-    # returns a plain Array (via Array#select internally), so filtering it the
-    # same way as a Mongoid::Criteria (.where) would raise NoMethodError for
-    # resource managers hitting this path, rather than returning the allowed
-    # fee invoices.
+    # Exercise the real criteria before Invoice.orphaned materializes its array.
     it "filters orphaned invoices to fee invoices only, without raising" do
       fee_invoice = create(:invoice, resource_class: "fee", resource_id: member.id,
         subscription_id: "sub_orphan_fee", settled_at: nil, transaction_id: nil)
-      member_invoice = create(:invoice, resource_class: "member", resource_id: member.id,
+      create(:invoice, resource_class: "member", resource_id: member.id,
         subscription_id: "sub_orphan_member", settled_at: nil, transaction_id: nil)
-      allow(Invoice).to receive(:orphaned).and_return([fee_invoice, member_invoice])
 
       expect {
         get :index, params: { orphaned: 'true' }, format: :json

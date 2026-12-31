@@ -9,11 +9,15 @@ describe 'Admin::Invoices API', type: :request do
     get 'Gets a list of invoices' do
       tags 'Invoices'
       operationId "adminListInvoices"
+      description 'For admins and Board members filtering by memberId, omitted dates cover the start of 181 days ago through today in Eastern time. Either explicit bound overrides the default range.'
       consumes 'application/json'
       parameter name: :pageNum, in: :query, type: :number, required: false
       parameter name: :orderBy, in: :query, type: :string, required: false
       parameter name: :order, in: :query, type: :string, required: false
       parameter name: :search, in: :query, type: :string, required: false
+      parameter name: :startDate, in: :query, type: :string, required: false, description: 'Inclusive invoice creation start, Eastern YYYY-MM-DD or timestamp.'
+      parameter name: :endDate, in: :query, type: :string, required: false, description: 'Inclusive invoice creation end, Eastern YYYY-MM-DD or timestamp.'
+      parameter name: :orphaned, in: :query, type: :boolean, required: false
 
       parameter name: :settled, in: :query, type: :boolean, required: false,
         description: 'Includes confirmed cash/check receipts held until first-fob issuance as paid. Unsettled gift purchases appear only in Gift Certificates.'
@@ -32,7 +36,37 @@ describe 'Admin::Invoices API', type: :request do
         schema type: :array,
             items: { '$ref' => '#/components/schemas/Invoice' }
 
-        run_test!
+        context 'without filters' do
+          run_test!
+        end
+
+        context 'when viewing member dues' do
+          let(:memberId) { [basic.id.to_s] }
+          around { |example| travel_to(Time.utc(2027, 1, 1, 2)) { example.run } }
+          let!(:old) { create(:settled_invoice, member: basic, created_at: Time.utc(2026, 7, 3, 3, 59, 59)) }
+          let!(:paid) { create(:settled_invoice, member: basic, created_at: Time.utc(2026, 7, 3, 4)) }
+          let!(:unpaid) { create(:invoice, member: basic) }
+          before { create(:invoice) }
+
+          context 'with default dates' do
+            run_test! do |res|
+              expect(res.parsed_body.pluck('id')).to contain_exactly(paid.id.to_s, unpaid.id.to_s)
+              expect(res.headers['total-items']).to eq(2)
+            end
+          end
+
+          context 'with older dates and a paid status filter' do
+            let(:startDate) { '2026-07-02' }
+            let(:endDate) { '2026-07-02' }
+            let(:settled) { true }
+            run_test! { |res| expect(res.parsed_body.pluck('id')).to eq([old.id.to_s]) }
+          end
+
+          context 'with only an end date' do
+            let(:endDate) { '2026-07-02' }
+            run_test! { |res| expect(res.parsed_body.pluck('id')).to eq([old.id.to_s]) }
+          end
+        end
 
         context 'with a gift purchase' do
           let(:buyer) { basic }
@@ -60,6 +94,12 @@ describe 'Admin::Invoices API', type: :request do
             expect(receipt.reload.settled_at).to be_nil
           end
         end
+      end
+
+      response '422', 'Invalid or reversed billing dates' do
+        before { sign_in admin }
+        let(:startDate) { '2026-02-30' }
+        run_test!
       end
 
       response '403', 'User unauthorized' do

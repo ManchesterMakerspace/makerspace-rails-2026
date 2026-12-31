@@ -14,10 +14,10 @@ describe 'Billing::Transactions API', type: :request do
     get 'Gets a list of transactions' do 
       tags 'Transactions'
       operationId "adminListTransaction"
-      description 'Combines processor transactions with local gift redemptions. Gift status filters are Held and Redeemed.'
+      description 'Combines processor transactions with local gift redemptions. Gift status filters are Held and Redeemed. With memberId or customerId and neither date, both sources cover the start of 181 days ago through today in Eastern time.'
       parameter name: :memberId, in: :query, type: :string, required: false, description: 'Scope to this member, including those without a customer ID.'
-      parameter name: :startDate, in: :query, type: :string, required: false
-      parameter name: :endDate, in: :query, type: :string, required: false
+      parameter name: :startDate, in: :query, type: :string, required: false, description: 'Inclusive creation start, Eastern YYYY-MM-DD or timestamp.'
+      parameter name: :endDate, in: :query, type: :string, required: false, description: 'Inclusive creation end, Eastern YYYY-MM-DD or timestamp.'
       parameter name: :refund, in: :query, type: :boolean, required: false
       parameter name: :type, in: :query, type: :string, required: false
       parameter name: :transactionStatus, in: :query, schema: { type: :array, items: { type: :string } }, required: false
@@ -45,7 +45,40 @@ describe 'Billing::Transactions API', type: :request do
         schema type: :array,
             items: { '$ref' => '#/components/schemas/Transaction' }
 
-        run_test!
+        context 'without filters' do
+          run_test!
+        end
+
+        context 'with a member scope' do
+          let(:memberId) { basic.id.to_s }
+          let(:query) { Braintree::TransactionSearch.new }
+          around { |example| travel_to(Time.utc(2027, 1, 1, 2)) { example.run } }
+          before do
+            basic.set(customer_id: 'member_customer')
+            allow(BraintreeService::Transaction).to receive(:get_transactions) do |_, filters, *_|
+              filters.call(query)
+              []
+            end
+          end
+
+          context 'with default dates' do
+            before do
+              [Time.utc(2026, 7, 3, 3, 59, 59), Time.utc(2026, 7, 3, 4)].each_with_index do |at, index|
+                GiftRedemption.create!(member: basic, actor: admin, id: "GIFT-TEST#{index}", months: 1, created_at: at)
+              end
+            end
+            run_test! do |res|
+              expect(res.parsed_body.pluck('id')).to eq(['GIFT-TEST1'])
+              expect(query.to_hash).to include(customer_id: { is: 'member_customer' },
+                created_at: { min: Time.utc(2026, 7, 3, 4), max: Time.utc(2027, 1, 1, 4).end_of_hour })
+            end
+          end
+
+          context 'with an explicit start only' do
+            let(:startDate) { '2024-01-01' }
+            run_test! { expect(query.to_hash[:created_at]).to eq(min: Time.utc(2024, 1, 1, 5)) }
+          end
+        end
       end
 
       response '404', 'unknown member for transaction history' do

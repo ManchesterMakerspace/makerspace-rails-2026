@@ -23,10 +23,15 @@ class GiftTransaction
       scope = scope.held if selected == ['held']
       scope = scope.where(:applied_at.ne => nil) if selected == ['redeemed']
     end
-    scope = scope.where(:created_at.gte => Time.parse(filters[:start_date])) if filters[:start_date].present?
-    scope = scope.where(:created_at.lte => Time.parse(filters[:end_date])) if filters[:end_date].present?
+    scope = scope.where(:created_at.gte => timestamp(filters[:start_date])) if filters[:start_date].present?
+    scope = scope.where(:created_at.lte => timestamp(filters[:end_date])) if filters[:end_date].present?
     scope.order_by(created_at: :desc).limit(limit).includes(:member).to_a
   rescue ArgumentError
     raise Error::UnprocessableEntity.new('Enter a valid transaction date.')
   end
+
+  def self.timestamp(value)
+    value.is_a?(Time) ? value : Time.parse(value)
+  end
+  private_class_method :timestamp
 end
