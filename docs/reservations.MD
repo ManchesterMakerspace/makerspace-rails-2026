@@ -669,7 +669,10 @@ started with **Run Now**. In addition to the reservation and volunteer canvas
 work, it rebuilds every checkout canvas whose ID is recorded on a shop. A
 checkout canvas failure is posted as a warning in the interface-log Slack
 channel and stored in the audit log, then processing continues with the next
-shop. The job can also be invoked directly with:
+shop. The last step rebuilds [Open Tickets](fix-tickets.MD#open-tickets-in-slack)
+when the production Fix Tickets and RM destinations are distinct. An Open
+Tickets failure is included in the job's failure report. To run the task directly,
+use the following command.
 
 ```sh
 bundle exec rake reservations:rebuild_slack_canvases

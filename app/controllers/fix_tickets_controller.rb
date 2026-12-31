@@ -52,10 +52,22 @@ class FixTicketsController < ApplicationController
   def photos
     id = FixTicketPhotoUpload.stage!(current_member, params[:upload_id], params[:image_base64])
     render json: { photoId: id }, status: :created
-  rescue ToolPhotoFile::Invalid
-    render json: { error: 'Choose a still JPEG or PNG up to 10 MiB and 25 megapixels.' }, status: :unprocessable_entity
-  rescue ToolPhotoFile::Unavailable
-    render json: { error: 'Photo processing is unavailable. Resubmit the photo later.' }, status: :service_unavailable
+  rescue ToolPhotoFile::Failure, Error::Forbidden, Mongo::Error => error
+    reason = FixTicketPhotoFailure.reason(error)
+    FixTicketPhotoFailure.record!('portal', reason)
+    status = case error
+    when ToolPhotoFile::Invalid then :unprocessable_entity
+    when Error::Forbidden then :forbidden
+    else :service_unavailable
+    end
+    render json: { error: reason, failureReason: reason }, status: status
+  end
+  def photo_failure
+    reason = FixTicketPhotoFailure::CLIENT_REASONS[params[:code]]
+    raise Error::UnprocessableEntity.new('Unknown photo failure code.') unless reason
+
+    FixTicketPhotoFailure.record!('browser', reason)
+    head :no_content
   end
   def photo
     bytes = FixTicketPhotos.read(find_ticket, params[:photo_id])

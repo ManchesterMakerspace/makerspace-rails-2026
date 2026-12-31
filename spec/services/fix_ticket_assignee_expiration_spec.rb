@@ -8,6 +8,7 @@ RSpec.describe Service::FixTicketAssigneeExpiration do
     it "unassigns an expired assignee and reverts to open when they were the only one" do
       ticket = create(:fix_ticket, status: "in_progress", assignee_ids: [expired_member.id],
         manual_assignee_ids: [expired_member.id])
+      expect(FixTicketSlackCanvasSyncJob).to receive(:enqueue_for).with(ticket.id)
 
       described_class.run!
       ticket.reload

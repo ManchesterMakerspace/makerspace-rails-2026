@@ -4,7 +4,7 @@ namespace :reservations do
     ReservationSlackAnnouncementJob.perform_now
   end
 
-  desc "Rebuild reservation, volunteer, and recorded checkout Slack canvases"
+  desc "Rebuild reservation, volunteer, recorded checkout and Open Tickets Slack canvases"
   task rebuild_slack_canvases: :environment do
     Service::ReservationSlackCanvas.rebuild_all!
   end

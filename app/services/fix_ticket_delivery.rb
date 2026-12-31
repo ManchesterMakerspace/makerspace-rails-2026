@@ -37,11 +37,16 @@ class FixTicketDelivery
       end
       text += "\n#{url(ticket)}"
       if event.unscoped_staff_notification && event.kind != 'slack_photo'
-        channel = Service::SlackConnector.resource_managers_channel
-        publish(event, 'unscoped-staff', Service::SlackConnector.resolved_channel_id(channel), text)
+        rm = Service::SlackConnector.resolved_channel_id(Service::SlackConnector.resource_managers_channel)
+        central_id = Service::SlackConnector.resolved_channel_id(central) if central.present? && event.central_enabled
+        # Keep the central root and replies when the settings resolve to one
+        # destination. Events created with central posts off still need RM alerts.
+        unless central_id && Service::SlackChannelCache.normalize_name(rm) == Service::SlackChannelCache.normalize_name(central_id)
+          publish(event, 'unscoped-staff', rm, text)
+        end
       end
       if central.present? && event.central_enabled && !event.photo_only? && (%w[created assigned note bounty].include?(event.kind) || (event.kind == 'updated' && (event.note.present? || (event.field_changes.keys & (CENTRAL_FIELDS + REFERENCE_FIELDS)).any?)))
-        root ||= root!(ticket, event, Service::SlackConnector.resolved_channel_id(central), team)
+        root ||= root!(ticket, event, central_id || Service::SlackConnector.resolved_channel_id(central), team)
         central_text = (event.field_changes.keys & REFERENCE_FIELDS).any? ? "#{text}\n#{summary(ticket)}" : text
         publish(event, 'central', ticket.slack_ticket_channel_id, central_text, thread_ts: root, broadcast: event.kind == 'bounty', namespace: team) unless event.kind == 'created'
       end

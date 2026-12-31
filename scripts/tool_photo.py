@@ -8,8 +8,12 @@ from PIL import Image, ImageOps
 
 def normalize(data):
     with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as source:
-        if source.width * source.height > 25_000_000 or getattr(source, "n_frames", 1) != 1:
-            raise ValueError("Invalid dimensions or animation")
+        # Report only fixed exit codes to ToolPhotoFile. Decoder messages can
+        # include untrusted input or local filesystem paths.
+        if source.width * source.height > 25_000_000:
+            return 3
+        if getattr(source, "n_frames", 1) != 1:
+            return 4
         source.thumbnail((1920, 1920))
         photo = ImageOps.exif_transpose(source)
         canvas = Image.new("RGB", photo.size, "white")
@@ -24,6 +28,8 @@ def normalize(data):
 if __name__ == "__main__":
     warnings.simplefilter("error", Image.DecompressionBombWarning)
     try:
-        normalize(sys.stdin.buffer.read(10 * 1024 * 1024))
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        sys.exit(normalize(sys.stdin.buffer.read(10 * 1024 * 1024)))
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+        sys.exit(3)
+    except (OSError, ValueError, SyntaxError):
         sys.exit(2)

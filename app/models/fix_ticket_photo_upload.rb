@@ -17,7 +17,7 @@ class FixTicketPhotoUpload
     unless policy.current? || policy.global? || policy.scope.any? { |ticket| FixTicketPolicy.new(member, ticket).note? }
       raise Error::Forbidden.new
     end
-    raise ToolPhotoFile::Invalid unless upload_id.is_a?(String) && upload_id.match?(/\A[a-zA-Z0-9_-]{12,100}\z/)
+    raise ToolPhotoFile::Invalid, :selection unless upload_id.is_a?(String) && upload_id.match?(/\A[a-zA-Z0-9_-]{12,100}\z/)
     key = Digest::SHA256.hexdigest("#{member.id}/#{upload_id}")
     existing = where(id: key).only(:photo_id).first
     return existing.photo_id if existing
@@ -37,6 +37,6 @@ class FixTicketPhotoUpload
       { actor_id: actor.id, photo_id: photo_id, claimed: false, expires_at: { '$gt' => Time.current } },
       { '$set' => { claimed: true, expires_at: 24.hours.from_now } },
       projection: { _id: 1 }, session: Mongoid::Threaded.get_session)
-    raise Error::UnprocessableEntity.new('Photo unavailable. Select the photo again.') unless result
+    raise FixTicketPhotoFailure::SelectionUnavailable.new(FixTicketPhotoFailure::SELECTION) unless result
   end
 end

@@ -11,6 +11,16 @@ RSpec.describe FixTicketService, requires_transactions: true do
   end
   let(:reporter) { member }
   let(:admin) { member(role: 'admin') }
+  it 'queues only a ticket ID after committed writes even when message enqueue fails' do
+    SystemConfig.set('slack_channel_tickets', '#repairs')
+    allow(Service::SlackConnector).to receive(:message_destination_mode).and_return('production')
+    allow(FixTicketDeliveryJob).to receive(:perform_later).and_raise('message enqueue unavailable')
+    allow(FixTicketSlackCanvasSyncJob).to receive(:perform_later)
+    ticket = report(reporter)
+    described_class.note!(id: ticket.id, actor: reporter, note: 'An update')
+    described_class.withdraw!(id: ticket.id, actor: reporter)
+    expect(FixTicketSlackCanvasSyncJob).to have_received(:perform_later).with(ticket.id.to_s).exactly(3).times
+  end
   it 'defaults donation identities to visible, respects opt-out, and preserves privacy on category edits' do
     donation = report(reporter, category: 'donation_offer')
     expect(donation.show_identity).to be(true)
@@ -135,7 +145,12 @@ RSpec.describe FixTicketService, requires_transactions: true do
     two = report(reporter, priority: 2)
     four = report(reporter, priority: 4)
     unrelated = report(member, priority: 1)
+    allow(FixTicketSlackCanvasSyncJob).to receive(:enqueue_for)
     fresh = report(reporter, priority: 1)
+    [one, two, fresh].each do |ticket|
+      expect(FixTicketSlackCanvasSyncJob).to have_received(:enqueue_for).with(ticket.id)
+    end
+    expect(FixTicketSlackCanvasSyncJob).not_to have_received(:enqueue_for).with(four.id)
     expect([fresh.priority, one.reload.priority, two.reload.priority, four.reload.priority, unrelated.reload.priority]).to eq([1, 2, 3, 4, 1])
   end
   it 'clears priority overflow and rejects manual changes' do

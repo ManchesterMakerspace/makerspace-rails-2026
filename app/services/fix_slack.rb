@@ -1,7 +1,7 @@
 class FixSlack
   INPUT_HINTS = {
     'title' => 'Give the problem a short, descriptive title.',
-    'description' => 'Describe the problem and where to find it. Free text may identify you.',
+    'description' => 'Describe the problem and its location. The Open Tickets canvas can show this text even on a private ticket. Text may identify you.',
     'category' => 'Choose the kind of problem, or clear a filter to include every category.',
     'shop_id' => 'Choose the workshop, No shop, or clear a filter to include all shops.',
     'tool_id' => 'Search for a catalog tool. On new reports, its shop takes precedence.',
@@ -23,21 +23,25 @@ class FixSlack
     'announce_to_slack' => 'Enable persistent shop/tool announcements using the designated summary.'
   }.freeze
   class << self
-    def workspace?(team)
-      expected = ENV['SLACK_TEAM_ID'].presence || Service::SlackConnector.slack_team_id
-      expected.present? && team == expected
-    end
+    def workspace_id = ENV['SLACK_TEAM_ID'].presence || Service::SlackConnector.slack_team_id
+    def workspace?(team) = team.present? && team == workspace_id
     def human_message?(message, team)
       [nil, 'file_share', 'thread_broadcast', 'me_message'].include?(message['subtype']) &&
         message.values_at('bot_id', 'bot_profile', 'app_id').none?(&:present?) &&
         message.values_at('team', 'team_id', 'user_team', 'source_team', 'author_team_id').compact.all? { |id| id == team }
     end
     def member!(payload)
-      raise Error::Forbidden.new unless workspace?(payload['team_id'] || payload.dig('team', 'id'))
+      team = payload['team_id'] || payload.dig('team', 'id')
+      raise Error::Forbidden.new('Slack did not identify your workspace. Run the command again.') if team.blank?
+      raise Error::Forbidden.new('The portal could not verify its Slack workspace. Contact an admin.') if workspace_id.blank?
+      raise Error::Forbidden.new('Run this command in the Slack workspace linked to the portal.') unless workspace?(team)
       id = payload['user_id'] || payload.dig('user', 'id')
-      raise Error::Forbidden.new if id.blank?
+      raise Error::Forbidden.new('Slack did not identify your account. Run the command again.') if id.blank?
       member = SlackUser.where(slack_id: id).first&.member
-      raise Error::Forbidden.new unless member && !%w[revoked inactive suspended].include?(member.status)
+      raise Error::Forbidden.new('Your Slack account is not linked to a portal member. Ask an admin to check the link.') unless member
+      if %w[revoked inactive suspended].include?(member.status)
+        raise Error::Forbidden.new("Your membership is #{member.status}. Contact an admin about your access.")
+      end
       member
     end
     def plain(text) = { type: 'plain_text', text: text.to_s.first(150) }
@@ -229,6 +233,9 @@ class FixSlack
       if counts.any?
         summary = counts.map { |status, count| "#{count} #{status}" }.join(', ')
         lines << "Photos in the portal · #{summary}"
+        event[:photos].each_with_index do |photo, index|
+          lines << "Photo #{index + 1} failed to upload. #{photo[:failureReason]}" if photo[:failureReason]
+        end
       end
       lines << "Slack file links in the portal · #{event[:fileLinks].size}" if event[:fileLinks].present?
       unless event[:kind] == 'slack_photo' && saved.zero?

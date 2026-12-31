@@ -19,6 +19,13 @@ and their event/bounty/reward references remain readable without renumbering.
 Deploy the mixed-ID backend before the frontend; do not reset the counter in
 an existing deployment. Sequence numbers need not be gap-free.
 
+Slack replies privately when the workspace is missing, unconfigured or wrong,
+the caller ID is missing, the member link is unavailable or membership is
+inactive, suspended or revoked. Opening a new report also checks for fully
+active membership and a future expiration date, with distinct instructions
+for a missing date, an expired membership and the open-ticket cap. A shop
+channel never grants or removes permission to file.
+
 Both `/fix` and `/fix-tickets` use `/slack/commands/fix`. Apply the updated Slack
 manifest to register the alias. A matching shop channel name or ID scopes the
 list filter. The new-report **Shop (optional)** dropdown is populated when the
@@ -100,6 +107,36 @@ Slack filter dialogs retain selected tool and assignee IDs when changing other f
 
 Configure the optional `SLACK_TICKETS_CHANNEL` only after testing the destination. Full ticket notes and shared pictures are visible to channel participants, including people who cannot open a private ticket. Shop/tool announcements are independently opt-in and contain designated summaries only.
 
+### Open Tickets in Slack
+
+For tickets without a shop, staff normally get a separate **RM Channel**
+notification. When **Fix Tickets Channel** resolves to that same destination,
+the central post or thread reply serves both purposes. A channel ID and its
+name count as one destination. Disabling central posts preserves RM alerts.
+
+With production Slack routing and two distinct, verified destinations, the bot
+attaches **Open Tickets** to **Fix Tickets Channel**. Everyone in the channel
+can read the titles and descriptions of all open, in-progress and
+waiting-for-parts tickets, including private ones. The canvas omits submitter
+details, photos and discussion. Free text can still identify someone. Review
+existing reports and channel membership before enabling this feature.
+
+Each title opens the specific portal ticket under the usual access checks.
+The same line lists shop, tool, status and creation and update times in Eastern
+time. Category and description follow on a separate line. New and reopened
+tickets go to the top. Changes update the existing entry. Resolving, rejecting
+or withdrawing a ticket removes it.
+
+Saving either channel setting requests a refresh. Disabling the feed or using
+one shared destination stops canvas maintenance. The bot leaves previous
+tabs intact, so review their access and remove obsolete copies in Slack.
+
+After deploying Rails and the workers, run **Reservation Canvas Rebuild** from
+**Jobs** to populate existing configurations. Check that the bot has channel
+access and the manifest's `canvases:read` and `canvases:write` scopes. Verify
+the title link, two-line layout, edit and removal in Slack. A full rebuild
+also runs at the end of the scheduled task.
+
 ### Attachments and repair evidence
 
 Use **Report a problem**, **Add note** or **Change status** in the portal or the corresponding private `/fix` and `/fix-tickets` forms. Attach up to three still JPEG/PNG images per submission, each at most 10 MiB and 25 megapixels. A new ticket still needs a title and description. Attach proof while resolving or use **Add note** afterward without reopening the ticket. A reporter who is also assigned must choose how to respond, even with pictures alone. Use the reporter role to keep an anonymous report anonymous. The bot uses a generic filename and a re-encoded JPEG stripped of metadata. Faces, labels and written content can still identify people.
@@ -107,6 +144,17 @@ Use **Report a problem**, **Add note** or **Change status** in the portal or the
 The portal stages each photo through authenticated `POST /api/fix_tickets/photos` using `uploadId` and raw `imageBase64`. Supply the returned `photoId` values as `photo_ids` with the ticket mutation, plus a stable `submission_key` for retries. The server claims these expiring, member-specific selections once in the ticket transaction. Invalid or reused references reject the submission. Individual processing failures leave the other pictures, valid text and status changes intact. A wholly failed photo-only submission leaves no blank public note. Check the ticket history for processing and failure indicators. Resubmit failed pictures through **Add note**. Linked senders can also receive a private failure notice.
 
 The delivery job creates or repairs the central root before sharing each processed picture as a file reply in that thread. With central publication disabled, the bot stores the photo privately. Ticket readers can enlarge photos in the portal. Slack detail links to the protected ticket. Bot-file deletion or retention leaves an unavailable marker. A transient read error can be retried.
+
+Each failed photo gets a numbered warning with the available safe cause.
+Staging failures return `failureReason`. For later failures the uploader
+alone can see this field in ticket details and the private Slack view.
+Direct thread contributors can receive a private notice without gaining
+ticket access. Check **Audit Log** under **Fix tickets** for
+`ticket_photo_upload_failed`, including failures before a ticket exists.
+The entry records the step, cause, and ticket number and position when
+available. It omits identity, IP, filenames, file references and raw errors.
+Known Slack codes such as `missing_scope` indicate a configuration problem.
+Check the app's file scopes and access to the destination channel.
 
 ### Direct replies and forwarded messages
 

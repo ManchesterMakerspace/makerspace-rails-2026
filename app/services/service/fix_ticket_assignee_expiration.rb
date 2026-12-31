@@ -17,6 +17,7 @@ module Service
         ticket.bounty_assignee_ids -= expired_ids
         ticket.status = "open" if ticket.assignee_ids.empty?
         ticket.save!
+        FixTicketSlackCanvasSyncJob.enqueue_for(ticket.id)
 
         field_changes = { "assignee_ids" => [before_assignee_ids, ticket.assignee_ids] }
         field_changes["status"] = [before_status, ticket.status] if before_status != ticket.status

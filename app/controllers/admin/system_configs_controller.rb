@@ -235,6 +235,7 @@ class Admin::SystemConfigsController < AdminController
 
     # A scan in progress was started with the old piece size; start the next one with the new size.
     Service::SlackUserSync.clear_live_conflicts_cache if key == SystemConfig::SLACK_CONFLICT_SCAN_SIZE
+    FixTicketSlackCanvasSyncJob.enqueue_for if %w[slack_channel_tickets slack_channel_rm].include?(key)
 
     # Audit log goes to logs channel for all setting changes.
     # volunteer_discount_id also posts to treasurer via notify_volunteer_discount_changed above —

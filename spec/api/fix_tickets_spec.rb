@@ -22,15 +22,33 @@ RSpec.describe 'Fix tickets', type: :request do
         run_test!
       end
       response('401', 'Session required') { before { sign_out member }; run_test! }
+      failure_schema = { type: :object, required: %w[error failureReason],
+        properties: { error: { type: :string }, failureReason: { type: :string, description: 'Safe, audited reason for this failed selection.' } } }
       response '403', 'Requires current membership or note access to an existing ticket' do
+        schema failure_schema
         before { member.set(expirationTime: 1.day.ago.to_i * 1000) }
         run_test!
       end
-      response('422', 'Invalid image or upload ID') { let(:image) { {} }; run_test! }
+      response('422', 'Invalid image or upload ID') { schema failure_schema; let(:image) { {} }; run_test! }
       response '503', 'Photo processing unavailable' do
+        schema failure_schema
         before { allow(ToolPhotoFile).to receive(:normalize).and_raise(ToolPhotoFile::Unavailable) }
         run_test!
       end
+    end
+  end
+
+  path '/fix_tickets/photo_failure' do
+    post 'Audit a browser-side ticket photo upload failure' do
+      tags 'Fix tickets'
+      security [sessionAuth: []]
+      consumes 'application/json'
+      parameter name: :failure, in: :body, schema: { type: :object, required: %w[code],
+        properties: { code: { type: :string, enum: FixTicketPhotoFailure::CLIENT_REASONS.keys } } }
+      let(:failure) { { code: 'network' } }
+      response('204', 'Browser failure recorded without file or member details') { run_test! }
+      response('401', 'Session required') { before { sign_out member }; run_test! }
+      response('422', 'Unknown failure code') { let(:failure) { { code: 'unknown' } }; run_test! }
     end
   end
 
@@ -437,7 +455,7 @@ RSpec.describe 'Fix tickets', type: :request do
       parameter name: :'X-Slack-Signature', in: :header, required: true, schema: { type: :string }
       parameter name: :payload, in: :body, required: true, schema: { type: :object,
         required: %w[team_id user_id trigger_id], properties: { text: { type: :string }, command: { type: :string, enum: ['/fix', '/fix-tickets'] }, channel_id: { type: :string }, channel_name: { type: :string }, team_id: { type: :string }, user_id: { type: :string }, trigger_id: { type: :string } } }
-      response('200', 'Private response; opens an authorized modal') do
+      response('200', 'Private response with authorized content or the specific workspace, Slack link, membership or reporting restriction') do
         schema type: :object, properties: { response_type: { type: :string, enum: ['ephemeral'] }, text: { type: :string }, blocks: { type: :array, items: { type: :object }, description: 'Private show results with ticket numbers and pagination actions.' } }, required: %w[response_type text]
         let(:'X-Slack-Request-Timestamp') { Time.now.to_i.to_s }
         let(:'X-Slack-Signature') { 'signature-tested-in-slack-request-specs' }
@@ -452,6 +470,47 @@ RSpec.describe 'Fix tickets', type: :request do
         it 'returns an ephemeral response from the root Slack route' do |example|
           post '/slack/commands/fix', params: { team_id: team_id, user_id: user_id, trigger_id: trigger_id }
           assert_response_matches_metadata(example.metadata)
+        end
+        context 'when checking the actual Slack caller' do
+          before do
+            allow(FixSlack).to receive(:member!).and_call_original
+            allow(FixSlack).to receive(:workspace_id).and_return(team_id)
+          end
+
+          def check_denied(text, reason, team: team_id, user: user_id)
+            post '/slack/commands/fix', params: { command: '/fix-tickets', text: text, team_id: team,
+              user_id: user, trigger_id: trigger_id, channel_name: 'woodworking' }
+            expect(response.parsed_body).to match('response_type' => 'ephemeral', 'text' => include(reason))
+            expect(response.body).not_to match(/Not permitted|T_TEST|U_TEST/)
+            expect(Service::SlackConnector).not_to have_received(:open_modal)
+          end
+
+          it 'explains missing and mismatched workspace and account links privately' do
+            check_denied('mine', 'identify your workspace', team: '')
+            check_denied('new', 'workspace linked', team: 'OTHER')
+            check_denied('mine', 'identify your account', user: '')
+            check_denied('mine', 'not linked')
+            SlackUser.create!(member_id: member.id, slack_id: user_id, invalidated_at: Time.current)
+            check_denied('new', 'not linked')
+            allow(FixSlack).to receive(:workspace_id).and_return(nil)
+            check_denied('mine', 'could not verify')
+          end
+
+          it 'distinguishes blocked memberships from expired or incomplete reporting eligibility' do
+            SlackUser.create!(member_id: member.id, slack_id: user_id)
+            %w[inactive suspended revoked].each do |status|
+              member.set(status: status)
+              check_denied('mine', "membership is #{status}")
+            end
+            member.set(status: 'pendingMember')
+            check_denied('new', 'not fully active')
+            member.set(status: 'activeMember', expirationTime: nil)
+            check_denied('new', 'no expiration date')
+            member.set(expirationTime: 1.day.ago.to_i * 1000)
+            check_denied('new', 'expired')
+            post '/slack/commands/fix', params: { text: 'mine', team_id: team_id, user_id: user_id, trigger_id: trigger_id }
+            expect(Service::SlackConnector).to have_received(:open_modal).once
+          end
         end
         ['woodworking', 'C12345678'].each do |configured_channel|
           it "opens new reports with the channel shop selected for #{configured_channel}" do |example|
