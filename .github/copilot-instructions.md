@@ -4,6 +4,10 @@ Read [the canonical AGENTS.md](../AGENTS.md) before working. This file is a
 self-contained summary, not an automatic import. Copilot support varies by surface.
 Update overlapping instructions here whenever the canonical handbook changes.
 
+- Before writing a fix or a feature, `git fetch origin` and branch from
+  `origin/master`, and run `gh pr list` to check that no open pull request,
+  drafts included, already covers it. Fetch again before opening or pushing to a
+  pull request. See "Before changing code" in [AGENTS.md](../AGENTS.md).
 - Stack: Ruby 3.4, Bundler from `Gemfile.lock`, Rails 8, Mongoid/MongoDB, Redis,
   and compiled React assets. Run `bundle install`. Inspect Git status, preserve
   existing changes, and use explicit working directories. React is independent

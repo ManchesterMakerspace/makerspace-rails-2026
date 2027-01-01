@@ -15,6 +15,20 @@ directory for each command. Backend-only work does not require a sibling checkou
 RSpec can use the UI stubs described in section 5.
 This is the canonical handbook; keep overlapping companion instructions aligned.
 
+### Before changing code
+
+Do both before writing a fix or a feature, in either repository:
+
+1. **Start from the latest `master`.** Run `git fetch origin` and branch from
+   `origin/master`, not from a local branch that may be stale. Fetch again before
+   opening a pull request or pushing to one, and check that the pull request is
+   still open.
+2. **Check that the work is not already in progress.** Run `gh pr list` for the
+   repository and read any open pull request, drafts included, that could cover
+   the same issue or touch the same files. `master` does not show unmerged work.
+   If one already addresses the issue, say so and help with that pull request
+   instead of writing a second one.
+
 | Tool | Entry point |
 | --- | --- |
 | Codex | Root `AGENTS.md` via [native discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md). Sessions launched from the enclosing workspace must explicitly read the applicable repository handbook before working there. |
