@@ -18,8 +18,11 @@ module Service
 
       # Other SDK endpoints also use this resolver. It raises a generic
       # SlackError when every conversations.list page succeeds but no name matches.
+      # It searches public channels only unless told otherwise, so a message posted
+      # to a private channel could never be edited, deleted or pinned by name.
       def conversations_id(options = {})
-        with_named_channel_logging('conversations_id', options) { super }
+        options = { id_types: 'public_channel,private_channel' }.merge(options)
+        with_named_channel_logging('conversations_id', options) { super(options) }
       end
 
       private

@@ -122,6 +122,43 @@ RSpec.describe 'Slack channel error logging' do
     end
   end
 
+  describe 'private channels' do
+    before { allow(Rails.env).to receive(:test?).and_return(false) }
+
+    # Slack returns private channels only when the lookup asks for them.
+    def list_private_channel
+      stubs.post('/api/conversations.list') do |env|
+        types = Faraday::Utils.parse_nested_query(env.body)['types'].to_s.split(',')
+        channels = types.include?('private_channel') ? [{ id: 'G12345678', name: 'members_relations' }] : []
+        [200, { 'Content-Type' => 'application/json' }, { ok: true, channels: channels }.to_json]
+      end
+    end
+
+    def accept_request(operation)
+      requests = []
+      stubs.post("/api/#{operation}") do |env|
+        requests << Faraday::Utils.parse_nested_query(env.body)
+        [200, { 'Content-Type' => 'application/json' }, { ok: true }.to_json]
+      end
+      requests
+    end
+
+    {
+      'chat.update' => -> { connector.update_slack_message('#members_relations', '123.456', 'Changed') },
+      'chat.delete' => -> { connector.delete_slack_message('#members_relations', '123.456') },
+      'pins.add' => -> { connector.pin_slack_message('#members_relations', '123.456') }
+    }.each do |operation, action|
+      it "finds a private channel by name for #{operation}" do
+        list_private_channel
+        requests = accept_request(operation)
+
+        instance_exec(&action)
+
+        expect(requests.map { |request| request.fetch('channel') }).to eq(['G12345678'])
+      end
+    end
+  end
+
   it 'reports SDK name resolution failures for other channel operations' do
     list_channels([])
     expect do

@@ -957,6 +957,10 @@ member eligibility, availability, prerequisites, duplicates and selected-request
 state are rechecked under the shared per-member/tool lock. `ToolCheckout` closes
 the selected request in its callback and retains users-channel invitations;
 notifications and audit logging are best effort after creation.
+A failed step is reported as `Checkout notification failed` with the error class
+and, where known, the checkout ID, request ID and step. Only Slack's error code is
+included as a message; other exception messages are left out because they can
+quote member details.
 
 `ToolCheckoutReinstatement` is a synchronous request-time service (no job or task) behind
 `POST /api/admin/tool_checkouts/:id/reinstate`. Under the same per-member/tool lock it creates a new
@@ -1368,7 +1372,10 @@ Rails shares it within the response. This adds no new policy directives or jobs.
 
 `Service::SlackConnector::ChannelErrorLogging` covers the Slack SDK's HTTP
 requests and channel-name lookup for both `SlackConnector.client` and
-`admin_client`, including direct SDK calls. Each `channel_not_found` error,
+`admin_client`, including direct SDK calls. The lookup searches public and private
+channels (the SDK's default is public only), so a message in a private channel the
+bot belongs to can be edited, deleted or pinned by channel name. This needs the
+`groups:read` scope. Each `channel_not_found` error,
 including a generic `SlackError` with that code, writes a `[SlackChannelNotFound]`
 JSON diagnostic to stderr and Rails logs with the API operation, destination mode,
 and actual channel arguments (`channel`, `channel_id`, `channels`, `channel_ids`).

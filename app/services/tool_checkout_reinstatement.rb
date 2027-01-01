@@ -55,7 +55,9 @@ class ToolCheckoutReinstatement
     CheckoutCreation.notify do
       ToolCheckoutSlackCanvasSyncJob.perform_later(checkout.tool.shop_id.to_s, checkout.id.to_s, "add")
     end
-    Array(checkout.reconciled_requests).each { |request| CheckoutCreation.notify { request.refresh_closed_announcement } }
+    Array(checkout.reconciled_requests).each do |request|
+      CheckoutCreation.notify(checkout_id: checkout.id.to_s, request_id: request.id.to_s) { request.refresh_closed_announcement }
+    end
     CheckoutCreation.notify { checkout.invite_member_to_users_channel }
     CheckoutCreation.notify { checkout.send_checkout_slack_notification }
     CheckoutCreation.notify do

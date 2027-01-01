@@ -139,7 +139,9 @@ class ToolGroupCheckout
       # still need their closed status reflected in Slack.
       next if group_id && result[:checkouts].any? && request.tool_group_id.to_s == group_id
       snapshot = request.tool_group_id.to_s == group_id ? result[:notification_snapshot] : nil
-      CheckoutCreation.notify { request.refresh_closed_announcement(notification_snapshot: snapshot) }
+      CheckoutCreation.notify(request_id: request.id.to_s) do
+        request.refresh_closed_announcement(notification_snapshot: snapshot)
+      end
     end
   end
 
