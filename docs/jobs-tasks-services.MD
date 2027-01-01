@@ -1366,6 +1366,16 @@ The [content security policy initializer](../config/initializers/content_securit
 generates a nonce per request for the shell's shortcode and appearance scripts.
 Rails shares it within the response. This adds no new policy directives or jobs.
 
+When a Slack SDK operation such as `chat.update` or `chat.delete` resolves a
+`#name`, both shared clients request public and private channels from
+`conversations.list` by default. Slack otherwise lists only public channels.
+Results depend on the calling token's visibility (`channels:read` for public
+channels and `groups:read` for private channels the caller belongs to).
+An explicit SDK `id_types` filter takes precedence. Channel IDs bypass this
+lookup. Separately, `SlackChannelCache` scans only public channels during
+refresh and rebuild. The admin fallback in `SlackChannelAssignment` can also
+cache the ID and name of an individually resolved private channel.
+
 `Service::SlackConnector::ChannelErrorLogging` covers the Slack SDK's HTTP
 requests and channel-name lookup for both `SlackConnector.client` and
 `admin_client`, including direct SDK calls. Each `channel_not_found` error,
