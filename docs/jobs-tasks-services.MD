@@ -957,6 +957,10 @@ member eligibility, availability, prerequisites, duplicates and selected-request
 state are rechecked under the shared per-member/tool lock. `ToolCheckout` closes
 the selected request in its callback and retains users-channel invitations;
 notifications and audit logging are best effort after creation.
+A failed step is reported as `Checkout notification failed` with the error class
+and, where known, the checkout ID, request ID and step. Only Slack's error code is
+included as a message; other exception messages are left out because they can
+quote member details.
 
 `ToolCheckoutReinstatement` is a synchronous request-time service (no job or task) behind
 `POST /api/admin/tool_checkouts/:id/reinstate`. Under the same per-member/tool lock it creates a new

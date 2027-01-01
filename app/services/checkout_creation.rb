@@ -30,7 +30,11 @@ class CheckoutCreation
         ToolCheckoutSlackCanvasSyncJob.perform_later(checkout.tool.shop_id.to_s, checkout.id.to_s, 'add')
       end
     end
-    Array(checkout.reconciled_requests).each { |request| notify { request.refresh_closed_announcement } }
+    Array(checkout.reconciled_requests).each do |request|
+      notify(checkout_id: checkout.id.to_s, request_id: request.id.to_s, step: "request_announcement") do
+        request.refresh_closed_announcement
+      end
+    end
     if defer_notifications
       CheckoutNotificationJob.enqueue("approval", checkout.id)
     else
@@ -75,17 +79,18 @@ class CheckoutCreation
   end
 
   def self.deliver_notifications(checkout, invite: false)
+    details = { checkout_id: checkout.id.to_s }
     if checkout.active?
-      notify { checkout.invite_member_to_users_channel } if invite
-      notify { checkout.send_checkout_slack_notification }
-      notify { checkout.announce_checkout_success }
+      notify(details.merge(step: "users_channel_invite")) { checkout.invite_member_to_users_channel } if invite
+      notify(details.merge(step: "member_dm")) { checkout.send_checkout_slack_notification }
+      notify(details.merge(step: "announcement")) { checkout.announce_checkout_success }
     end
-    notify do
+    notify(details.merge(step: "request_reminder")) do
       ToolCheckoutRequest.where(checked_out_id: checkout.id, reminder_open: true).each do |request|
         CheckoutRequestReminder.finalize!(request)
       end
     end
-    notify do
+    notify(details.merge(step: "audit_log")) do
       Service::AuditLogger.log(log_type: "member", event_type: "tool_checkout_created",
         resource_type: "ToolCheckout", resource_id: checkout.id, actor: checkout.approved_by, subject: checkout.member,
         after_snapshot: { member_id: checkout.member_id.to_s, tool_id: checkout.tool_id.to_s,
@@ -97,11 +102,16 @@ class CheckoutCreation
     checkout
   end
 
-  def self.notify
+  # details names the records and step, so a report can be traced. Only Slack's
+  # messages are included: they are error codes, while other exceptions can
+  # quote member details.
+  def self.notify(details = {})
     yield
   rescue => error
     begin
-      Service::ErrorReporter.notify("Checkout notification failed", context: { error_class: error.class.name })
+      context = { error_class: error.class.name }
+      context[:error_message] = error.message if error.is_a?(Slack::Web::Api::Errors::SlackError)
+      Service::ErrorReporter.notify("Checkout notification failed", context: context.merge(details))
     rescue
       Rails.logger.warn("[Checkout] notification reporting failed")
     end
