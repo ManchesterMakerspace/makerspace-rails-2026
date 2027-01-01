@@ -148,3 +148,26 @@ RSpec.describe CheckoutCreation do
   end
 
 end
+
+RSpec.describe CheckoutCreation, ".notify" do
+  before { allow(Service::ErrorReporter).to receive(:notify) }
+
+  it "reports the Slack error code with the records being updated" do
+    described_class.notify(checkout_id: "c1", request_id: "r1") do
+      raise Slack::Web::Api::Errors::SlackError, "channel_not_found"
+    end
+
+    expect(Service::ErrorReporter).to have_received(:notify).with("Checkout notification failed", context: {
+      error_class: "Slack::Web::Api::Errors::SlackError", error_message: "channel_not_found",
+      checkout_id: "c1", request_id: "r1"
+    })
+  end
+
+  it "leaves other error messages out because they can quote member details" do
+    described_class.notify(checkout_id: "c1", step: "member_dm") { raise ArgumentError, "member@example.com" }
+
+    expect(Service::ErrorReporter).to have_received(:notify).with("Checkout notification failed", context: {
+      error_class: "ArgumentError", checkout_id: "c1", step: "member_dm"
+    })
+  end
+end

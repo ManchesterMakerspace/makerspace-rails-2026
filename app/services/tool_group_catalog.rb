@@ -58,7 +58,9 @@ class ToolGroupCatalog
       group
     end
     announcements.each do |request, snapshot|
-      CheckoutCreation.notify { request.refresh_closed_announcement(notification_snapshot: snapshot) }
+      CheckoutCreation.notify(request_id: request.id.to_s, step: 'request_announcement') do
+        request.refresh_closed_announcement(notification_snapshot: snapshot)
+      end
     end
     saved_group
   end
