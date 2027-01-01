@@ -75,10 +75,48 @@ RSpec.describe 'Slack channel error logging' do
     end.to output(a_string_including('"channel":"C12345678"', '"operation":"chat.delete"')).to_stderr
   end
 
+  it 'respects an explicit public-only lookup on the shared client' do
+    stubs.post('/api/conversations.list') do |env|
+      expect(Faraday::Utils.parse_nested_query(env.body)['types']).to eq('public_channel')
+      [200, { 'Content-Type' => 'application/json' },
+        { ok: true, channels: [{ id: 'C12345678', name: 'wood-shop' }] }.to_json]
+    end
+
+    result = client.conversations_id(channel: '#wood-shop', id_types: 'public_channel')
+    expect(result['channel']['id']).to eq('C12345678')
+  end
+
   describe 'checkout announcement edits' do
     before do
       allow(Rails.env).to receive(:test?).and_return(false)
       allow(connector).to receive(:send_slack_message).and_call_original
+    end
+
+    it 'updates the original message when the private channel appears on a later page' do
+      stubs.post('/api/conversations.list') do |env|
+        query = Faraday::Utils.parse_nested_query(env.body)
+        types = query.fetch('types', 'public_channel').split(',')
+        expect(types).to include('public_channel')
+        channels = []
+        if query['cursor'] == 'next' && types.include?('private_channel')
+          channels << { id: 'G12345678', name: 'members_relations', is_private: true }
+        end
+        cursor = query['cursor'].blank? ? 'next' : ''
+        [200, { 'Content-Type' => 'application/json' },
+          { ok: true, channels: channels, response_metadata: { next_cursor: cursor } }.to_json]
+      end
+      edits = []
+      stubs.post('/api/chat.update') do |env|
+        edits << Faraday::Utils.parse_nested_query(env.body)
+        [200, { 'Content-Type' => 'application/json' }, { ok: true }.to_json]
+      end
+
+      connector.update_slack_message('#members_relations', '123.456', 'Checkout completed')
+
+      expect(edits).to contain_exactly(hash_including('channel' => 'G12345678',
+        'ts' => '123.456', 'text' => 'Checkout completed'))
+      expect(edits.first).not_to have_key('id_types')
+      expect(connector).not_to have_received(:send_slack_message)
     end
 
     [

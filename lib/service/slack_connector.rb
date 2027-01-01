@@ -6,6 +6,7 @@ module Service
     mattr_accessor :slack_team_id
     mattr_accessor :slack_workspace_urls, default: {}
     SLACK_RATE_LIMIT_MAX_RETRIES = 5
+    CHANNEL_TYPES = 'public_channel,private_channel'.freeze
 
     # Wrap the SDK's shared request boundary, including direct client calls and
     # admin APIs. Capture channel arguments before the SDK compacts nil values.
@@ -16,10 +17,13 @@ module Service
         with_named_channel_logging('chat.update', options) { super }
       end
 
-      # Other SDK endpoints also use this resolver. It raises a generic
-      # SlackError when every conversations.list page succeeds but no name matches.
+      # Slack defaults conversations.list to public channels, even for a bot
+      # in the private channel. Set the default on the SDK lookup only so the
+      # option never reaches chat.update or other endpoints that resolve #names.
       def conversations_id(options = {})
-        with_named_channel_logging('conversations_id', options) { super }
+        with_named_channel_logging('conversations_id', options) do
+          super({ id_types: CHANNEL_TYPES }.merge(options))
+        end
       end
 
       private
@@ -220,7 +224,7 @@ module Service
       loop do
         response = with_rate_limit_retry("conversations.list") do
           client.conversations_list(
-            types: 'public_channel,private_channel',
+            types: CHANNEL_TYPES,
             exclude_archived: true,
             limit: 200,
             cursor: cursor
