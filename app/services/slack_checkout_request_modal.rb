@@ -3,8 +3,10 @@ class SlackCheckoutRequestModal
 
   class << self
     def build(shop, member, response_url: nil)
-      tools = eligible_tools(shop, member) + CheckoutInteractionQuery.new(member: member, shop: shop).requestable_groups
-      raise ::Error::UnprocessableEntity.new("This shop has no tools you can request") if tools.empty?
+      query = CheckoutInteractionQuery.new(member: member, shop: shop)
+      options = query.request_tool_options
+      tools = options.tools + query.requestable_groups
+      raise ::Error::UnprocessableEntity.new(empty_message(options.coverage)) if tools.empty?
       raise ::Error::UnprocessableEntity.new("This shop has more than 100 eligible tools; use the Member Portal") if tools.length > MAX_OPTIONS
 
       {
@@ -39,6 +41,19 @@ class SlackCheckoutRequestModal
     end
 
     private
+
+    def empty_message(coverage)
+      case coverage
+      when :checked_out
+        "Congratulations! You're already checked out on all tools in this shop."
+      when :requested
+        "You already have open checkout requests for all tools in this shop."
+      when :mixed
+        "You're already checked out on some tools in this shop and have open checkout requests for the rest."
+      else
+        "This shop has no tools you can request"
+      end
+    end
 
     def plain(text)
       { type: "plain_text", text: text, emoji: true }

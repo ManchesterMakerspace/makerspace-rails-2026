@@ -19,9 +19,33 @@ RSpec.describe SlackCheckoutRequestModal do
     expect(note_block.dig(:element, :max_length)).to eq(128)
   end
 
-  it "does not offer tools the member already has checked out" do
+  it "congratulates the member when all checkout-required tools are covered" do
     tool = create(:tool, shop: shop, open: false)
     create(:tool_checkout, member: member, tool: tool)
+    create(:tool, shop: shop, open: true)
+    create(:tool, shop: shop, disabled: true, open: false)
+
+    expect { described_class.build(shop, member) }
+      .to raise_error(Error::UnprocessableEntity, "Congratulations! You're already checked out on all tools in this shop.")
+  end
+
+  it "recognizes open requests for every tool" do
+    ToolCheckoutRequest.create!(member: member, tool: create(:tool, shop: shop, open: false), status: "open")
+
+    expect { described_class.build(shop, member) }
+      .to raise_error(Error::UnprocessableEntity, "You already have open checkout requests for all tools in this shop.")
+  end
+
+  it "keeps the no-tools message when no tool requires checkout" do
+    create(:tool, shop: shop, open: true)
+
+    expect { described_class.build(shop, member) }
+      .to raise_error(Error::UnprocessableEntity, "This shop has no tools you can request")
+  end
+
+  it "does not count a revoked checkout as covering a tool" do
+    tool = create(:tool, shop: shop, open: false)
+    create(:tool_checkout, member: member, tool: tool, revoked_at: Time.current)
 
     expect { described_class.build(shop, member) }
       .to raise_error(Error::UnprocessableEntity, "This shop has no tools you can request")
