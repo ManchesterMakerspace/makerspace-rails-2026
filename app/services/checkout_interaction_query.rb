@@ -59,16 +59,24 @@ class CheckoutInteractionQuery
   end
 
   def requestable_tools
+    request_tool_options.tools
+  end
+
+  RequestToolOptions = Data.define(:tools, :coverage)
+
+  def request_tool_options
     candidates = tools.where(:disabled.ne => true, :open.ne => true)
       .collation(COLLATION).order_by(name: :asc, id: :asc).includes(:shop).to_a
     active_ids = ToolCheckout.valid_at.where(member_id: @member.id).pluck(:tool_id).map(&:to_s).to_set
     existing_ids = active_ids | ToolCheckout.blocking_revoked_tool_ids(@member.id).to_set
     request_ids = ToolCheckoutRequest.where(member_id: @member.id, status: "open").pluck(:tool_id).map(&:to_s).to_set
-    candidates.select do |tool|
+    eligible = candidates.select do |tool|
       ToolCheckoutRequestEligibility.new(member: @member, tool: tool,
         checkout_tool_ids: existing_ids, active_checkout_tool_ids: active_ids,
         open_request_tool_ids: request_ids).eligible?
     end
+    coverage = request_coverage(candidates, active_ids, request_ids) if eligible.empty?
+    RequestToolOptions.new(eligible, coverage)
   end
 
   def active_checkouts
@@ -136,6 +144,17 @@ class CheckoutInteractionQuery
   end
 
   private
+
+  def request_coverage(candidates, active_ids, request_ids)
+    return if candidates.empty? || @shop&.disabled?
+
+    ids = candidates.to_set { |tool| tool.id.to_s }
+    remaining = ids - active_ids
+    return :checked_out if remaining.empty?
+    return unless (remaining - request_ids).empty?
+
+    remaining.size == ids.size ? :requested : :mixed
+  end
 
   def listing_tools
     scope = tools.where(:disabled.ne => true, :open.ne => true,

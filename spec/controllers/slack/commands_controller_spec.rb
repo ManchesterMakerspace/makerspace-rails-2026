@@ -196,6 +196,21 @@ RSpec.describe Slack::CommandsController, type: :controller do
       expect(response.parsed_body.fetch("text")).to include("Processing your request for *Bandsaw*")
     end
 
+    it "privately reports checkouts and open requests covering the shop without opening a modal" do
+      create(:tool_checkout, member: member, tool: tool)
+      ToolCheckoutRequest.create!(member: member, tool: create(:tool, shop: shop, open: false), status: "open")
+      body = { text: "request", user_id: "U123", channel_name: "woodshop", trigger_id: "trigger" }
+      sign_request!(body)
+      expect(Service::SlackConnector).not_to receive(:open_modal)
+
+      post :checkout, params: body
+
+      expect(response.parsed_body).to include(
+        "response_type" => "ephemeral",
+        "text" => "You're already checked out on some tools in this shop and have open checkout requests for the rest."
+      )
+    end
+
     it "resolves a checkout request shop from the Slack channel ID" do
       shop.update!(slack_channel: "C12345678")
       request_params = {

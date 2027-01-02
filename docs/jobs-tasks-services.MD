@@ -933,6 +933,12 @@ indexes and no blocking sort. Adding `open` reduced fetched documents from 514
 to 343; both plans examined 601 keys. These fixture results justify the additional
 availability field, but are not a production workload benchmark.
 
+`SlackCheckoutRequestModal` handles the shop-channel `/checkout request` selector
+synchronously. If no tool or group is selectable, it uses the active checkouts
+and open tool requests already loaded by `CheckoutInteractionQuery` to explain
+full coverage (checkouts, requests, or both) privately. Empty shops and tools
+blocked for other reasons keep the no-tools reply. No request is created.
+
 `SlackCheckoutRequestJob` handles named `/checkout request` commands and
 resolves shops from either the Slack channel ID or normalized channel name. It uses
 an exact, case-insensitive tool-name match so similarly named tools cannot be
