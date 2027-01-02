@@ -1532,7 +1532,8 @@ and `CheckoutNotificationJob` (`decline` action) DMs the requester and edits the
 request closes, a shared reminder is rebuilt from the still-open participants in that exact post.
 It retains the final-warning date until all requests close, then reports none still waiting.
 Single-request reminders show the outcome. Failed or contended edits stay eligible for the
-daily scan through `reminder_open`.
+daily scan through `reminder_open`. A post deleted in Slack (`message_not_found`) is the
+exception: it is marked finalized and not retried.
 
 ### Email bounce alerts
 

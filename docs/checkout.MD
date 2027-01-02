@@ -413,7 +413,8 @@ request. The channel announcement identifies the timeout. The cap
 counts reminders actually posted, so a request that is already old when this ships still gets all
 three first. Approval, decline, timeout or cancellation removes that tool from each shared
 reminder. When the last request closes, the post says none are still waiting. A single-request
-post shows the outcome. See the [checkout notification job inventory](jobs-tasks-services.MD)
+post shows the outcome. If a reminder post has been deleted in Slack there is nothing to edit,
+so it is treated as resolved and not retried. See the [checkout notification job inventory](jobs-tasks-services.MD)
 and the [approver wiki update for release](wiki-grouped-checkout-reminders.patch).
 
 ## Checking a member out by fob tap
