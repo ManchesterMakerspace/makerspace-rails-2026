@@ -155,10 +155,11 @@ GEM
     ffi (1.17.4-x86_64-darwin)
     ffi (1.17.4-x86_64-linux-gnu)
     ffi (1.17.4-x86_64-linux-musl)
-    git (5.6.0)
-      activesupport (>= 5.0)
-      addressable (~> 2.8)
-      process_executer (~> 4.1)
+    git (6.1.2)
+      activesupport (>= 7.0.9)
+      addressable (~> 2.9)
+      logger (~> 1.6)
+      process_executer (~> 4.1, >= 4.1.2)
       rchardet (~> 1.9)
     gli (2.22.2)
       ostruct
@@ -314,7 +315,8 @@ GEM
     prism (2.3.0-x86_64-darwin)
     prism (2.3.0-x86_64-linux-gnu)
     prism (2.3.0-x86_64-linux-musl)
-    process_executer (4.1.1)
+    process_executer (4.1.5)
+      logger (~> 1.5)
       track_open_instances (~> 0.1)
     pstore (0.3.0)
     public_suffix (7.1.0)
@@ -463,7 +465,7 @@ GEM
       sprockets (>= 3.0.0)
     thor (1.5.0)
     timeout (0.6.1)
-    track_open_instances (0.1.15)
+    track_open_instances (0.1.16)
     trailblazer-option (0.1.2)
     tsort (0.2.0)
     tzinfo (2.0.6)
@@ -517,7 +519,7 @@ DEPENDENCIES
   dotenv-rails
   factory_bot_rails (~> 6.0)
   faraday (~> 2.17)
-  git (~> 5.6)
+  git (~> 6.1)
   google-apis-admin_directory_v1
   google-apis-calendar_v3
   google-apis-drive_v3
@@ -615,7 +617,7 @@ CHECKSUMS
   ffi (1.17.4-x86_64-darwin) sha256=aa70390523cf3235096cf64962b709b4cfbd5c082a2cb2ae714eb0fe2ccda496
   ffi (1.17.4-x86_64-linux-gnu) sha256=9d3db14c2eae074b382fa9c083fe95aec6e0a1451da249eab096c34002bc752d
   ffi (1.17.4-x86_64-linux-musl) sha256=3fdf9888483de005f8ef8d1cf2d3b20d86626af206cbf780f6a6a12439a9c49e
-  git (5.6.0) sha256=f10227e352b12804ae6c1947b520f6fb027261c5952e93dafcb08ba7cad65363
+  git (6.1.2) sha256=8bcabfd01345a0d17c16dfb7f9d6a3fe4c170946fa8150486cace368fce97515
   gli (2.22.2) sha256=580e8d6c88b0f0f0cb8e8b2ca18c3485ed0f742cece855de46bf8e36202f5db0
   globalid (1.4.0) sha256=037f12fbf1d9d7a014d501c2d5c77356fd4ddd96d7a7991d6700bba96706f427
   google-apis-admin_directory_v1 (0.84.0) sha256=0fd512e323d913e073165f912c568727a708882729889bd87105eaeef9baccf3
@@ -688,7 +690,7 @@ CHECKSUMS
   prism (2.3.0-x86_64-darwin) sha256=0d4c420f30979e0f4596f154627b8b869df1e0a01676887059185c227463ab78
   prism (2.3.0-x86_64-linux-gnu) sha256=c8773b11d91c60c8dd93d5933fe964cea754b0450dfa968456fa559bb8653839
   prism (2.3.0-x86_64-linux-musl) sha256=e431e11aa598aef88563449db6f58bb60217634be1721f662af8d8a3e4d4261c
-  process_executer (4.1.1) sha256=02e93624eb984c94282a892084781d8343d39198b983a25753c862c228f1786e
+  process_executer (4.1.5) sha256=e338925b5e82735e17a20c94a625a6d51412b893893a7507816649c2fc47bba9
   pstore (0.3.0) sha256=97888d57cdc8b99b3587dde5e1d01fc5ca4a9124dfeb2afb84e3dd982e78f829
   public_suffix (7.1.0) sha256=065ce917c650e71ed3b79f29f950cc64bcec8bf360baf664e0d850a8f3d79db9
   puma (8.2.1) sha256=cc7dd32aa23331099407b3337600bc6e51612e6f7a0cc7d413f0e1e1fafed7b0
@@ -739,7 +741,7 @@ CHECKSUMS
   sprockets-rails (3.5.2) sha256=a9e88e6ce9f8c912d349aa5401509165ec42326baf9e942a85de4b76dbc4119e
   thor (1.5.0) sha256=e3a9e55fe857e44859ce104a84675ab6e8cd59c650a49106a05f55f136425e73
   timeout (0.6.1) sha256=78f57368a7e7bbadec56971f78a3f5ecbcfb59b7fcbb0a3ed6ddc08a5094accb
-  track_open_instances (0.1.15) sha256=7f0e48821e6b4c881daaa40fb1583e308937c22a9c84883c150b399c3b5c3029
+  track_open_instances (0.1.16) sha256=e2ef4bd28cfa149d5b6f5e38b69055a37d1405a7e5d9dfebb98222de18244a1d
   trailblazer-option (0.1.2) sha256=20e4f12ea4e1f718c8007e7944ca21a329eee4eed9e0fa5dde6e8ad8ac4344a3
   tsort (0.2.0) sha256=9650a793f6859a43b6641671278f79cfead60ac714148aabe4e3f0060480089f
   tzinfo (2.0.6) sha256=8daf828cc77bcf7d63b0e3bdb6caa47e2272dcfaf4fbfe46f8c3a9df087a829b
