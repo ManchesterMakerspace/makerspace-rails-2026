@@ -70,6 +70,25 @@ RSpec.describe CheckoutRequestReminder do
     expect(Service::SlackConnector).not_to have_received(:send_slack_message)
   end
 
+  it "resolves each request of a shared post that was deleted in Slack" do
+    other_tool = create(:tool, shop: shop, name: "Drill Press")
+    other = ToolCheckoutRequest.create!(member: requester, tool: other_tool, request_date: requested_at)
+    described_class.deliver_due!(ToolCheckoutRequest.where(status: "open"), now: requested_at + 5.days)
+    expect(Service::SlackConnector).to have_received(:send_slack_message).once
+    allow(Service::SlackConnector).to receive(:update_slack_message)
+      .and_raise(Slack::Web::Api::Errors::MessageNotFound.new("message_not_found"))
+
+    request.update!(status: "deleted")
+    described_class.finalize!(request)
+    expect(request.reload.reminder_open).to be(false)
+    expect(other.reload.reminder_open).to be(true)
+
+    other.update!(status: "deleted")
+    described_class.finalize!(other)
+    expect(other.reload.reminder_open).to be(false)
+    expect(other.reminders.fetch("1")).to include("finalized" => true)
+  end
+
   describe ".finalize!" do
     before { described_class.remind!(request, now: requested_at + 5.days) }
 
@@ -104,6 +123,35 @@ RSpec.describe CheckoutRequestReminder do
 
       expect { described_class.finalize!(request) }.to raise_error("Slack unavailable")
       expect(request.reload.reminder_open).to be(true)
+    end
+
+    it "stops retrying when the post was deleted in Slack" do
+      request.update!(status: "deleted")
+      allow(Service::SlackConnector).to receive(:update_slack_message)
+        .and_raise(Slack::Web::Api::Errors::MessageNotFound.new("message_not_found"))
+
+      expect { described_class.finalize!(request) }.not_to raise_error
+      expect(request.reload.reminder_open).to be(false)
+      expect(request.reminders.fetch("1")).to include("finalized" => true)
+
+      described_class.finalize!(request)
+      expect(Service::SlackConnector).to have_received(:update_slack_message).once
+    end
+
+    it "still edits the later posts when an earlier one was deleted" do
+      described_class.remind!(request, now: requested_at + 10.days)
+      request.update!(status: "deleted")
+      edits = 0
+      allow(Service::SlackConnector).to receive(:update_slack_message) do
+        edits += 1
+        raise Slack::Web::Api::Errors::MessageNotFound.new("message_not_found") if edits == 1
+      end
+
+      described_class.finalize!(request)
+
+      expect(edits).to eq(2)
+      expect(request.reload.reminders.values.map { |receipt| receipt["finalized"] }).to eq([true, true])
+      expect(request.reminder_open).to be(false)
     end
   end
 end

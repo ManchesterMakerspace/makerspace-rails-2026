@@ -114,6 +114,11 @@ module CheckoutRequestReminder
         begin
           Service::SlackConnector.update_slack_message(receipt['channel'], receipt['ts'], text, resolved_channel: true)
           check.call
+        rescue Slack::Web::Api::Errors::MessageNotFound
+          # Someone deleted the post in Slack, so there is nothing left to edit.
+          # Record it as finalized below; retrying could never succeed.
+          Rails.logger.warn("[CheckoutRequestReminder] reminder post already deleted request=#{request.id} reminder=#{key}")
+          check.call
         rescue
           # An uncertain or late chat.update can land after another worker's
           # final edit. Make the latest state eligible for reconciliation again.
