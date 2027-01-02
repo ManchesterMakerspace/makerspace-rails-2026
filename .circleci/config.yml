@@ -69,57 +69,14 @@ jobs:
               puts 'Indexes created'
             "
       - run:
-          name: Clear React cache
-          command: rm -rf tmp/makerspace-react && echo "React cache cleared"
+          name: Create stub UI assets for RSpec
+          command: |
+            mkdir -p app/assets/builds
+            touch app/assets/builds/makerspace-react.js app/assets/builds/makerspace-react.css
       - run:
-          name: E2E
-          command: bundle exec rake integration
-          no_output_timeout: 30m
-      - run:
-          name: UT
+          name: Run RSpec
           command: bundle exec rspec
-      - store_artifacts:
-          path: ./tmp/makerspace-react/tmp/screenshots
-  publish:
-    docker:
-      - image: cimg/ruby:3.2.9-browsers
-        auth:
-          username: $DOCKERHUB_USERNAME
-          password: $DOCKERHUB_PASSWORD
-    resource_class: large
-    steps:
-      - checkout
-      - run:
-          name: Install Bundler
-          command: |
-            gem install bundler
-            bundle -v
-      - restore_cache:
-          keys:
-            - bundle-v3-{{ checksum "Gemfile.lock" }}
-            - bundle-v3-
-      - run:
-          name: Bundle install
-          command: |
-            bundle config set path vendor/bundle
-            bundle install --jobs 4 --retry 3
-      - save_cache:
-          key: bundle-v3-{{ checksum "Gemfile.lock" }}
-          paths:
-            - vendor/bundle
-      - run:
-          name: Publish
-          command: |
-            git config --global user.email circleci@circleci
-            git config --global user.name CircleCI
-            bundle exec rake publish
 workflows:
   workflow:
     jobs:
       - build
-      - publish:
-          filters:
-            branches:
-              only: master
-          requires:
-            - build

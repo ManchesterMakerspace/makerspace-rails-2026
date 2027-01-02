@@ -46,12 +46,15 @@ Update overlapping instructions here whenever the canonical handbook changes.
   effects, status tracking, and failure behavior.
 - For endpoint changes, update executable `spec/api` specs, run affected examples,
   run `bundle exec rake rswag:specs:swaggerize`, and include
-  `swagger/v1/swagger.json`. TypeScript client publication is a separate release.
+  `swagger/v1/swagger.json`. Coordinate [TypeScript client publication](../README.md#swagger)
+  and React dependency updates separately.
 - For consolidated portal routes and their Rails dependencies, check the React
   `tests/e2e/consolidated-routes.json` map and search other affected Playwright
   specs. Run the active cases for each affected actor and report results or
   missing prerequisites. Update the map and matching active and backup assertions
   when expected behavior changes.
+- Use [GitHub Actions CI](workflows/ci.yml) for Playwright. Manual runs accept a
+  `react_branch` input that defaults to `master`.
 - Data resets, production jobs, backfills, restores, and publishing are not routine
   validation. Use mocks/sandbox services. Rails-backed Playwright needs real
   Braintree sandbox credentials and resets disposable data; `RAILS_CONTAINER`

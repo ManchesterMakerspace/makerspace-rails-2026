@@ -7,10 +7,10 @@ The WelcomePi entrance display can use a bundled floorplan SVG by filename or lo
 # Development
 
 Use Ruby 3.4 and the Bundler version under `BUNDLED WITH` in
-[Gemfile.lock](Gemfile.lock) (currently 4.0.18). From this checkout:
+[Gemfile.lock](Gemfile.lock) (currently 2.6.9). From this checkout:
 
 ```sh
-gem install bundler -v 4.0.18
+gem install bundler -v 2.6.9
 bundle install
 ```
 
@@ -154,14 +154,10 @@ Install Pillow for the Python interpreter used by Rails (`python3-pil` for
 before running `npx playwright test` in that checkout. `RAILS_CONTAINER` uses its
 container environment without automatically forcing test mode.
 
-The older `bundle exec rake integration` task remains in
-[lib/tasks/integration.rake](lib/tasks/integration.rake). It fetches a pinned React
-commit (overridable through `REACT_COMMIT` with a full SHA), copies selected assets,
-resets/seeds data, starts Rails, and invokes `yarn e2e`. The current React manifest
-has no `e2e` script; this is not the default local Playwright recipe.
-[CircleCI](.circleci/config.yml) still references that integration task; it and
-[Travis](.travis.yml) retain older test/publication definitions. Their presence
-does not prove those external services or publication flows are active.
+To test a different React branch, run [CI](.github/workflows/ci.yml) manually
+with the `react_branch` input. It defaults to `master`. The legacy
+[CircleCI](.circleci/config.yml) and [Travis](.travis.yml) configurations omit
+browser tests and releases.
 
 For development mail previews, set `RAILS_ENV=development` and `TEST_MAIL=true`
 in the launching environment, then run `bundle exec rails s`. This selects the
@@ -175,8 +171,10 @@ For API changes, update executable specs under `spec/api/`, run affected example
 then regenerate with `bundle exec rake rswag:specs:swaggerize` and include
 `swagger/v1/swagger.json`. Start a configured development server with
 `bundle exec rails s` and visit `/api-docs` for the interactive specification.
-Publishing the separately maintained TypeScript API client is a separate release
-workflow; Swagger generation does not publish it.
+Swagger generation only updates the API specification. Coordinate any
+[TypeScript API client](https://github.com/ManchesterMakerspace/makerspace-ts-api-client)
+release and React dependency update separately. Rails CI does not create version
+tags or publish the client to npm.
 
 # Documentation
 

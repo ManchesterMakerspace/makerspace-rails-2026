@@ -41,10 +41,10 @@ Do both before writing a fix or a feature, in either repository:
 Current stack: Ruby 3.4, Rails 8, Mongoid/MongoDB, Redis, and Sprockets serving
 compiled React assets. [Gemfile](Gemfile), [Gemfile.lock](Gemfile.lock), and
 [GitHub Actions CI](.github/workflows/ci.yml) are command/version references.
-The lockfile records Ruby 3.4.5 and Bundler 4.0.18. From this repository root:
+The lockfile records Ruby 3.4.5 and Bundler 2.6.9. From this repository root:
 
 ```sh
-gem install bundler -v 4.0.18
+gem install bundler -v 2.6.9
 bundle install
 ```
 
@@ -296,8 +296,8 @@ routes/controllers/policies/serializers/specs through React wrappers, types,
 capabilities, and screens. Shared auth needs password/TOTP/session/CSRF tests on
 both sides; public resources also need visibility/format tests.
 For endpoint changes, follow the API row in section 4 and check UI consumers.
-Swagger generation does not publish `makerspace-ts-api-client`:
-[lib/tasks/publish.rake](lib/tasks/publish.rake) describes a separate release workflow.
+Treat [TypeScript client publication](README.md#swagger) as a separate release.
+Swagger generation only updates the API specification.
 Record required client publication/dependency upgrades and deployment order.
 
 For changes to a route covered by a consolidated Playwright scenario, including
@@ -333,13 +333,10 @@ guards do not replace selecting disposable databases and credentials.
 Use appropriate mocks/sandbox services for Slack, mail, Google, billing, and access.
 Do not run production jobs or release tasks as routine validation.
 
-The older [integration task](lib/tasks/integration.rake) fetches a pinned React
-commit (`REACT_COMMIT` accepts a full SHA override), copies selected assets,
-resets/seeds data, starts Rails, and invokes `yarn e2e`. Current React has no such
-script. This differs from GitHub Actions Playwright; do not use it as the default
-local E2E recipe. [CircleCI](.circleci/config.yml) and [Travis](.travis.yml) remain
-historical/alternate definitions with publishing steps; their presence does not
-establish that external CI services or automatic publication are active.
+Use [GitHub Actions CI](.github/workflows/ci.yml) for browser tests. Manual
+runs accept a `react_branch` input that defaults to `master`. The legacy
+[CircleCI](.circleci/config.yml) and [Travis](.travis.yml) configurations
+omit browser tests, version tagging, and client publication.
 Keep unrelated workflow/configuration repairs out of documentation changes.
 
 For an index change, inspect Mongoid definitions and relevant task/model specs,
