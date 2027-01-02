@@ -1358,6 +1358,17 @@ dry run. Run production commands only when the task's effect is wanted.
 | `documents:download` | `RAILS_ENV=production bundle exec rake documents:download` | Downloads the Member Contract and Code of Conduct Google Docs and overwrites their HTML template files in the repository. A developer task; it does not touch member data. |
 | `documents:send_update_notice` | `RAILS_ENV=production bundle exec rake documents:send_update_notice` | Sends `MemberMailer.contract_updated` (with the amended Code of Conduct attached) to every member returned by `Service::Analytics::Members.query_total_members`, synchronously with `deliver_now` and no confirmation step. This is the only production caller of that mail. Household secondary members receive it too; `contract_updated` is on the secondary exemption list in `ApplicationMailer`. |
 
+## Browser tests and API client releases
+
+[GitHub Actions CI](../.github/workflows/ci.yml) runs Playwright from the React
+checkout against Rails with disposable test data. See [local test setup](../README.md#testing)
+for the same prerequisites. The [review app](../app.json) has no postdeploy
+test or database reset hook.
+
+`bundle exec rake rswag:specs:swaggerize` regenerates `swagger/v1/swagger.json`.
+Rails Rake tasks no longer tag repositories or publish npm packages. Coordinate
+[client releases](../README.md#swagger) separately.
+
 ## Supporting services
 
 [`PortalBackground.hue`](../app/services/portal_background.rb) runs synchronously

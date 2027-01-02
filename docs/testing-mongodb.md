@@ -92,9 +92,9 @@ After installing the bundle, `scripts/ci/initialize-mongo.rb` connects directly,
 initializes the single member at `localhost:27017`, and waits up to 60 seconds for
 a writable primary. Initialization failures stop the build and point to the
 CircleCI MongoDB service logs. The job then runs the same commit/rollback probe
-as GitHub Actions before indexing, integration tests, or RSpec. Its job-level
-`MLAB_URI` includes `replicaSet=rs0`; `REQUIRE_MONGO_TRANSACTIONS=true` prevents
-transaction-dependent coverage from silently skipping before publication.
+as GitHub Actions before indexing and running RSpec. Its job-level `MLAB_URI`
+includes `replicaSet=rs0`. With `REQUIRE_MONGO_TRANSACTIONS=true`, an unsupported
+topology fails the build.
 
 Production transaction requirements are unchanged. No nontransactional write
 fallback is provided.
